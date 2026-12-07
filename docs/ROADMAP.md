@@ -1,12 +1,12 @@
-﻿# Roadmap — LocalAI Toolkit
+﻿# Roadmap - LocalAI Toolkit
 
 Slices are sequential; later boundaries are provisional and refined at review. No slice advances without authorization.
 
 | Slice | Focus | Status |
 |---|---|---|
-| S0 | Foundation: solution, projects, build/test config, minimal WPF shells, governance docs | Implemented (pending review) |
+| S0 | Foundation: solution, projects, build/test config, minimal WPF shells, governance docs | Implemented (conditionally accepted; runtime verification pending) |
 | S1 | Provider abstraction in Core + Ollama connectivity (non-streaming) | Planned |
-| S2 | Hardware/model benchmarks on target machine (qwen3:4b baseline) | Planned |
+| S2 | Automated hardware/model benchmarks on target machine (baseline `qwen2.5:7b`; further manual model selection deferred) | Planned |
 | S3 | Provider hardening (config, errors, timeouts, health checks) | Planned |
 | S4 | Reusable streaming chat (Core + provider) | Planned |
 | S5 | Conversation persistence | Planned |
@@ -31,3 +31,4 @@ Slices are sequential; later boundaries are provisional and refined at review. N
 Notes:
 - S2 results may adjust model/parameters but not core architecture.
 - Agent/storage/documents projects created only when their slice requires them.
+- Remote-capable design is configuration-only until explicit authorization and security controls are implemented.

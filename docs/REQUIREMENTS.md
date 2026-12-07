@@ -1,14 +1,14 @@
-﻿# Requirements — LocalAI Toolkit
+﻿# Requirements - LocalAI Toolkit
 
 Status legend: **[C]** current slice scope / implemented foundation, **[F]** future slice.
 
 ## Functional
 
 ### Core / abstraction
-- **FR-01 [F/S1]** Provide provider-independent abstractions for chat/request execution in LocalAI.Core.
-- **FR-02 [F/S1]** Support Ollama as the initial provider via LocalAI.Providers.Ollama.
-- **FR-03 [F/S1]** Support initial model qwen3:4b (configurable).
-- **FR-04 [F/S4+]** Support streaming responses.
+- **FR-01 [F/S1]** Provide provider-independent abstractions for chat/request execution in `LocalAI.Core`.
+- **FR-02 [F/S1]** Support Ollama as the initial provider via `LocalAI.Providers.Ollama` (baseline Ollama 0.40.21; default endpoint `http://127.0.0.1:11434`, configurable).
+- **FR-03 [F/S1]** Support default development model `qwen2.5:7b` (configurable). Baseline defaults: `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, concurrency=1.
+- **FR-04 [F/S4+]** Support streaming responses (default when implemented).
 - **FR-05 [F/S4+]** Support cancellation of in-flight requests.
 - **FR-06 [F/S5]** Support conversation persistence.
 - **FR-07 [F/S6]** Support profiles (model/system prompt/parameters).
@@ -21,9 +21,9 @@ Status legend: **[C]** current slice scope / implemented foundation, **[F]** fut
 - **FR-14 [F/S18+]** Support offline dictation (scope to be confirmed).
 
 ### UI / hosts
-- **FR-20 [C/S0]** Provide an embeddable WPF chat control library (LocalAI.Chat.Wpf) with a launchable placeholder shell.
-- **FR-21 [C/S0]** Provide a standalone WPF assistant host (LocalAI.Standalone).
-- **FR-22 [C/S0]** Provide an independent sample host (LocalAI.SampleHost) consuming the same reusable libraries.
+- **FR-20 [C/S0]** Provide an embeddable WPF chat control library (`LocalAI.Chat.Wpf`) with a launchable placeholder shell.
+- **FR-21 [C/S0]** Provide a standalone WPF assistant host (`LocalAI.Standalone`).
+- **FR-22 [C/S0]** Provide an independent sample host (`LocalAI.SampleHost`) consuming the same reusable libraries.
 - **FR-23 [F/S4-8]** Provide functional chat UI (send/receive, history, streaming) in the embeddable control and standalone host.
 
 ### Packaging / integration
@@ -31,13 +31,13 @@ Status legend: **[C]** current slice scope / implemented foundation, **[F]** fut
 - **FR-31 [F/S22]** Support FieldNote as first production integration.
 
 ## Nonfunctional
-- **NFR-01 [C]** Target platform: Windows 11, 16 GB RAM, integrated graphics.
-- **NFR-02 [C]** Local-first; no required cloud services, subscriptions, or token fees.
+- **NFR-01 [C]** Target hardware: Windows 11, Intel i3-1215U, 16 GB RAM, CPU inference (integrated graphics).
+- **NFR-02 [C]** Local-first, remote-capable architecture. Configurable endpoints; no required cloud services, no automatic external data transfer, no remote infrastructure, and no commercial provider implementation. Remote use requires explicit authorization and future security controls.
 - **NFR-03 [C]** .NET 10 LTS, C#, WPF, MVVM.
-- **NFR-04 [C]** Reusable libraries are application-agnostic; no provider-specific logic in LocalAI.Core or LocalAI.Chat.Wpf.
+- **NFR-04 [C]** Reusable libraries are application-agnostic; no provider-specific logic in `LocalAI.Core` or `LocalAI.Chat.Wpf`.
 - **NFR-05 [C]** No application-specific domain logic in reusable libraries.
 - **NFR-06 [C]** Minimal dependencies; no unnecessary frameworks or placeholder abstractions.
 - **NFR-07 [C]** No secrets, proprietary company data, or generated build artifacts in Git.
 - **NFR-08 [C]** Deterministic builds, nullable enabled, implicit usings, centralized package versions.
-- **NFR-09 [F]** Acceptable responsiveness on target hardware (validated in S2 benchmarks).
+- **NFR-09 [F]** Acceptable responsiveness on target hardware (validated by S2 benchmarks and ongoing measurement).
 - **NFR-10 [C]** Testable modular architecture; meaningful automated tests.

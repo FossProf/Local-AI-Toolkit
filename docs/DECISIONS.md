@@ -1,38 +1,57 @@
-﻿# Decisions — LocalAI Toolkit
+﻿# Decisions - LocalAI Toolkit
 
-## D-001 — Solution format: .sln
+## D-001 - Solution format: `.sln`
 - **Date:** 2026-12-07
 - **Status:** Accepted
-- **Decision:** Use classic LocalAI.Toolkit.sln.
-- **Rationale:** Universally supported by installed .NET tooling; .slnx support varies by SDK/tooling version and is not required. Spec allows .slnx only if justified by installed tooling.
+- **Decision:** Use classic `LocalAI.Toolkit.sln`.
+- **Rationale:** Universally supported by installed .NET tooling; `.slnx` support varies by SDK/tooling version and is not required. Spec allows `.slnx` only if justified by installed tooling.
 
-## D-002 — .NET 10 SDK pin with local install
+## D-002 - .NET 10 SDK pin with local install
 - **Date:** 2026-12-07
 - **Status:** Accepted (deviation recorded)
-- **Decision:** Pin SDK to 10.0.100 with ollForward: latestFeature in global.json. A local copy of SDK 10.0.100 was installed into .dotnet/ (gitignored) because only .NET 9 SDKs were installed system-wide while a .NET 10 runtime was present.
-- **Rationale:** S0 requires .NET 10 LTS and a pinned compatible SDK. Installing a local SDK is the least-invasive way to meet the requirement without modifying system-wide machine state. The .dotnet/ folder is gitignored.
-- **Impact:** Build/test commands must use .\.dotnet\dotnet.exe (or a shell with that SDK on PATH) on this machine unless/until a system-wide .NET 10 SDK is installed.
+- **Decision:** Pin SDK to `10.0.100` with `rollForward: latestFeature` in `global.json`. A local copy of SDK `10.0.100` was installed into `.dotnet/` (gitignored) because only .NET 9 SDKs were installed system-wide while a .NET 10 runtime was present.
+- **Rationale:** S0 requires .NET 10 LTS and a pinned compatible SDK. Installing a local SDK is the least-invasive way to meet the requirement without modifying system-wide machine state. The `.dotnet/` folder is gitignored.
+- **Impact:** Build/test commands must use `.\.dotnet\dotnet.exe` (or a shell with that SDK on PATH) on this machine unless/until a system-wide .NET 10 SDK is installed.
 
-## D-003 — Centralized build/package management
+## D-003 - Centralized build/package management
 - **Date:** 2026-12-07
 - **Status:** Accepted
-- **Decision:** Use Directory.Build.props for shared properties and Directory.Packages.props for centralized package versions.
+- **Decision:** Use `Directory.Build.props` for shared properties and `Directory.Packages.props` for centralized package versions.
 - **Rationale:** Conventional, reduces drift, meets S0 requirement.
 
-## D-004 — Minimal S0 scaffolding (no speculative abstractions)
+## D-004 - Minimal S0 scaffolding (no speculative abstractions)
 - **Date:** 2026-12-07
 - **Status:** Accepted
-- **Decision:** Create only the projects/markers required for S0 (a ToolkitInfo marker in Core, an OllamaProviderInfo marker in provider, a placeholder ChatControl). No interfaces, DI containers, or framework packages.
+- **Decision:** Create only the projects/markers required for S0 (a `ToolkitInfo` marker in Core, an `OllamaProviderInfo` marker in provider, a placeholder `ChatControl`). No interfaces, DI containers, or framework packages.
 - **Rationale:** Spec forbids unnecessary frameworks/placeholder abstractions and defers speculative interfaces until their implementation slice.
 
-## D-005 — Architecture boundary tests
+## D-005 - Architecture boundary tests
 - **Date:** 2026-12-07
 - **Status:** Accepted
-- **Decision:** Add reflection-based dependency tests verifying Core has no LocalAI.* references and Ollama references Core but not WPF/hosts.
+- **Decision:** Add reflection-based dependency tests verifying Core has no `LocalAI.*` references and Ollama references Core but not WPF/hosts.
 - **Rationale:** Meaningful, low-cost enforcement of stated architecture rules; avoids tautological tests.
 
-## D-006 — Preserve pre-existing repo files
+## D-006 - Preserve pre-existing repo files
 - **Date:** 2026-12-07
 - **Status:** Accepted
-- **Decision:** Preserved existing README.md and .gitattributes (updated README to meet S0 content). Overwrote AGENTS.md to match the required standing instructions.
+- **Decision:** Preserved existing `README.md` and `.gitattributes` (updated README to meet S0 content). Overwrote `AGENTS.md` to match the required standing instructions.
 - **Rationale:** User-instruction to preserve existing user changes; AGENTS.md content was explicitly specified by the task.
+
+## D-007 - Omitted optional ContinuousIntegrationBuild property
+- **Date:** 2026-12-07
+- **Status:** Accepted (deviation recorded)
+- **Decision:** Omitted the optional `ContinuousIntegrationBuild` MSBuild property from `Directory.Build.props`; retained `Deterministic=true`.
+- **Rationale:** The property is optional for S0 and was removed after a quoting/escaping issue during file creation. Deterministic builds remain enabled; behavior is conventional for local builds.
+
+## D-008 - Default model/runtime baseline
+- **Date:** 2026-12-07
+- **Status:** Accepted (baseline; not production-qualified)
+- **Decision:** Default development model is `qwen2.5:7b` (configurable). Provider baseline: Ollama `0.40.21`, default endpoint `http://127.0.0.1:11434` (configurable). Defaults: `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, concurrency=1, streaming when implemented.
+- **Rationale:** External review measured baseline on target-class hardware (i3-1215U, 16 GB RAM, CPU inference): 5.1 GB model allocation; cold 49.33s / 3.27 tok/s; warm 14.40s / 5.92 tok/s; 84 tokens; natural stop; identical output; minor factual fidelity issue observed. Meets S0 baseline needs but is not production-qualified.
+- **Impact:** S2 retains automated benchmarking; further manual model selection deferred.
+
+## D-009 - Local-first, remote-capable policy
+- **Date:** 2026-12-07
+- **Status:** Accepted
+- **Decision:** Architecture is local-first and remote-capable by configuration. No required cloud services, no automatic external data transfer, no remote infrastructure, and no commercial provider implementation. Remote endpoint use requires explicit authorization and future security controls.
+- **Rationale:** Preserves local/offline default while keeping endpoint configuration flexible without introducing unapproved cloud dependencies or security exposure.
