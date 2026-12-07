@@ -8,4 +8,7 @@
   <ItemGroup>
     <ProjectReference Include="..\LocalAI.Core\LocalAI.Core.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="LocalAI.Providers.Ollama.Tests" />
+  </ItemGroup>
 </Project>

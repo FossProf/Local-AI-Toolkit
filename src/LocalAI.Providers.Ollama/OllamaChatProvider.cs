@@ -13,29 +13,45 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
     private readonly HttpClient _httpClient;
     private readonly bool _ownsClient;
     private readonly OllamaOptions _options;
+    private readonly SemaphoreSlim _concurrencyGate;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
-    public OllamaChatProvider(OllamaOptions? options = null, HttpMessageHandler? httpHandler = null)
+    public OllamaChatProvider(OllamaOptions? options = null)
+        : this(options, httpHandler: null, handlerOwnedByProvider: true)
+    {
+    }
+
+    internal OllamaChatProvider(OllamaOptions? options, HttpMessageHandler? httpHandler, bool handlerOwnedByProvider = false)
     {
         _options = options ?? OllamaOptions.Default;
         ValidateEndpoint(_options.Endpoint);
+
+        if (_options.MaxConcurrency < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "MaxConcurrency must be at least 1.");
+        }
 
         if (httpHandler is not null)
         {
             if (httpHandler is HttpClientHandler h)
             {
                 h.AllowAutoRedirect = false;
+                h.UseProxy = false;
             }
 
-            _httpClient = new HttpClient(httpHandler, disposeHandler: false);
-            _ownsClient = true;
+            _httpClient = new HttpClient(httpHandler, disposeHandler: handlerOwnedByProvider);
+            _ownsClient = handlerOwnedByProvider;
         }
         else
         {
-            var handler = new HttpClientHandler { AllowAutoRedirect = false };
+            var handler = new HttpClientHandler
+            {
+                AllowAutoRedirect = false,
+                UseProxy = false
+            };
             _httpClient = new HttpClient(handler, disposeHandler: true);
             _ownsClient = true;
         }
@@ -43,6 +59,7 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
         _httpClient.BaseAddress = _options.Endpoint;
         _httpClient.Timeout = Timeout.InfiniteTimeSpan;
         _httpClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        _concurrencyGate = new SemaphoreSlim(_options.MaxConcurrency, _options.MaxConcurrency);
     }
 
     public string ProviderId => "ollama";
@@ -59,77 +76,106 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
         var model = ResolveModel(request.Model);
         var payload = BuildChatPayload(request, model);
 
-        using var content = new StringContent(JsonSerializer.Serialize(payload, JsonOptions), Encoding.UTF8, "application/json");
-        using var response = await SendAsync(HttpMethod.Post, "api/chat", content, cancellationToken).ConfigureAwait(false);
-        var body = await ReadBodyAsync(response, cancellationToken).ConfigureAwait(false);
-        EnsureSuccess(response, body, model);
-
-        OllamaChatResponseDto dto;
+        await _concurrencyGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            dto = JsonSerializer.Deserialize<OllamaChatResponseDto>(body, JsonOptions)
-                  ?? throw new AiProviderException("Ollama returned an empty response.");
-        }
-        catch (JsonException ex)
-        {
-            throw new AiProviderException("Ollama returned a malformed response.", ex);
-        }
+            using var content = new StringContent(JsonSerializer.Serialize(payload, JsonOptions), Encoding.UTF8, "application/json");
+            using var response = await SendAsync(HttpMethod.Post, "api/chat", content, cancellationToken).ConfigureAwait(false);
+            var body = await ReadBodyAsync(response, cancellationToken).ConfigureAwait(false);
+            EnsureSuccess(response, body, model);
 
-        if (dto.Message is null || dto.Message.Content is null)
-        {
-            throw new AiProviderException("Ollama returned an incomplete response (missing message content).");
-        }
-
-        if (dto.Done is not true)
-        {
-            throw new AiProviderException("Ollama returned an incomplete response (done flag not set).");
-        }
-
-        var status = MapStatus(dto.DoneReason);
-        return new ChatResponse
-        {
-            Content = dto.Message.Content,
-            Model = string.IsNullOrWhiteSpace(dto.Model) ? model : dto.Model,
-            Status = status,
-            FinishReason = dto.DoneReason,
-            Usage = new UsageMetrics
+            OllamaChatResponseDto dto;
+            try
             {
-                PromptTokenCount = dto.PromptEvalCount,
-                CompletionTokenCount = dto.EvalCount
-            },
-            Timing = new TimingMetrics
-            {
-                TotalDuration = FromNanoseconds(dto.TotalDuration),
-                LoadDuration = FromNanoseconds(dto.LoadDuration),
-                PromptEvalDuration = FromNanoseconds(dto.PromptEvalDuration),
-                EvalDuration = FromNanoseconds(dto.EvalDuration)
+                dto = JsonSerializer.Deserialize<OllamaChatResponseDto>(body, JsonOptions)
+                      ?? throw new AiProviderException("Ollama returned an empty response.");
             }
-        };
+            catch (JsonException ex)
+            {
+                throw new AiProviderException("Ollama returned a malformed response.", ex);
+            }
+
+            if (dto.Message is null || dto.Message.Content is null)
+            {
+                throw new AiProviderException("Ollama returned an incomplete response (missing message content).");
+            }
+
+            if (dto.Done is not true)
+            {
+                throw new AiProviderException("Ollama returned an incomplete response (done flag not set).");
+            }
+
+            var status = MapStatus(dto.DoneReason);
+            return new ChatResponse
+            {
+                Content = dto.Message.Content,
+                ReasoningContent = dto.Message.Thinking ?? dto.Message.Reasoning,
+                Model = string.IsNullOrWhiteSpace(dto.Model) ? model : dto.Model,
+                Status = status,
+                FinishReason = dto.DoneReason,
+                Usage = new UsageMetrics
+                {
+                    PromptTokenCount = dto.PromptEvalCount,
+                    CompletionTokenCount = dto.EvalCount
+                },
+                Timing = new TimingMetrics
+                {
+                    TotalDuration = FromNanoseconds(dto.TotalDuration),
+                    LoadDuration = FromNanoseconds(dto.LoadDuration),
+                    PromptEvalDuration = FromNanoseconds(dto.PromptEvalDuration),
+                    EvalDuration = FromNanoseconds(dto.EvalDuration)
+                }
+            };
+        }
+        finally
+        {
+            _concurrencyGate.Release();
+        }
     }
 
     public async Task<IReadOnlyList<ModelInfo>> ListModelsAsync(CancellationToken cancellationToken = default)
     {
         ValidateEndpoint(_options.Endpoint);
-        using var response = await SendAsync(HttpMethod.Get, "api/tags", null, cancellationToken).ConfigureAwait(false);
-        var body = await ReadBodyAsync(response, cancellationToken).ConfigureAwait(false);
-        EnsureSuccess(response, body, model: null);
-
-        OllamaTagsResponseDto dto;
+        await _concurrencyGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            dto = JsonSerializer.Deserialize<OllamaTagsResponseDto>(body, JsonOptions)
-                  ?? throw new AiProviderException("Ollama returned an empty tags response.");
-        }
-        catch (JsonException ex)
-        {
-            throw new AiProviderException("Ollama returned a malformed tags response.", ex);
-        }
+            using var response = await SendAsync(HttpMethod.Get, "api/tags", null, cancellationToken).ConfigureAwait(false);
+            var body = await ReadBodyAsync(response, cancellationToken).ConfigureAwait(false);
+            EnsureSuccess(response, body, model: null);
 
-        var models = dto.Models ?? [];
-        return models
-            .Where(m => !string.IsNullOrWhiteSpace(m.Name))
-            .Select(m => new ModelInfo(m.Name!))
-            .ToList();
+            OllamaTagsResponseDto dto;
+            try
+            {
+                dto = JsonSerializer.Deserialize<OllamaTagsResponseDto>(body, JsonOptions)
+                      ?? throw new AiProviderException("Ollama returned an invalid model inventory response.");
+            }
+            catch (JsonException ex)
+            {
+                throw new AiProviderException("Ollama returned a malformed model inventory response.", ex);
+            }
+
+            if (dto.Models is null)
+            {
+                throw new AiProviderException("Ollama returned an invalid model inventory response (missing models list).");
+            }
+
+            var result = new List<ModelInfo>(dto.Models.Count);
+            foreach (var m in dto.Models)
+            {
+                if (m is null || string.IsNullOrWhiteSpace(m.Name))
+                {
+                    throw new AiProviderException("Ollama returned an invalid model inventory entry.");
+                }
+
+                result.Add(new ModelInfo(m.Name));
+            }
+
+            return result;
+        }
+        finally
+        {
+            _concurrencyGate.Release();
+        }
     }
 
     public async Task<bool> IsModelAvailableAsync(string modelName, CancellationToken cancellationToken = default)
@@ -215,17 +261,25 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
         try
         {
             using var doc = JsonDocument.Parse(body);
-            if (doc.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String)
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("error", out var error))
             {
-                return error.GetString();
+                return error.ValueKind switch
+                {
+                    JsonValueKind.String => error.GetString(),
+                    JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => error.ToString(),
+                    JsonValueKind.Null or JsonValueKind.Undefined => null,
+                    _ => error.GetRawText()
+                };
             }
         }
         catch (JsonException)
         {
-            // ignore non-JSON error body
+            // non-JSON or unexpected body; fall through to raw-body summary
         }
 
-        return null;
+        var trimmed = body.Trim();
+        return trimmed.Length <= 500 ? trimmed : trimmed[..500];
     }
 
     private static bool IsRedirect(HttpStatusCode statusCode)
@@ -248,7 +302,11 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
     private Dictionary<string, object?> BuildChatPayload(ChatRequest request, string model)
     {
         var options = request.Options;
-        var keepAlive = options?.KeepAlive ?? _options.Defaults.KeepAlive;
+        var temperature = options?.Temperature ?? _options.Defaults.Temperature ?? ChatRequestOptions.Default.Temperature;
+        var contextWindow = options?.ContextWindow ?? _options.Defaults.ContextWindow ?? ChatRequestOptions.Default.ContextWindow;
+        var maxOutputTokens = options?.MaxOutputTokens ?? _options.Defaults.MaxOutputTokens;
+        var keepAlive = options?.KeepAlive ?? _options.Defaults.KeepAlive ?? ChatRequestOptions.Default.KeepAlive;
+
         var payload = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["model"] = model,
@@ -260,9 +318,9 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
             ["stream"] = false,
             ["options"] = new Dictionary<string, object?>
             {
-                ["temperature"] = options?.Temperature ?? _options.Defaults.Temperature,
-                ["num_ctx"] = options?.ContextWindow ?? _options.Defaults.ContextWindow,
-                ["num_predict"] = options?.MaxOutputTokens ?? _options.Defaults.MaxOutputTokens
+                ["temperature"] = temperature,
+                ["num_ctx"] = contextWindow,
+                ["num_predict"] = maxOutputTokens
             },
             ["keep_alive"] = FormatKeepAlive(keepAlive)
         };
@@ -272,7 +330,7 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
 
     private static string FormatKeepAlive(TimeSpan? keepAlive)
     {
-        var value = keepAlive ?? TimeSpan.FromMinutes(15);
+        var value = keepAlive ?? ChatRequestOptions.Default.KeepAlive ?? TimeSpan.FromMinutes(15);
         if (value <= TimeSpan.Zero)
         {
             return "0";
@@ -333,6 +391,16 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
             throw new AiProviderException("Ollama endpoint must use HTTP or HTTPS.");
         }
 
+        if (!string.IsNullOrEmpty(endpoint.UserInfo))
+        {
+            throw new AiProviderException("Ollama endpoint must not contain user credentials.");
+        }
+
+        if (string.IsNullOrWhiteSpace(endpoint.Host))
+        {
+            throw new AiProviderException("Ollama endpoint host is required.");
+        }
+
         if (!IsLoopbackHost(endpoint.Host))
         {
             throw new AiProviderException($"Endpoint '{endpoint}' is not allowed. Remote endpoints require explicit authorization and future security controls; only loopback endpoints are permitted in S1.");
@@ -341,9 +409,7 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
 
     private static bool IsLoopbackHost(string host)
     {
-        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(host, "127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(host, "::1", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
@@ -358,10 +424,8 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
 
     public void Dispose()
     {
-        if (_ownsClient)
-        {
-            _httpClient.Dispose();
-        }
+        _httpClient.Dispose();
+        _concurrencyGate.Dispose();
     }
 
     private sealed class OllamaChatResponseDto
@@ -404,12 +468,18 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
 
         [JsonPropertyName("content")]
         public string? Content { get; set; }
+
+        [JsonPropertyName("thinking")]
+        public string? Thinking { get; set; }
+
+        [JsonPropertyName("reasoning")]
+        public string? Reasoning { get; set; }
     }
 
     private sealed class OllamaTagsResponseDto
     {
         [JsonPropertyName("models")]
-        public List<OllamaModelDto>? Models { get; set; }
+        public List<OllamaModelDto?>? Models { get; set; }
     }
 
     private sealed class OllamaModelDto

@@ -64,12 +64,36 @@
 
 ## D-011 - S1 loopback enforcement and redirect safety
 - **Date:** 2026-12-07
-- **Status:** Accepted (security control)
-- **Decision:** `OllamaChatProvider` validates endpoint as loopback on construction and per request; rejects redirects (HttpClient `AllowAutoRedirect=false`, explicit redirect status rejection).
-- **Rationale:** Enforces "local-first, remote-capable by configuration but restrict actual requests to loopback until remote authorization/security controls are implemented" and prevents redirect bypass.
+- **Status:** Accepted (security control; hardened in S1.1)
+- **Decision:** `OllamaChatProvider` validates endpoint as loopback on construction and per request; rejects redirects (no auto-redirect) and disables system proxy. Arbitrary `HttpMessageHandler` injection is restricted to an internal test seam (`InternalsVisibleTo` tests); public production API does not expose handler injection.
+- **Rationale:** Enforces loopback-only actual requests until remote authorization/security controls exist and prevents redirect/proxy/handler bypass.
 
 ## D-012 - Length-limited completion is not success
 - **Date:** 2026-12-07
 - **Status:** Accepted
 - **Decision:** `ChatCompletionStatus.LengthLimited` maps from Ollama `done_reason=length` and `ChatResponse.IsSuccess` is true only for `Completed`.
 - **Rationale:** Preserves distinction between transport success, completed generation, and valid natural completion; prevents truncated output from being reported as successful completion.
+
+## D-013 - S1.1 option precedence
+- **Date:** 2026-12-07
+- **Status:** Accepted
+- **Decision:** Request options are explicit overrides. Unspecified values inherit configured provider defaults, then toolkit baseline. `ChatRequestOptions` properties are nullable (no baked-in baseline) so omission is distinguishable.
+- **Rationale:** Prevents accidental baseline shadowing of provider-configured defaults.
+
+## D-014 - S1.1 concurrency scope
+- **Date:** 2026-12-07
+- **Status:** Accepted (S1.1 scope)
+- **Decision:** Enforce configurable inference concurrency (default 1) within a provider instance via an async `SemaphoreSlim` gate; cancellation-aware wait; gate released on success/failure/cancellation.
+- **Rationale:** Prevents accidental parallel local inference overload. Shared runtime-wide scheduling across instances is deferred.
+
+## D-015 - S1.1 reasoning/content separation
+- **Date:** 2026-12-07
+- **Status:** Accepted
+- **Decision:** Preserve optional provider reasoning/thinking content as a separate neutral `ChatResponse.ReasoningContent` field; do not concatenate, strip, or fabricate.
+- **Rationale:** Maintains transparency without corrupting primary content.
+
+## D-016 - S1.1 live test accounting
+- **Date:** 2026-12-07
+- **Status:** Accepted
+- **Decision:** Opt-in live Ollama tests use `[SkippableFact]` and skip when `LOCALAI_RUN_LIVE_TESTS!=1`; default deterministic runs exclude `Category=Live`.
+- **Rationale:** Disabled live tests must not be counted as executed passes.

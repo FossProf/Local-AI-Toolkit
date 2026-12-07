@@ -12,10 +12,10 @@ public class OllamaChatProviderRedirectTests
     {
         var handler = new StubHttpMessageHandler((req, ct) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Redirect)
         {
-            Headers = { Location = new Uri("http://example.com/other") }
+            Headers = { Location = new Uri("http://127.0.0.1:11434/other") }
         }));
 
-        using var provider = new OllamaChatProvider(new OllamaOptions(), handler);
+        using var provider = new OllamaChatProvider(new OllamaOptions(), handler, handlerOwnedByProvider: false);
         var ex = await Assert.ThrowsAsync<AiProviderException>(() => provider.SendChatAsync(new ChatRequest { Messages = [ChatMessage.User("hi")] }));
         Assert.Contains("redirect", ex.Message, StringComparison.OrdinalIgnoreCase);
     }

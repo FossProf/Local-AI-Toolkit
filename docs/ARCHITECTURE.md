@@ -22,27 +22,29 @@ Future (when required): `LocalAI.Agent`, `LocalAI.Storage`, `LocalAI.Documents` 
 - No circular dependencies.
 - No application-specific domain logic in reusable libraries.
 
-## S1 public contracts (Core)
+## S1/S1.1 public contracts (Core)
 - `IChatProvider` (`ProviderId`, `SendChatAsync`, `ListModelsAsync`, `IsModelAvailableAsync`).
 - `ChatRequest` (`Messages`, `Model?`, `Options?`), `ChatMessage` (`Role`, `Content`), `ChatRole`.
-- `ChatRequestOptions` (Temperature, ContextWindow, MaxOutputTokens, KeepAlive).
-- `ChatResponse` (`Content`, `Model`, `Status`, `FinishReason?`, `Usage?`, `Timing?`, `IsSuccess`).
+- `ChatRequestOptions` (Temperature, ContextWindow, MaxOutputTokens, KeepAlive) — nullable fields; unspecified values inherit provider defaults then toolkit baseline.
+- `ChatResponse` (`Content`, `ReasoningContent?`, `Model`, `Status`, `FinishReason?`, `Usage?`, `Timing?`, `IsSuccess`).
 - `ChatCompletionStatus` (`Completed`, `LengthLimited`, `Failed`); length-limited is not represented as successful natural completion.
 - `UsageMetrics`, `TimingMetrics`, `ModelInfo`, `AiProviderException`.
 
-## S1 Ollama provider
+## S1/S1.1 Ollama provider
 - `OllamaChatProvider` implements `IChatProvider` over `HttpClient` (`/api/tags`, `/api/chat` with `stream=false`).
-- `OllamaOptions` configures endpoint/model/defaults. Defaults: `http://127.0.0.1:11434`, `qwen2.5:7b`, temp 0.1, ctx 4096, keep_alive 15m, stream false.
-- Maps ordered messages/options, response content, done_reason, token counts, duration metrics. Propagates cancellation.
-- Basic handling for HTTP/connection/malformed/incomplete/missing-model errors.
-- Security: loopback-only endpoint enforced (constructor + request); redirects rejected/not followed. No silent external transfer/fallback.
+- `OllamaOptions` configures endpoint/model/defaults/max concurrency. Defaults: `http://127.0.0.1:11434`, `qwen2.5:7b`, temp 0.1, ctx 4096, keep_alive 15m, concurrency 1, stream false.
+- Request option precedence: request override > provider configured default > toolkit baseline.
+- Concurrency: per-provider-instance async gate (`MaxConcurrency`, default 1); cancellation-aware wait; released on success/failure/cancellation. Shared runtime-wide scheduling deferred.
+- Maps ordered messages/options, response content, separate reasoning content (`thinking`/`reasoning`) when present, done_reason, token counts, duration metrics. Propagates cancellation.
+- Error handling: HTTP/connection/malformed/incomplete/missing-model errors; invalid/missing model inventory rejected; error-body extraction tolerates JSON arrays/primitives/null/non-JSON.
+- Security: loopback-only endpoint enforced (constructor + request); rejects credentials/unsupported schemes/ambiguous remote hosts; redirects rejected/not followed; system proxy disabled. No handler-injection production API (internal test seam only).
 
 ## Local runtime / baseline configuration
-- Local-first, remote-capable by configuration. Default endpoint is local: `http://127.0.0.1:11434` (configurable). S1 restricts actual requests to loopback until explicit authorization and future security controls exist.
+- Local-first, remote-capable by configuration. Default endpoint is local: `http://127.0.0.1:11434` (configurable). S1/S1.1 restrict actual requests to loopback until explicit authorization and future security controls exist.
 - No required cloud services, no automatic external data transfer, no remote infrastructure, no commercial provider implementation.
 - Provider baseline: Ollama `0.40.21`. Default development model: `qwen2.5:7b` (configurable).
 - Target hardware: Windows 11, Intel i3-1215U, 16 GB RAM, CPU inference.
-- Measured baseline (manual, pre-S1): 5.1 GB allocation; cold 49.33s / 3.27 tok/s; warm 14.40s / 5.92 tok/s; 84 tokens; natural stop; identical output; minor factual fidelity issue. Not production-qualified. S2 retains automated benchmarking.
+- Measured baseline (manual, pre-S1): 5.1 GB allocation; cold 49.33s / 3.27 tok/s; warm 14.40s / 5.92 tok/s; 84 tokens; natural stop; identical output; minor factual fidelity issue. Keep-alive was 5m during that measurement; current development default is 15m. Not production-qualified. S2 retains automated benchmarking.
 
 ## Isolation & security boundaries
 - Provider specifics isolated behind Core abstractions in provider projects.

@@ -24,13 +24,14 @@ dotnet build LocalAI.Toolkit.sln -c Release --no-restore
 
 ## Test
 ```powershell
-dotnet test LocalAI.Toolkit.sln -c Release --no-build
+dotnet test LocalAI.Toolkit.sln -c Release --no-build --filter "Category!=Live"
 ```
 
 Opt-in live Ollama smoke test (requires running local Ollama + installed `qwen2.5:7b`):
 ```powershell
 $env:LOCALAI_RUN_LIVE_TESTS = "1"
-dotnet test tests/LocalAI.Providers.Ollama.Tests/LocalAI.Providers.Ollama.Tests.csproj -c Release --no-build --filter "Category=Live"
+dotnet test tests/LocalAI.Providers.Ollama.Tests/LocalAI.Providers.Ollama.Tests.csproj -c Release --no-build --filter "Category=Live" --logger "console;verbosity=detailed"
+Remove-Item Env:\LOCALAI_RUN_LIVE_TESTS
 ```
 
 ## Run
@@ -45,10 +46,11 @@ using LocalAI.Core.Abstractions;
 using LocalAI.Core.Models;
 using LocalAI.Providers.Ollama;
 
-IChatProvider provider = new OllamaChatProvider(new OllamaOptions
+using IChatProvider provider = new OllamaChatProvider(new OllamaOptions
 {
-    Endpoint = new Uri("http://127.0.0.1:11434"), // loopback only in S1
-    DefaultModel = "qwen2.5:7b"
+    Endpoint = new Uri("http://127.0.0.1:11434"), // loopback only in S1/S1.1
+    DefaultModel = "qwen2.5:7b",
+    MaxConcurrency = 1 // per-provider-instance gate
 });
 
 var response = await provider.SendChatAsync(new ChatRequest
@@ -59,7 +61,10 @@ var response = await provider.SendChatAsync(new ChatRequest
 
 Console.WriteLine(response.Status);   // Completed / LengthLimited / Failed
 Console.WriteLine(response.Content);
+Console.WriteLine(response.ReasoningContent); // optional; null when not provided
 ```
+
+Option precedence: request options override provider defaults; provider defaults override toolkit baseline. Concurrency is enforced per provider instance (default 1); shared runtime-wide scheduling is deferred.
 
 ## Documentation
 - [Project Charter](docs/PROJECT_CHARTER.md)
@@ -73,4 +78,4 @@ Console.WriteLine(response.Content);
 - [Changelog](docs/CHANGELOG.md)
 
 ## Status
-Slice 1 (provider abstraction + Ollama connectivity) implemented; pending external review. No streaming, functional chat UI, persistence, agents, or benchmark harness yet.
+Slice 1.1 (S1 external review corrections) implemented; pending external review. No streaming, functional chat UI, persistence, agents, or benchmark harness yet.
