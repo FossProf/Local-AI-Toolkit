@@ -7,9 +7,8 @@
 - **Impact:** System `dotnet` cannot build this solution without the pinned SDK. A local SDK was installed to `.dotnet/` (gitignored) as a workaround.
 - **Resolution:** Install .NET 10 SDK system-wide, or use `.\.dotnet\dotnet.exe` from the repo root.
 
-## KI-002 - WPF shell runtime launch not verified
+## KI-002 - WPF shell runtime launch not verified (RESOLVED)
 - **Observed:** 2026-12-07
-- **Severity:** Low (verification gap)
-- **Description:** `LocalAI.Standalone` and `LocalAI.SampleHost` build as WinExe WPF apps, but were not launched in this agent session (no interactive desktop smoke run performed).
-- **Impact:** Runtime launch is pending manual verification on a Windows desktop session.
-- **Resolution:** Run `dotnet run --project src/LocalAI.Standalone/LocalAI.Standalone.csproj` and `dotnet run --project src/LocalAI.SampleHost/LocalAI.SampleHost.csproj` on a Windows desktop and confirm windows appear with correct titles.
+- **Resolved:** 2026-12-07
+- **Description:** `LocalAI.Standalone` and `LocalAI.SampleHost` were built but not runtime-verified in the agent session.
+- **Resolution:** User manually confirmed both WPF shells launch on desktop (S0.1 external review / pre-S1).

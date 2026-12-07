@@ -55,3 +55,21 @@
 - **Status:** Accepted
 - **Decision:** Architecture is local-first and remote-capable by configuration. No required cloud services, no automatic external data transfer, no remote infrastructure, and no commercial provider implementation. Remote endpoint use requires explicit authorization and future security controls.
 - **Rationale:** Preserves local/offline default while keeping endpoint configuration flexible without introducing unapproved cloud dependencies or security exposure.
+
+## D-010 - S1 provider abstraction shape
+- **Date:** 2026-12-07
+- **Status:** Accepted (S1 scope)
+- **Decision:** Core defines minimal provider-agnostic contracts (`IChatProvider`, `ChatRequest/Response/Message/Options`, metrics, `AiProviderException`). Ollama provider implements them with `HttpClient` and internal DTO mapping; no Ollama types leak into Core.
+- **Rationale:** Meets S1 objective with smallest reusable surface; avoids speculative abstractions (no streaming/persistence/agent interfaces yet).
+
+## D-011 - S1 loopback enforcement and redirect safety
+- **Date:** 2026-12-07
+- **Status:** Accepted (security control)
+- **Decision:** `OllamaChatProvider` validates endpoint as loopback on construction and per request; rejects redirects (HttpClient `AllowAutoRedirect=false`, explicit redirect status rejection).
+- **Rationale:** Enforces "local-first, remote-capable by configuration but restrict actual requests to loopback until remote authorization/security controls are implemented" and prevents redirect bypass.
+
+## D-012 - Length-limited completion is not success
+- **Date:** 2026-12-07
+- **Status:** Accepted
+- **Decision:** `ChatCompletionStatus.LengthLimited` maps from Ollama `done_reason=length` and `ChatResponse.IsSuccess` is true only for `Completed`.
+- **Rationale:** Preserves distinction between transport success, completed generation, and valid natural completion; prevents truncated output from being reported as successful completion.

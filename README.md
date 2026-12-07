@@ -11,7 +11,7 @@ Reusable, local-first AI toolkit for .NET/WPF applications.
 - Windows 11 (target platform)
 - .NET 10 SDK (pinned via `global.json`; `10.0.100` with `latestFeature` roll-forward)
 - For WPF build/run: Windows desktop targeting pack (included with .NET SDK on Windows)
-- Ollama (for future provider slices). Baseline: Ollama `0.40.21`, default endpoint `http://127.0.0.1:11434`, default development model `qwen2.5:7b` (configurable).
+- Ollama for live provider use/tests. Baseline: Ollama `0.40.21`, default endpoint `http://127.0.0.1:11434`, default development model `qwen2.5:7b` (configurable).
 
 ## Build
 ```powershell
@@ -27,10 +27,38 @@ dotnet build LocalAI.Toolkit.sln -c Release --no-restore
 dotnet test LocalAI.Toolkit.sln -c Release --no-build
 ```
 
+Opt-in live Ollama smoke test (requires running local Ollama + installed `qwen2.5:7b`):
+```powershell
+$env:LOCALAI_RUN_LIVE_TESTS = "1"
+dotnet test tests/LocalAI.Providers.Ollama.Tests/LocalAI.Providers.Ollama.Tests.csproj -c Release --no-build --filter "Category=Live"
+```
+
 ## Run
 ```powershell
 dotnet run --project src/LocalAI.Standalone/LocalAI.Standalone.csproj
 dotnet run --project src/LocalAI.SampleHost/LocalAI.SampleHost.csproj
+```
+
+## S1 headless usage (Ollama)
+```csharp
+using LocalAI.Core.Abstractions;
+using LocalAI.Core.Models;
+using LocalAI.Providers.Ollama;
+
+IChatProvider provider = new OllamaChatProvider(new OllamaOptions
+{
+    Endpoint = new Uri("http://127.0.0.1:11434"), // loopback only in S1
+    DefaultModel = "qwen2.5:7b"
+});
+
+var response = await provider.SendChatAsync(new ChatRequest
+{
+    Messages = [ChatMessage.User("Respond with exactly: Local AI operational.")],
+    Options = new ChatRequestOptions { Temperature = 0.1, ContextWindow = 4096, MaxOutputTokens = 64 }
+});
+
+Console.WriteLine(response.Status);   // Completed / LengthLimited / Failed
+Console.WriteLine(response.Content);
 ```
 
 ## Documentation
@@ -45,4 +73,4 @@ dotnet run --project src/LocalAI.SampleHost/LocalAI.SampleHost.csproj
 - [Changelog](docs/CHANGELOG.md)
 
 ## Status
-Slice 0 (foundation) implemented; conditionally accepted pending WPF runtime verification (KI-002). No AI inference or chat functionality is implemented yet.
+Slice 1 (provider abstraction + Ollama connectivity) implemented; pending external review. No streaming, functional chat UI, persistence, agents, or benchmark harness yet.

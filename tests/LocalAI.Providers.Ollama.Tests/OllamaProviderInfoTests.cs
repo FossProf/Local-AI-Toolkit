@@ -1,4 +1,5 @@
-﻿using Xunit;
+﻿using LocalAI.Core.Abstractions;
+using Xunit;
 
 namespace LocalAI.Providers.Ollama.Tests;
 

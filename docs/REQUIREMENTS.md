@@ -5,15 +5,15 @@ Status legend: **[C]** current slice scope / implemented foundation, **[F]** fut
 ## Functional
 
 ### Core / abstraction
-- **FR-01 [F/S1]** Provide provider-independent abstractions for chat/request execution in `LocalAI.Core`.
-- **FR-02 [F/S1]** Support Ollama as the initial provider via `LocalAI.Providers.Ollama` (baseline Ollama 0.40.21; default endpoint `http://127.0.0.1:11434`, configurable).
-- **FR-03 [F/S1]** Support default development model `qwen2.5:7b` (configurable). Baseline defaults: `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, concurrency=1.
-- **FR-04 [F/S4+]** Support streaming responses (default when implemented).
-- **FR-05 [F/S4+]** Support cancellation of in-flight requests.
+- **FR-01 [C/S1]** Provide provider-independent abstractions for chat/request execution in `LocalAI.Core` (`IChatProvider`, request/response/message/options/metrics contracts).
+- **FR-02 [C/S1]** Support Ollama as the initial provider via `LocalAI.Providers.Ollama` (baseline Ollama 0.40.21; default endpoint `http://127.0.0.1:11434`, configurable; loopback-only in S1).
+- **FR-03 [C/S1]** Support default development model `qwen2.5:7b` (configurable). Baseline defaults: `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, concurrency=1.
+- **FR-04 [F/S4+]** Support streaming responses (default when implemented; S1 non-streaming only).
+- **FR-05 [C/S1 basic / F hardened]** Support cancellation of in-flight requests (CancellationToken propagation).
 - **FR-06 [F/S5]** Support conversation persistence.
 - **FR-07 [F/S6]** Support profiles (model/system prompt/parameters).
 - **FR-08 [F/S9]** Support host-provided context injection.
-- **FR-09 [F/S10]** Support headless programmatic AI access (no UI dependency).
+- **FR-09 [F/S10]** Support headless programmatic AI access (no UI dependency). S1 provides headless provider execution; higher-level app API remains future.
 - **FR-10 [F/S11]** Support structured output.
 - **FR-11 [F/S13-16]** Support agent tools with permission enforcement and approval flow.
 - **FR-12 [F/S17]** Support audit logging.
@@ -32,7 +32,7 @@ Status legend: **[C]** current slice scope / implemented foundation, **[F]** fut
 
 ## Nonfunctional
 - **NFR-01 [C]** Target hardware: Windows 11, Intel i3-1215U, 16 GB RAM, CPU inference (integrated graphics).
-- **NFR-02 [C]** Local-first, remote-capable architecture. Configurable endpoints; no required cloud services, no automatic external data transfer, no remote infrastructure, and no commercial provider implementation. Remote use requires explicit authorization and future security controls.
+- **NFR-02 [C]** Local-first, remote-capable architecture. Configurable endpoints; no required cloud services, no automatic external data transfer, no remote infrastructure, and no commercial provider implementation. Remote endpoint use requires explicit authorization and future security controls; S1 enforces loopback-only actual requests and rejects redirects.
 - **NFR-03 [C]** .NET 10 LTS, C#, WPF, MVVM.
 - **NFR-04 [C]** Reusable libraries are application-agnostic; no provider-specific logic in `LocalAI.Core` or `LocalAI.Chat.Wpf`.
 - **NFR-05 [C]** No application-specific domain logic in reusable libraries.

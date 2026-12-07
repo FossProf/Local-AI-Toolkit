@@ -1,8 +1,7 @@
 ﻿namespace LocalAI.Core;
 
 /// <summary>
-/// Marker type used to anchor architecture dependency tests and solution wiring.
-/// S1 will introduce provider abstractions.
+/// Product marker for LocalAI Toolkit.
 /// </summary>
 public static class ToolkitInfo
 {
