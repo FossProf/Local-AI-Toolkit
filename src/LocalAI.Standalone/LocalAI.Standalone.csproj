@@ -1,0 +1,14 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>LocalAI.Standalone</AssemblyName>
+    <RootNamespace>LocalAI.Standalone</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\LocalAI.Chat.Wpf\LocalAI.Chat.Wpf.csproj" />
+    <ProjectReference Include="..\LocalAI.Core\LocalAI.Core.csproj" />
+    <ProjectReference Include="..\LocalAI.Providers.Ollama\LocalAI.Providers.Ollama.csproj" />
+  </ItemGroup>
+</Project>

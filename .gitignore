@@ -1,0 +1,45 @@
+﻿## .NET
+[Bb]in/
+[Oo]bj/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+## Build results
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+artifacts/
+
+## Visual Studio
+.vs/
+*.vspscc
+*.vssscc
+
+## Rider
+.idea/
+
+## OS
+.DS_Store
+Thumbs.db
+
+## Test/coverage
+TestResults/
+*.coverage
+*.coveragexml
+*.trx
+
+## NuGet
+*.nupkg
+*.snupkg
+.nuget/
+packages/
+
+## Local tooling
+*.log
+
+## Local SDK install
+.dotnet/
+

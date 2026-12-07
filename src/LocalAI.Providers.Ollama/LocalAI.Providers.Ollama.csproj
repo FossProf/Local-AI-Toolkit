@@ -1,0 +1,11 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>LocalAI.Providers.Ollama</AssemblyName>
+    <RootNamespace>LocalAI.Providers.Ollama</RootNamespace>
+    <Description>Ollama provider implementation for LocalAI Toolkit.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\LocalAI.Core\LocalAI.Core.csproj" />
+  </ItemGroup>
+</Project>
