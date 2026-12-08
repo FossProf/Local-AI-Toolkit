@@ -65,6 +65,34 @@ Console.WriteLine(response.ReasoningContent); // optional; null when not provide
 
 Option precedence: request options override provider defaults; provider defaults override toolkit baseline. Concurrency is enforced per provider instance (default 1); shared runtime-wide scheduling is deferred.
 
+## S4 headless streaming + conversation
+```csharp
+using LocalAI.Core.Conversation;
+using LocalAI.Core.Models;
+using LocalAI.Providers.Ollama;
+
+using var provider = new OllamaChatProvider(new OllamaOptions { DefaultModel = "qwen2.5:7b" });
+var conversation = new ChatConversation(provider, new ConversationOptions
+{
+    Model = "qwen2.5:7b",
+    SystemInstruction = "You are terse.",
+    Options = new ChatRequestOptions { Temperature = 0.1, ContextWindow = 4096, MaxOutputTokens = 64 }
+});
+
+await foreach (var update in conversation.StreamAsync("Reply with exactly: Local AI operational."))
+{
+    if (update is ConversationDelta delta && delta.Content is not null)
+    {
+        Console.Write(delta.Content); // incremental content; delta.Reasoning is separate and optional
+    }
+    else if (update is ConversationTurnCompleted completed)
+    {
+        var result = completed.Result; // Outcome, metrics, usage, timing, committed message
+        Console.WriteLine($"\n{result.Outcome}");
+    }
+}
+```
+Streaming uses `IStreamingChatProvider` (`IAsyncEnumerable`); non-streaming `IChatProvider` is unchanged. Provider streams hold the per-instance admission gate until enumeration ends or is disposed. Conversation history commits the user message at submission start and the assistant message only on completed generation; `Reset()` clears history and cancels an active turn. Overlapping submissions throw `InvalidOperationException`. Client metrics include total elapsed and time-to-first content/reasoning (fragment-level, not token-level). WPF chat UI and persistence remain future slices.
 
 ## S2 benchmark harness (CLI)
 
@@ -87,6 +115,7 @@ S2.2 integrity notes: residency is observed immediately before each measured inf
 S3 notes: provider config is validated before execution; inference/health deadlines are bounded (defaults 180s/10s) and include queue wait; provider errors are classified (timeout/cancelled/disposed/unavailable/model-unavailable/etc.) with readable string serialization; health checks do not load models and report tri-state model availability plus reachability-preserving degraded states; disposal is admission-aware, deferred, and idempotent; chat diagnostics distinguish completion/length-limited/failed/error.
 
 ## Documentation
+- [Handoff](docs/HANDOFF.md)
 - [Project Charter](docs/PROJECT_CHARTER.md)
 - [Requirements](docs/REQUIREMENTS.md)
 - [Architecture](docs/ARCHITECTURE.md)
@@ -98,4 +127,4 @@ S3 notes: provider config is validated before execution; inference/health deadli
 - [Changelog](docs/CHANGELOG.md)
 
 ## Status
-S1/S1.1, S2, S2.1, and S2.2 externally accepted baseline (S2.x benchmark evidence preserved). S3 provider hardening implemented; external review corrections applied in S3.1 (pending external review): config validation, bounded timeouts, provider-neutral errors/health, admission-aware disposal, structured diagnostics. No streaming, functional chat UI, persistence, agents, or production qualification yet.
+S0-S3.1 externally accepted baseline (S2.x benchmark evidence preserved). S4 reusable headless streaming + in-memory conversation implemented (pending external review): provider-independent `IAsyncEnumerable` streaming, admission lifecycle, and conversation history/metrics. No functional chat UI, persistence, profiles, agents/tools, or production qualification yet.

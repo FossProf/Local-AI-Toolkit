@@ -19,3 +19,10 @@
 - **Description:** Cold residency verification uses Ollama `/api/ps` best-effort evidence. A model may remain listed after unload request, producing `unverified` cold evidence even when inference still completes.
 - **Impact:** Cold comparisons require explicit per-run observed residency evidence; unverified cold reps must not be counted as verified-cold.
 - **Resolution/mitigation:** Keep per-measured-run residency observation and observed-state-separated aggregates (S2.2). Do not claim verified-cold without explicit evidence.
+
+## KI-004 - Streaming reasoning live path not exercised by baseline model (limitation)
+- **Observed:** 2026-12-08 (S4)
+- **Severity:** Low (evidence limitation)
+- **Description:** S4 live verification used the baseline `qwen2.5:7b`, which did not emit reasoning/thinking stream fragments. The reasoning-delta path (`ChatStreamDelta.Reasoning` -> `ConversationDelta.Reasoning`, time-to-first reasoning) is covered by deterministic fake-provider/Ollama record tests but was not observed live.
+- **Impact:** Live evidence does not confirm reasoning separation with a reasoning-capable model.
+- **Resolution/mitigation:** Optionally verify with a reasoning-capable installed model in a later authorized slice; keep the deterministic coverage as the primary evidence. Server-side Ollama cancellation is likewise not claimed beyond client/transport cancellation.

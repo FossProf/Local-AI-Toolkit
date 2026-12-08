@@ -120,18 +120,46 @@
 
 ## D-021 - S2.2 residency observation and aggregate integrity
 - **Date:** 2026-12-08
-- **Status:** Accepted (pending external review)
+- **Status:** Accepted (externally accepted)
 - **Decision:** Observe runtime residency immediately before each measured inference request; do not reuse stale evidence. Cold prep/verify is per measured cold repetition. Warmup success does not establish measured-run residency. Unsupported cases must not trigger probe/cold prep/inference/unload. Performance aggregates separate observed residency states; artifact writes use atomic no-overwrite creation.
 - **Rationale:** Prevents misleading cold/warm claims and protects benchmark evidence integrity.
 
 ## D-022 - S3 provider hardening contract
 - **Date:** 2026-12-08
-- **Status:** Accepted (pending external review)
+- **Status:** Accepted (externally accepted)
 - **Decision:** Keep `IChatProvider` provider-neutral and extend it with `CheckHealthAsync` + `IDisposable`. Add provider-neutral error category/health/diagnostic contracts. Validate config before use, enforce bounded inference (180s default) and health (10s default) deadlines including queue wait, preserve caller-cancellation precedence, and keep instance-level concurrency (default 1). No automatic retries/fallback/model switching.
 - **Rationale:** Establishes production-oriented reliability/lifecycle foundation before S4 streaming without breaking provider independence or S2 benchmark semantics.
 
 ## D-023 - S3.1 provider lifecycle and health semantics
 - **Date:** 2026-12-08
-- **Status:** Accepted (pending external review)
+- **Status:** Accepted (externally accepted)
 - **Decision:** Disposal is admission-aware: operations admitted before disposal complete deterministically with `Disposed`, new calls are rejected, and gate/HTTP resources are released only after the last active operation ends (idempotent). Provider-owned disposal is classified as `Disposed` and never leaks raw `ObjectDisposedException`. Health uses one overall deadline and one gate acquisition; version success preserves reachability even if inventory fails/times out; model availability is tri-state (`bool?`); malformed/absent version does not establish runtime identity. Chat diagnostics distinguish `completed`/`length-limited`/`failed`/error and carry typed error/completion enums serialized as strings. Timeouts are not caller cancellations in benchmark results (exit 1 for timeout, 130 only for user cancellation).
 - **Rationale:** Addresses external review findings R01-R07 without changing provider-neutral boundaries, S2 benchmark result semantics, or historical evidence.
+
+## D-024 - Persistent-context handoff governance
+- **Date:** 2026-12-08
+- **Status:** Accepted
+- **Decision:** Treat the repository as the persistent source of truth for interchangeable agent sessions. `docs/HANDOFF.md` is the session entry point (latest accepted baseline, current authorized slice/status, objectives, source locations, constraints, open findings, environment/verification, deferred scope, next action). `AGENTS.md` requires reading it at session start, selectively loading slice-relevant docs, refreshing it when a slice completes/changes, preferring fresh sessions between major slices, and never self-authorizing/self-approving work.
+- **Rationale:** Prevents stale chat context from being required and keeps acceptance external.
+- **Impact:** New sessions resume from repo state; HANDOFF must be updated on slice transitions.
+
+## D-025 - S4 streaming contract
+- **Date:** 2026-12-08
+- **Status:** Accepted (pending external review)
+- **Decision:** Add a separate `IStreamingChatProvider : IChatProvider` rather than modifying `IChatProvider`. Streams are `IAsyncEnumerable<ChatStreamEvent>` of `ChatStreamDelta` (optional content/reasoning) and `ChatStreamCompleted` (model/status/finish/usage/timing). Terminal events are emitted only for provider-reported completion; errors/cancellation/deadline/disposal/premature EOF throw classified `AiProviderException` (EOF = `MalformedResponse`) instead of fabricating completion.
+- **Rationale:** Preserves non-streaming compatibility (including S2 benchmark `IChatProvider` consumers) and avoids dishonest terminal states.
+- **Impact:** Ollama implements both interfaces; benchmark provider unchanged.
+
+## D-026 - S4 conversation history and metrics semantics
+- **Date:** 2026-12-08
+- **Status:** Accepted (pending external review)
+- **Decision:** Reusable in-memory `ChatConversation` commits the user message at submission start (raw input) and the assistant message only on `Completed` with a matching turn version. Length-limited/failed/cancelled/error turns keep the user message and expose partial output without promoting it to history. `Reset()` clears history (restores system instruction) and cancels the active turn. Overlapping submissions throw `InvalidOperationException`. Client metrics report queue-inclusive elapsed and time-to-first content/reasoning; provider usage/timing are preserved; streaming is fragment-level, not token-level.
+- **Rationale:** Keeps history truthful under failure/cancellation/reset and avoids false latency/token claims.
+- **Impact:** Persistence (S5) must build on these commit semantics rather than reinterpreting partial turns.
+
+## D-027 - S4 stream lifecycle and disposal semantics
+- **Date:** 2026-12-08
+- **Status:** Accepted (pending external review)
+- **Decision:** Provider streaming validates eagerly but acquires admission, concurrency gate, HTTP response, and deadline only when enumeration begins; resources are held until enumeration completes or is disposed (unenumerated streams acquire nothing). The inference deadline includes queue wait; caller cancellation keeps precedence. Early disposal releases the gate and emits one `early-exit` diagnostic; every stream emits exactly one terminal `chat-stream` diagnostic. `OllamaChatProvider` now disposes its owned disposal `CancellationTokenSource` in `DisposeResources` after the last admitted operation ends (superseding the earlier non-disposal note) while keeping disposal admission-safe/idempotent.
+- **Rationale:** Aligns streaming with S3/S3.1 lifecycle guarantees and prevents leaked resources.
+- **Impact:** Diagnostic outcome vocabulary adds `early-exit`; disposal behavior is stricter than S3.1.

@@ -2,8 +2,15 @@
 
 Standing instructions for any agent working in this repository.
 
+## Persistent context and handoff
+- Treat this repository as the persistent source of truth; agent sessions are interchangeable and may be replaced between slices.
+- At session start, read `docs/HANDOFF.md`, then load only the docs relevant to the current authorized slice.
+- Refresh `docs/HANDOFF.md` when a slice completes or the authorized slice changes, so a fresh session can resume without prior chat history.
+- Prefer a fresh session between major slices to reduce stale-context risk.
+- Never self-authorize a slice or self-approve work; acceptance is external. Report concisely and evidence-based; distinguish verified results from unexecuted checks.
+
 ## Before work
-- Read AGENTS.md and relevant docs in docs/ before implementation.
+- Read AGENTS.md, `docs/HANDOFF.md`, and relevant docs in docs/ before implementation.
 - Inspect the repository and environment before modifying. Preserve existing user changes.
 
 ## Scope and architecture

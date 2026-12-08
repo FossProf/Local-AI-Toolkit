@@ -7,8 +7,8 @@ Slices are sequential; later boundaries are provisional and refined at review. N
 | S0 | Foundation: solution, projects, build/test config, minimal WPF shells, governance docs | Externally accepted |
 | S1 | Provider abstraction in Core + Ollama connectivity (non-streaming) | Externally accepted |
 | S2 | Automated hardware/model benchmarks on target machine (baseline `qwen2.5:7b`; further manual model selection deferred) | Externally accepted |
-| S3 | Provider hardening (config, errors, timeouts, health checks) | Implemented; review corrections in S3.1 (pending external review) |
-| S4 | Reusable streaming chat (Core + provider) | Planned |
+| S3 | Provider hardening (config, errors, timeouts, health checks) | Externally accepted (incl. S3.1 review corrections) |
+| S4 | Reusable streaming chat (Core + provider) | Implemented; pending external review |
 | S5 | Conversation persistence | Planned |
 | S6 | Profiles (model/system prompt/parameters) | Planned |
 | S7 | Embeddable WPF chat control (functional MVVM) | Planned |

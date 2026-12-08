@@ -142,7 +142,7 @@
 - Pre-existing analyzer warnings remain; no non-lifecycle warning cleanup outside S3-touched code.
 
 ### Known issues / deferred
-- S3 pending external review.
+- S3: externally accepted (recorded in `docs/PROJECT_STATE.md`).
 - Runtime-wide concurrency scheduling across provider instances deferred.
 - Cold unload verification remains best-effort (`/api/ps`) and can be unverified when model remains listed.
 - Streaming/TTFT, functional UI, persistence, profiles, structured output enforcement, tools/agents, remote inference, auto retries/routing, new model installs deferred.
@@ -173,7 +173,45 @@
 - Pre-existing analyzer warnings remain; no unrelated cleanup outside S3.1-touched code.
 
 ### Known issues / deferred
-- S3.1 pending external review (no self-approval).
+- S3.1: externally accepted (recorded in `docs/PROJECT_STATE.md`; baseline commit `c3e4af6`).
 - Runtime-wide concurrency scheduling across provider instances deferred.
 - Cold unload verification remains best-effort (`/api/ps`) (KI-003).
-- Streaming/TTFT, functional UI, persistence, profiles, structured output enforcement, tools/agents, remote inference, auto retries/routing, new model installs deferred.
+- Functional UI, persistence, profiles, structured output enforcement, tools/agents, remote inference, auto retries/routing, new model installs deferred.
+
+## [Unreleased] - S4
+
+### Added (S4)
+- Provider-independent streaming contract `IStreamingChatProvider : IChatProvider` with `StreamChatAsync` returning `IAsyncEnumerable<ChatStreamEvent>` (`ChatStreamDelta` content/reasoning; `ChatStreamCompleted` model/status/finish/usage/timing). Non-streaming `IChatProvider` unchanged.
+- Reusable in-memory conversation in `LocalAI.Core.Conversation`: `ChatConversation` (`StreamAsync`/`SendAsync`, `State`, `IsStreaming`, `History`, `Reset`), `ConversationOptions`, `ConversationStreamUpdate` (`ConversationDelta`/`ConversationTurnCompleted`), `ConversationTurnResult`, `ConversationTurnOutcome`, `ConversationClientMetrics`, `ConversationState`.
+- Ollama streaming via `/api/chat` NDJSON (`stream=true`): incremental content/reasoning, provider-error/malformed/EOF classification, terminal on `done`, usage/timing mapping.
+- Deterministic tests: Core conversation (15) and Ollama streaming (20), plus gated-stream helper for incremental-delivery proof.
+- `docs/HANDOFF.md` and `AGENTS.md` persistent-context/handoff governance; README handoff link and S4 headless usage.
+- Decisions D-024 (handoff governance), D-025 (streaming contract), D-026 (conversation history/metrics), D-027 (stream lifecycle/disposal semantics).
+
+### Changed (S4)
+- Provider streaming validates eagerly but acquires admission/gate/HTTP/deadline only during enumeration (lazy), holding resources until enumeration ends or disposes; inference deadline spans queue + stream; caller-cancellation precedence preserved.
+- Early enumeration disposal releases the gate and emits a single `early-exit` diagnostic; all stream failures/cancellations emit exactly one terminal `chat-stream` diagnostic (no prompt/response content).
+- `OllamaChatProvider.DisposeResources` now disposes the owned disposal `CancellationTokenSource` after admission reaches zero (supersedes the S3.1 note that it was intentionally not disposed; disposal remains admission-safe/idempotent).
+- S4 docs updated across ARCHITECTURE/REQUIREMENTS/ROADMAP/PROJECT_STATE/TESTING/README; S3/S3.1 recorded as externally accepted.
+
+### Verification (S4)
+- Restore: PASS (`dotnet restore LocalAI.Toolkit.sln`, local .NET 10 SDK 10.0.100).
+- Build: PASS Debug/Release (`dotnet build -c Debug --no-restore`; `-c Release --no-restore`), 0 errors (pre-existing analyzer warnings remain in Release).
+- Tests (deterministic, Release, `--filter "Category!=Live"`): PASS 114/0
+  - `LocalAI.Core.Tests`: 22 passed
+  - `LocalAI.Providers.Ollama.Tests`: 77 passed
+  - `LocalAI.Benchmarks.Tests`: 15 passed
+- Live `qwen2.5:7b` (actual, 2026-12-08, local Ollama, temp harness not committed): ready health; streamed exact-echo completed (`Local AI operational.`, finish=stop; first-content 15753ms / total 16794ms); follow-up recalled phrase via committed history (promptTokens=77, 4111ms); caller cancellation after first content → `Cancelled` (user retained, assistant not committed; provider `chat-stream`/`cancelled`); subsequent conversation completed (`recovered`). Reasoning separation deterministic only; no model installs, no Ollama stop, no full benchmark rerun; server-side cancellation not claimed.
+
+### Deviations
+- .NET 10 SDK not system-installed; used local `.dotnet/` SDK (KI-001).
+- Full solution `dotnet test --filter Category!=Live` run as a single command in S4 (counts above).
+- Release build retains pre-existing analyzer warnings (e.g., CA1707 test naming); no unrelated cleanup.
+- Live baseline model (`qwen2.5:7b`) did not exercise the reasoning-delta path; covered by deterministic fake-provider tests (KI-004).
+
+### Known issues / deferred
+- S4 pending external review (no self-approval); S5 not started.
+- Streaming reasoning live path unverified with baseline model (KI-004).
+- Server-side Ollama cancellation not claimed beyond client/transport cancellation.
+- Cold unload verification remains best-effort (`/api/ps`) (KI-003).
+- Streaming UI, persistence (S5), profiles, structured output enforcement, tools/agents, remote inference, auto retries/routing, new model installs deferred.
