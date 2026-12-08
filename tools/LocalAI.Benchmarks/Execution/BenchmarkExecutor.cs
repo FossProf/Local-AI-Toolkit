@@ -1,0 +1,231 @@
+﻿using System.Diagnostics;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using LocalAI.Benchmarks.Evaluation;
+using LocalAI.Benchmarks.Model;
+using LocalAI.Core.Abstractions;
+using LocalAI.Core.Models;
+
+namespace LocalAI.Benchmarks.Execution;
+
+public sealed class BenchmarkExecutor
+{
+    private readonly IChatProvider _provider;
+    private readonly ResponseEvaluator _evaluator;
+
+    public BenchmarkExecutor(IChatProvider provider, ResponseEvaluator? evaluator = null)
+    {
+        _provider = provider ?? throw new ArgumentNullException(nameof(provider));
+        _evaluator = evaluator ?? new ResponseEvaluator();
+    }
+
+    public async Task<IReadOnlyList<BenchmarkRunResult>> ExecuteAsync(
+        BenchmarkFixtureManifest manifest,
+        BenchmarkRunConfig config,
+        Func<string, CancellationToken, Task<ColdStateResult>>? coldPreparer,
+        Action<string>? log,
+        CancellationToken cancellationToken)
+    {
+        var results = new List<BenchmarkRunResult>();
+        var selectedCases = manifest.Cases
+            .Where(c => config.CaseIds is null || config.CaseIds.Count == 0 || config.CaseIds.Contains(c.Id, StringComparer.OrdinalIgnoreCase))
+            .ToList();
+
+        if (selectedCases.Count == 0)
+            throw new InvalidOperationException("No benchmark cases matched the requested selection.");
+
+        var modes = new List<RunMode>();
+        if (config.Warm) modes.Add(RunMode.Warm);
+        if (config.Cold) modes.Add(RunMode.Cold);
+        if (modes.Count == 0) modes.Add(RunMode.Warm);
+
+        foreach (var model in config.Models)
+        {
+            foreach (var mode in modes)
+            {
+                if (mode == RunMode.Warm && config.WarmupRuns > 0)
+                {
+                    for (var w = 0; w < config.WarmupRuns; w++)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        log?.Invoke($"warmup model={model} case={selectedCases[0].Id} {w + 1}/{config.WarmupRuns}");
+                        await SendOneAsync(selectedCases[0], model, manifest, config, mode, "warmup", -1, coldPreparer, cancellationToken, isWarmup: true);
+                    }
+                }
+
+                foreach (var testCase in selectedCases)
+                {
+                    for (var rep = 1; rep <= config.Repetitions; rep++)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        log?.Invoke($"run mode={mode.ToString().ToLowerInvariant()} model={model} case={testCase.Id} rep={rep}/{config.Repetitions}");
+                        results.Add(await SendOneAsync(testCase, model, manifest, config, mode, mode == RunMode.Cold ? "requested" : "not-requested", rep, coldPreparer, cancellationToken, isWarmup: false));
+                    }
+                }
+            }
+        }
+
+        return results;
+    }
+
+    private async Task<BenchmarkRunResult> SendOneAsync(
+        BenchmarkCase testCase,
+        string model,
+        BenchmarkFixtureManifest manifest,
+        BenchmarkRunConfig config,
+        RunMode mode,
+        string defaultColdState,
+        int repetition,
+        Func<string, CancellationToken, Task<ColdStateResult>>? coldPreparer,
+        CancellationToken cancellationToken,
+        bool isWarmup)
+    {
+        var coldState = defaultColdState;
+        if (mode == RunMode.Cold && coldPreparer is not null && !isWarmup)
+        {
+            var cold = await coldPreparer(model, cancellationToken);
+            coldState = cold.State;
+            if (!string.IsNullOrWhiteSpace(cold.Note))
+                coldState = $"{coldState}: {cold.Note}";
+        }
+
+        var request = new ChatRequest
+        {
+            Model = model,
+            Messages = BuildMessages(testCase),
+            Options = new ChatRequestOptions
+            {
+                Temperature = config.Temperature,
+                ContextWindow = config.ContextWindow,
+                MaxOutputTokens = testCase.MaxOutputTokens ?? config.MaxOutputTokens,
+                KeepAlive = ParseKeepAlive(config.KeepAlive)
+            }
+        };
+
+        var sw = Stopwatch.StartNew();
+        ChatResponse? response = null;
+        Exception? error = null;
+        bool cancelled = false;
+        bool timedOut = false;
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(config.TimeoutSeconds));
+        try
+        {
+            response = await _provider.SendChatAsync(request, timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            timedOut = true;
+            cancelled = true;
+            error = new TimeoutException($"Request exceeded timeout of {config.TimeoutSeconds}s.", ex);
+        }
+        catch (OperationCanceledException ex)
+        {
+            cancelled = true;
+            error = ex;
+        }
+        catch (Exception ex)
+        {
+            error = ex;
+        }
+        finally
+        {
+            sw.Stop();
+        }
+
+        var validations = _evaluator.Evaluate(testCase, response, error is null && response is not null, error);
+        var transportSuccess = error is null && response is not null;
+        var generationCompleted = response?.Status == ChatCompletionStatus.Completed;
+        var taskPassed = transportSuccess && ResponseEvaluator.IsTaskPassed(validations);
+
+        return new BenchmarkRunResult
+        {
+            RunId = "",
+            CaseId = testCase.Id,
+            Category = testCase.Category,
+            Model = model,
+            Provider = config.Provider,
+            TimestampUtc = DateTimeOffset.UtcNow,
+            FixtureVersion = manifest.SchemaVersion,
+            Suite = manifest.Suite,
+            Repetition = repetition,
+            Mode = mode,
+            ColdState = coldState,
+            EffectiveConfig = new BenchmarkEffectiveConfig
+            {
+                Endpoint = config.Endpoint,
+                Temperature = config.Temperature,
+                ContextWindow = config.ContextWindow,
+                MaxOutputTokens = testCase.MaxOutputTokens ?? config.MaxOutputTokens,
+                KeepAlive = config.KeepAlive,
+                Concurrency = 1
+            },
+            TransportSuccess = transportSuccess,
+            GenerationCompleted = generationCompleted,
+            CompletionStatus = response?.Status.ToString(),
+            FinishReason = response?.FinishReason,
+            WallClockMs = sw.Elapsed.TotalMilliseconds,
+            ProviderTotalMs = response?.Timing?.TotalDuration?.TotalMilliseconds,
+            LoadMs = response?.Timing?.LoadDuration?.TotalMilliseconds,
+            PromptEvalMs = response?.Timing?.PromptEvalDuration?.TotalMilliseconds,
+            EvalMs = response?.Timing?.EvalDuration?.TotalMilliseconds,
+            PromptTokens = response?.Usage?.PromptTokenCount,
+            CompletionTokens = response?.Usage?.CompletionTokenCount,
+            TokensPerSecond = ComputeTokensPerSecond(response),
+            Content = response?.Content,
+            ReasoningContent = response?.ReasoningContent,
+            Validations = validations,
+            TaskValidationPassed = transportSuccess ? taskPassed : false,
+            ManualReviewRequired = testCase.RequiresManualReview || validations.Any(v => v.Status == ValidationStatus.ManualReviewRequired),
+            Error = error?.Message,
+            Cancelled = cancelled,
+            TimedOut = timedOut
+        };
+    }
+
+    private static IReadOnlyList<ChatMessage> BuildMessages(BenchmarkCase testCase)
+    {
+        var messages = new List<ChatMessage>();
+        if (testCase.SystemMessages is { Count: > 0 })
+        {
+            foreach (var s in testCase.SystemMessages)
+            {
+                if (!string.IsNullOrWhiteSpace(s))
+                {
+                    messages.Add(ChatMessage.System(s));
+                }
+            }
+        }
+        messages.Add(ChatMessage.User(testCase.Prompt));
+        return messages;
+    }
+
+    public static TimeSpan? ParseKeepAlive(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        value = value.Trim();
+        if (string.Equals(value, "0", StringComparison.OrdinalIgnoreCase)) return TimeSpan.Zero;
+        if (value.EndsWith("ms", StringComparison.OrdinalIgnoreCase) && double.TryParse(value[..^2], out var ms)) return TimeSpan.FromMilliseconds(ms);
+        if (value.EndsWith("s", StringComparison.OrdinalIgnoreCase) && double.TryParse(value[..^1], out var s)) return TimeSpan.FromSeconds(s);
+        if (value.EndsWith("m", StringComparison.OrdinalIgnoreCase) && double.TryParse(value[..^1], out var m)) return TimeSpan.FromMinutes(m);
+        if (value.EndsWith("h", StringComparison.OrdinalIgnoreCase) && double.TryParse(value[..^1], out var h)) return TimeSpan.FromHours(h);
+        if (double.TryParse(value, out var seconds)) return TimeSpan.FromSeconds(seconds);
+        throw new ArgumentException($"Invalid keep_alive value '{value}'. Use values like 0, 30s, 15m, 1h.");
+    }
+
+    private static double? ComputeTokensPerSecond(ChatResponse? response)
+    {
+        var tokens = response?.Usage?.CompletionTokenCount;
+        var evalMs = response?.Timing?.EvalDuration?.TotalMilliseconds;
+        if (!tokens.HasValue || !evalMs.HasValue || evalMs.Value <= 0)
+        {
+            return null;
+        }
+
+        return tokens.Value / (evalMs.Value / 1000.0);
+    }
+}
+
+public sealed record ColdStateResult(string State, string? Note = null);

@@ -43,3 +43,7 @@ packages/
 ## Local SDK install
 .dotnet/
 
+
+# Benchmark outputs
+BenchmarkResults/
+

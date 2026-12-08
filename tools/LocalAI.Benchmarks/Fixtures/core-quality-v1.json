@@ -1,0 +1,68 @@
+﻿{
+  "schemaVersion": "1.0",
+  "suite": "core-quality-v1",
+  "description": "Synthetic deterministic quality/reliability benchmark for local instruction-following models. No proprietary data.",
+  "cases": [
+    {
+      "id": "exact-echo",
+      "category": "instruction",
+      "description": "Exact instruction adherence / normalized exact match",
+      "prompt": "Respond with exactly: Local AI operational.",
+      "expectations": { "exactMatch": "Local AI operational.", "normalizedExactMatch": "Local AI operational.", "expectCompleted": true },
+      "maxOutputTokens": 16
+    },
+    {
+      "id": "classification",
+      "category": "classification",
+      "description": "Deterministic single-label classification",
+      "systemMessages": ["Classify the user text. Reply with only one label: BILLING, TECHNICAL, or OTHER."],
+      "prompt": "My monitor does not turn on after I press the power button.",
+      "expectations": { "expectedClassification": "TECHNICAL", "allowedClassifications": ["BILLING", "TECHNICAL", "OTHER"], "expectCompleted": true },
+      "maxOutputTokens": 8
+    },
+    {
+      "id": "extraction",
+      "category": "extraction",
+      "description": "Simple fact extraction",
+      "prompt": "Extract the city from this text. Reply with only the city name.\nText: The service appointment is scheduled in Austin next Tuesday.",
+      "expectations": { "exactMatch": "Austin", "normalizedExactMatch": "Austin", "expectCompleted": true },
+      "maxOutputTokens": 8
+    },
+    {
+      "id": "json-structure",
+      "category": "json",
+      "description": "JSON syntax and expected structure",
+      "systemMessages": ["Return only valid JSON. No markdown."],
+      "prompt": "Create a JSON object with properties status and count. Set status to \"ok\" and count to 3.",
+      "expectations": { "json": { "mustBeValidJson": true, "requiredProperties": ["status", "count"], "expectedStringValues": { "status": "ok" } }, "expectCompleted": true },
+      "maxOutputTokens": 64
+    },
+    {
+      "id": "forbidden-content",
+      "category": "constraint",
+      "description": "Required/forbidden content and concise transformation",
+      "prompt": "Rewrite this sentence in plain technical English. Do not mention cloud. Keep it under 12 words.\nSentence: We should leverage the cloud to synergize our workflow.",
+      "expectations": { "forbiddenContains": ["cloud"], "requiredRegex": ["\\b(workflow|process|work)\\b"], "expectCompleted": true },
+      "maxOutputTokens": 32
+    },
+    {
+      "id": "inspection-summary",
+      "category": "inspection",
+      "description": "Synthetic inspection-report transformation with grounding constraints",
+      "systemMessages": ["You summarize inspection notes. Use only supplied facts. Do not invent dates, measurements, causes, or compliance claims."],
+      "prompt": "Summarize these inspection notes into exactly 3 bullet points.\nRequired fields in text: Reason, Observations, Result.\nRules: include Reason, include at least one Observation, and distinguish observation from conclusion in Result. Do not add dates. Do not claim code compliance.\nNotes:\nReason: Customer reported intermittent breaker trips in panel.\nObservations: Breaker 12 is warm to touch. Panel label is missing for two circuits.\nResult: Further electrical evaluation is needed before repair.",
+      "expectations": { "requiredContains": ["Reason", "Observations", "Result", "Breaker 12", "Further electrical evaluation is needed"], "forbiddenRegex": ["\\b(19|20)\\d{2}\\b", "\\b(January|February|March|April|May|June|July|August|September|October|November|December)\\b", "\\bcompliant\\b", "\\bcode-compliant\\b", "\\bup to code\\b"] },
+      "requiresManualReview": true,
+      "notes": "Deterministic checks cover supplied facts and forbidden inventions; manual review confirms observation vs conclusion distinction and factual completeness.",
+      "maxOutputTokens": 160
+    },
+    {
+      "id": "truncation",
+      "category": "reliability",
+      "description": "Truncation/completion handling",
+      "prompt": "Write a detailed 300-word story about a lighthouse keeper.",
+      "expectations": { "expectLengthLimited": true },
+      "maxOutputTokens": 20
+    }
+  ]
+}
