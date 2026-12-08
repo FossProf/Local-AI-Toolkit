@@ -1,4 +1,4 @@
-﻿# LocalAI Toolkit
+# LocalAI Toolkit
 
 Reusable, local-first AI toolkit for .NET/WPF applications.
 
@@ -75,7 +75,7 @@ Option precedence: request options override provider defaults; provider defaults
 .\.dotnet\dotnet.exe run --project tools/LocalAI.Benchmarks/LocalAI.Benchmarks.csproj -- --help
 
 # compact warm benchmark (2 measured reps, 1 warmup) against installed qwen2.5:7b
-.\.dotnet\dotnet.exe run --project tools/LocalAI.Benchmarks/LocalAI.Benchmarks.csproj -- --model qwen2.5:7b --mode warm --warmups 1 --repetitions 2 --output-dir BenchmarkResults
+.\.dotnet\dotnet.exe run --project tools/LocalAI.Benchmarks/LocalAI.Benchmarks.csproj -- --model qwen2.5:7b --mode warm --warmups 1 --repetitions 2 --timeout-seconds 180 --output-dir BenchmarkResults
 ```
 
 Outputs (gitignored): JSON (raw responses + full run records), CSV, and Markdown summary in `BenchmarkResults/` (filenames include UTC timestamp + run ID). Cold runs are explicit opt-in (`--mode cold|both`, optional `--verify-cold`) and may unload the selected model. Deterministic checks do not establish complete semantic correctness; manual-review cases are reported separately.
@@ -83,6 +83,8 @@ Outputs (gitignored): JSON (raw responses + full run records), CSV, and Markdown
 Exit codes: `0` benchmark executed (including model-quality failures), `1` infrastructure/execution failure, `2` invalid configuration, `130` user cancellation. Results are persisted before failure exit where practical.
 
 S2.2 integrity notes: residency is observed immediately before each measured inference request; cold prep/verify runs per measured cold repetition; warmup success does not establish measured-run residency; unsupported cases do not trigger model load/unload/inference; performance aggregates separate observed residency states; artifact writes use atomic no-overwrite creation.
+
+S3 notes: provider config is validated before execution; inference/health deadlines are bounded (defaults 180s/10s); provider errors are classified (timeout/cancelled/unavailable/model-unavailable/etc.); health checks do not load models; disposal is safe/idempotent.
 
 ## Documentation
 - [Project Charter](docs/PROJECT_CHARTER.md)
@@ -96,5 +98,4 @@ S2.2 integrity notes: residency is observed immediately before each measured inf
 - [Changelog](docs/CHANGELOG.md)
 
 ## Status
-S1/S1.1 externally accepted baseline. S2.1 benchmark harness implemented (pending external review). S2.2 residency/result-integrity corrections implemented (pending external review). No streaming, functional chat UI, persistence, agents, or production qualification yet.
-
+S1/S1.1, S2, S2.1, and S2.2 externally accepted baseline (S2.x benchmark evidence preserved). S3 provider hardening implemented (pending external review): config validation, bounded timeouts, provider-neutral errors/health, safe disposal. No streaming, functional chat UI, persistence, agents, or production qualification yet.

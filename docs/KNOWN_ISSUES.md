@@ -1,4 +1,4 @@
-﻿# Known Issues - LocalAI Toolkit
+# Known Issues - LocalAI Toolkit
 
 ## KI-001 - .NET 10 SDK not installed system-wide (environment)
 - **Observed:** 2026-12-07
@@ -12,3 +12,10 @@
 - **Resolved:** 2026-12-07
 - **Description:** `LocalAI.Standalone` and `LocalAI.SampleHost` were built but not runtime-verified in the agent session.
 - **Resolution:** User manually confirmed both WPF shells launch on desktop (S0.1 external review / pre-S1).
+
+## KI-003 - Cold unload verification can be unverified (limitation)
+- **Observed:** 2026-12-08 (S2.2/S3)
+- **Severity:** Low (evidence limitation)
+- **Description:** Cold residency verification uses Ollama `/api/ps` best-effort evidence. A model may remain listed after unload request, producing `unverified` cold evidence even when inference still completes.
+- **Impact:** Cold comparisons require explicit per-run observed residency evidence; unverified cold reps must not be counted as verified-cold.
+- **Resolution/mitigation:** Keep per-measured-run residency observation and observed-state-separated aggregates (S2.2). Do not claim verified-cold without explicit evidence.

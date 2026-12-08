@@ -1,4 +1,4 @@
-﻿# Testing - LocalAI Toolkit
+# Testing - LocalAI Toolkit
 
 ## Prerequisites
 - .NET 10 SDK matching `global.json` (`10.0.100`, roll-forward latestFeature).
@@ -52,3 +52,13 @@ User-confirmed desktop launch verification completed for both shells (KI-002 res
 - Live cold probe (actual): verified-cold, load 11287.1309ms, total 12860.3871ms, 4.735 tok/s, pass.
 - Infra failure checks (actual): unavailable endpoint -> exit 1, timed-out unevaluated result persisted; missing model -> exit 1, infrastructure failure persisted.
 - Exit codes: 0 executed (incl. model-quality failures), 1 infrastructure/execution failure, 2 invalid config, 130 cancelled.
+
+## S3 provider hardening verification (2026-12-08)
+- Restore: PASS (`dotnet restore LocalAI.Toolkit.sln`)
+- Build: PASS Debug/Release (`dotnet build LocalAI.Toolkit.sln -c Debug --no-restore`; `-c Release --no-restore`)
+- Tests (deterministic): PASS
+  - `LocalAI.Core.Tests` (Release): 7 passed
+  - `LocalAI.Providers.Ollama.Tests` (`--filter "Category!=Live"`, Release): 48 passed
+  - `LocalAI.Benchmarks.Tests` (Release): 13 passed
+- Live targeted S3 checks (actual, local Ollama, `qwen2.5:7b`): health/readiness ready (version 0.40.21); exact-echo completed (`Local AI operational.`); missing-model readiness reachable/not-ready; unavailable endpoint timeout/unreachable classification; 1ms inference deadline classified timeout; 1ms caller cancellation raised `TaskCanceledException`.
+- Limitation: cold unload verification is best-effort via `/api/ps` and may report unverified when model remains listed.

@@ -244,6 +244,8 @@ public static class Program
             Endpoint = new Uri(config.Endpoint),
             DefaultModel = config.Models.FirstOrDefault() ?? OllamaOptions.Default.DefaultModel,
             MaxConcurrency = 1,
+            InferenceTimeout = TimeSpan.FromSeconds(config.TimeoutSeconds),
+            HealthTimeout = OllamaOptions.DefaultHealthTimeout,
             Defaults = new OllamaOptions.ChatRequestDefaults
             {
                 Temperature = config.Temperature,
@@ -300,5 +302,6 @@ internal sealed class OllamaChatProviderAdapter : IDisposableChatProvider
     public Task<LocalAI.Core.Models.ChatResponse> SendChatAsync(LocalAI.Core.Models.ChatRequest request, CancellationToken cancellationToken = default) => _inner.SendChatAsync(request, cancellationToken);
     public Task<IReadOnlyList<LocalAI.Core.Models.ModelInfo>> ListModelsAsync(CancellationToken cancellationToken = default) => _inner.ListModelsAsync(cancellationToken);
     public Task<bool> IsModelAvailableAsync(string modelName, CancellationToken cancellationToken = default) => _inner.IsModelAvailableAsync(modelName, cancellationToken);
+    public Task<LocalAI.Core.Models.ProviderHealthStatus> CheckHealthAsync(CancellationToken cancellationToken = default) => _inner.CheckHealthAsync(cancellationToken);
     public void Dispose() => _inner.Dispose();
 }

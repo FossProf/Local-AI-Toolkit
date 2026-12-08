@@ -29,4 +29,18 @@ internal sealed class FakeChatProvider : IChatProvider
 
     public Task<bool> IsModelAvailableAsync(string modelName, CancellationToken cancellationToken = default)
         => Task.FromResult(true);
+
+    public Task<ProviderHealthStatus> CheckHealthAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult(new ProviderHealthStatus
+        {
+            ProviderId = ProviderId,
+            IsReachable = true,
+            IsModelAvailable = true,
+            IsReady = true,
+            Model = "fake-model",
+            Endpoint = "http://127.0.0.1:1",
+            CheckedAtUtc = DateTimeOffset.UtcNow
+        });
+
+    public void Dispose() { }
 }

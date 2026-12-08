@@ -1,4 +1,4 @@
-﻿# Requirements - LocalAI Toolkit
+# Requirements - LocalAI Toolkit
 
 Status legend: **[C]** current slice scope / implemented foundation, **[F]** future slice.
 
@@ -6,10 +6,11 @@ Status legend: **[C]** current slice scope / implemented foundation, **[F]** fut
 
 ### Core / abstraction
 - **FR-01 [C/S1]** Provide provider-independent abstractions for chat/request execution in `LocalAI.Core` (`IChatProvider`, request/response/message/options/metrics contracts).
-- **FR-02 [C/S1]** Support Ollama as the initial provider via `LocalAI.Providers.Ollama` (baseline Ollama 0.40.21; default endpoint `http://127.0.0.1:11434`, configurable; loopback-only in S1).
-- **FR-03 [C/S1]** Support default development model `qwen2.5:7b` (configurable). Baseline defaults: `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, concurrency=1.
+- **FR-02 [C/S1-S3]** Support Ollama as the initial provider via `LocalAI.Providers.Ollama` (baseline Ollama 0.40.21; default endpoint `http://127.0.0.1:11434`, configurable; loopback-only).
+- **FR-03 [C/S1-S3]** Support default development model `qwen2.5:7b` (configurable). Baseline defaults: `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, concurrency=1, inference deadline 180s, health/discovery deadline 10s.
 - **FR-04 [F/S4+]** Support streaming responses (default when implemented; S1 non-streaming only).
-- **FR-05 [C/S1 basic / F hardened]** Support cancellation of in-flight requests (CancellationToken propagation).
+- **FR-05 [C/S3]** Support cancellation of in-flight requests (CancellationToken propagation) with caller-cancellation precedence over deadlines, bounded timeouts, provider-neutral error classification, and safe disposal/lifecycle behavior.
+- **FR-05a [C/S3]** Provide a minimal provider-neutral health/readiness contract (reachability, configured model availability, readiness, diagnostics) with no inference/model-load side effects.
 - **FR-06 [F/S5]** Support conversation persistence.
 - **FR-07 [F/S6]** Support profiles (model/system prompt/parameters).
 - **FR-08 [F/S9]** Support host-provided context injection.

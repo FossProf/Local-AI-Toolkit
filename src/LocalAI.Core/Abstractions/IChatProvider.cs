@@ -2,7 +2,7 @@
 
 namespace LocalAI.Core.Abstractions;
 
-public interface IChatProvider
+public interface IChatProvider : IDisposable
 {
     string ProviderId { get; }
 
@@ -11,4 +11,6 @@ public interface IChatProvider
     Task<IReadOnlyList<ModelInfo>> ListModelsAsync(CancellationToken cancellationToken = default);
 
     Task<bool> IsModelAvailableAsync(string modelName, CancellationToken cancellationToken = default);
+
+    Task<ProviderHealthStatus> CheckHealthAsync(CancellationToken cancellationToken = default);
 }

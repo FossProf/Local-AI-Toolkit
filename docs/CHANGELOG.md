@@ -5,7 +5,7 @@
 ### Added (S0 - Foundation, externally accepted)
 - Initial solution `LocalAI.Toolkit.sln` with projects: `LocalAI.Core`, `LocalAI.Providers.Ollama`, `LocalAI.Chat.Wpf`, `LocalAI.Standalone`, `LocalAI.SampleHost`, `LocalAI.Core.Tests`, `LocalAI.Providers.Ollama.Tests`.
 - Centralized build config: `global.json` (pins .NET 10 SDK 10.0.100), `Directory.Build.props`, `Directory.Packages.props`, `.editorconfig`.
-- Minimal WPF shells for Standalone ("LocalAI Toolkit — Standalone") and Sample Host ("LocalAI Toolkit — Sample Host").
+- Minimal WPF shells for Standalone ("LocalAI Toolkit â€” Standalone") and Sample Host ("LocalAI Toolkit â€” Sample Host").
 - Placeholder embeddable `ChatControl` in `LocalAI.Chat.Wpf`.
 - Architecture dependency tests.
 - Governance/documentation: `AGENTS.md`, `README.md`, `docs/*` (charter, requirements, architecture, roadmap, project state, decisions, known issues, testing, changelog).
@@ -111,3 +111,39 @@
 - S2.2 pending external review.
 - Provider lifecycle/timeout/runtime-wide concurrency hardening deferred (S3+).
 - Streaming/TTFT, native schema/tool-calling, remote inference, agent eval, auto model routing deferred.
+
+## [Unreleased] - S3
+
+### Added (S3)
+- Provider-neutral reliability contracts: `AiProviderErrorCategory`, `AiProviderException` classification fields, `ProviderHealthStatus`, `ProviderOperationDiagnostic`, and `IChatProvider.CheckHealthAsync()`.
+- `OllamaOptions` validation and bounded deadlines: `InferenceTimeout` (default 180s) and `HealthTimeout` (default 10s).
+
+### Changed (S3)
+- `IChatProvider` now includes `CheckHealthAsync` and inherits `IDisposable` for explicit lifecycle management.
+- Ollama provider enforces config/request validation before network execution, preserves request > provider-default > toolkit-default precedence, applies queue-inclusive inference deadlines, keeps caller-cancellation precedence, and emits minimal structured operation diagnostics (no prompt/response content).
+- Benchmark harness adapted for revised provider contracts/deadline semantics only; S2 result/artifact semantics preserved. Benchmark default timeout aligned to 180s.
+
+### Fixed (S3)
+- Safe provider disposal: idempotent dispose, reject-after-dispose, in-flight cancellation/disposal classification, and gate/resource release safety.
+- Classified provider failures (config/request/model-unavailable/transport/runtime/malformed/timeout/cancelled/disposed) without collapsing timeouts/cancellation into model-quality failures.
+
+### Verification (S3)
+- Restore: PASS (`dotnet restore LocalAI.Toolkit.sln`, local .NET 10 SDK 10.0.100).
+- Build: PASS Debug/Release (`dotnet build LocalAI.Toolkit.sln -c Debug --no-restore`; `-c Release --no-restore`) with pre-existing analyzer warnings (CA1707/CA2000/CA1515/CA1812/CA1869/IDE0011/xUnit1031 etc.) and no errors.
+- Tests (deterministic): PASS
+  - `LocalAI.Core.Tests` (Release): 7 passed
+  - `LocalAI.Providers.Ollama.Tests` (`Category!=Live`, Release): 48 passed
+  - `LocalAI.Benchmarks.Tests` (Release): 13 passed
+- Live `qwen2.5:7b` (actual, 2026-12-08, local Ollama, targeted S3 checks): health/readiness ready (0.40.21). Exact-echo completed (`Local AI operational.`). Missing-model readiness reported reachable/not-available/not-ready. Unavailable endpoint classified timeout/unreachable. Bounded 1ms inference deadline classified timeout. Caller 1ms cancellation raised `TaskCanceledException` (precedence preserved). No Ollama stop/unrelated-model changes.
+
+### Deviations
+- .NET 10 SDK not system-installed; used local `.dotnet/` SDK (KI-001).
+- Full solution `dotnet test --filter Category!=Live` not rerun as a single command in S3; affected/component projects were rerun (counts above).
+- Pre-existing analyzer warnings remain; no non-lifecycle warning cleanup outside S3-touched code.
+
+### Known issues / deferred
+- S3 pending external review.
+- Runtime-wide concurrency scheduling across provider instances deferred.
+- Cold unload verification remains best-effort (`/api/ps`) and can be unverified when model remains listed.
+- Streaming/TTFT, functional UI, persistence, profiles, structured output enforcement, tools/agents, remote inference, auto retries/routing, new model installs deferred.
+

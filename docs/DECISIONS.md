@@ -1,4 +1,4 @@
-﻿# Decisions - LocalAI Toolkit
+# Decisions - LocalAI Toolkit
 
 ## D-001 - Solution format: `.sln`
 - **Date:** 2026-12-07
@@ -123,3 +123,9 @@
 - **Status:** Accepted (pending external review)
 - **Decision:** Observe runtime residency immediately before each measured inference request; do not reuse stale evidence. Cold prep/verify is per measured cold repetition. Warmup success does not establish measured-run residency. Unsupported cases must not trigger probe/cold prep/inference/unload. Performance aggregates separate observed residency states; artifact writes use atomic no-overwrite creation.
 - **Rationale:** Prevents misleading cold/warm claims and protects benchmark evidence integrity.
+
+## D-022 - S3 provider hardening contract
+- **Date:** 2026-12-08
+- **Status:** Accepted (pending external review)
+- **Decision:** Keep `IChatProvider` provider-neutral and extend it with `CheckHealthAsync` + `IDisposable`. Add provider-neutral error category/health/diagnostic contracts. Validate config before use, enforce bounded inference (180s default) and health (10s default) deadlines including queue wait, preserve caller-cancellation precedence, and keep instance-level concurrency (default 1). No automatic retries/fallback/model switching.
+- **Rationale:** Establishes production-oriented reliability/lifecycle foundation before S4 streaming without breaking provider independence or S2 benchmark semantics.

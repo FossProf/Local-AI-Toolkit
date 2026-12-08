@@ -1,4 +1,6 @@
-﻿using System.Net;
+﻿using System.Diagnostics;
+using System.Globalization;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -14,6 +16,9 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
     private readonly bool _ownsClient;
     private readonly OllamaOptions _options;
     private readonly SemaphoreSlim _concurrencyGate;
+    private readonly CancellationTokenSource _disposeCts = new();
+    private readonly object _disposeLock = new();
+    private int _disposed;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
@@ -26,13 +31,7 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
 
     internal OllamaChatProvider(OllamaOptions? options, HttpMessageHandler? httpHandler, bool handlerOwnedByProvider = false)
     {
-        _options = options ?? OllamaOptions.Default;
-        ValidateEndpoint(_options.Endpoint);
-
-        if (_options.MaxConcurrency < 1)
-        {
-            throw new ArgumentOutOfRangeException(nameof(options), "MaxConcurrency must be at least 1.");
-        }
+        _options = ValidateAndNormalizeOptions(options ?? OllamaOptions.Default);
 
         if (httpHandler is not null)
         {
@@ -66,52 +65,58 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
 
     public async Task<ChatResponse> SendChatAsync(ChatRequest request, CancellationToken cancellationToken = default)
     {
+        ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(request);
-        if (request.Messages is null || request.Messages.Count == 0)
-        {
-            throw new ArgumentException("At least one message is required.", nameof(request));
-        }
+        ValidateRequest(request);
 
-        ValidateEndpoint(_options.Endpoint);
         var model = ResolveModel(request.Model);
         var payload = BuildChatPayload(request, model);
+        var correlationId = Guid.NewGuid().ToString("N");
+        const string operation = "chat";
+        var sw = Stopwatch.StartNew();
+        var queueSw = Stopwatch.StartNew();
+        var acquired = false;
 
-        await _concurrencyGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        using var linked = CreateLinkedCts(_options.InferenceTimeout, cancellationToken);
         try
         {
+            await _concurrencyGate.WaitAsync(linked.Token).ConfigureAwait(false);
+            acquired = true;
+            queueSw.Stop();
+            ThrowIfDisposed();
+
             using var content = new StringContent(JsonSerializer.Serialize(payload, JsonOptions), Encoding.UTF8, "application/json");
-            using var response = await SendAsync(HttpMethod.Post, "api/chat", content, cancellationToken).ConfigureAwait(false);
-            var body = await ReadBodyAsync(response, cancellationToken).ConfigureAwait(false);
+            using var response = await SendAsync(HttpMethod.Post, "api/chat", content, linked.Token).ConfigureAwait(false);
+            var body = await ReadBodyAsync(response, linked.Token).ConfigureAwait(false);
             EnsureSuccess(response, body, model);
 
             OllamaChatResponseDto dto;
             try
             {
                 dto = JsonSerializer.Deserialize<OllamaChatResponseDto>(body, JsonOptions)
-                      ?? throw new AiProviderException("Ollama returned an empty response.");
+                      ?? throw new AiProviderException(AiProviderErrorCategory.MalformedResponse, "Ollama returned an empty response.");
             }
             catch (JsonException ex)
             {
-                throw new AiProviderException("Ollama returned a malformed response.", ex);
+                throw new AiProviderException(AiProviderErrorCategory.MalformedResponse, "Ollama returned a malformed response.", innerException: ex);
             }
 
             if (dto.Message is null || dto.Message.Content is null)
             {
-                throw new AiProviderException("Ollama returned an incomplete response (missing message content).");
+                throw new AiProviderException(AiProviderErrorCategory.MalformedResponse, "Ollama returned an incomplete response (missing message content).");
             }
 
             if (dto.Done is not true)
             {
-                throw new AiProviderException("Ollama returned an incomplete response (done flag not set).");
+                throw new AiProviderException(AiProviderErrorCategory.MalformedResponse, "Ollama returned an incomplete response (done flag not set).");
             }
 
-            var status = MapStatus(dto.DoneReason);
-            return new ChatResponse
+            var result = new ChatResponse
             {
                 Content = dto.Message.Content,
                 ReasoningContent = dto.Message.Thinking ?? dto.Message.Reasoning,
                 Model = string.IsNullOrWhiteSpace(dto.Model) ? model : dto.Model,
-                Status = status,
+                Status = MapStatus(dto.DoneReason),
                 FinishReason = dto.DoneReason,
                 Usage = new UsageMetrics
                 {
@@ -126,37 +131,78 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
                     EvalDuration = FromNanoseconds(dto.EvalDuration)
                 }
             };
+
+            EmitDiagnostic(correlationId, operation, model, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "success", null);
+            return result;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            EmitDiagnostic(correlationId, operation, model, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "failure", (ex as AiProviderException)?.Category.ToString());
+            throw;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            EmitDiagnostic(correlationId, operation, model, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "cancelled", nameof(AiProviderErrorCategory.Cancelled));
+            throw;
+        }
+        catch (ObjectDisposedException ex) when (Volatile.Read(ref _disposed) == 1 || _disposeCts.IsCancellationRequested)
+        {
+            EmitDiagnostic(correlationId, operation, model, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "disposed", nameof(AiProviderErrorCategory.Disposed));
+            throw new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: ex);
+        }
+        catch (OperationCanceledException) when (Volatile.Read(ref _disposed) == 1 || _disposeCts.IsCancellationRequested)
+        {
+            EmitDiagnostic(correlationId, operation, model, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "disposed", nameof(AiProviderErrorCategory.Disposed));
+            throw new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: new ObjectDisposedException(nameof(OllamaChatProvider)));
+        }
+        catch (OperationCanceledException ex)
+        {
+            EmitDiagnostic(correlationId, operation, model, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "timeout", nameof(AiProviderErrorCategory.Timeout));
+            throw new AiProviderException(AiProviderErrorCategory.Timeout, $"Ollama inference deadline exceeded ({_options.InferenceTimeout.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)}s).", isTransient: true, innerException: ex);
         }
         finally
         {
-            _concurrencyGate.Release();
+            if (acquired)
+            {
+                SafeRelease();
+            }
         }
     }
 
     public async Task<IReadOnlyList<ModelInfo>> ListModelsAsync(CancellationToken cancellationToken = default)
     {
-        ValidateEndpoint(_options.Endpoint);
-        await _concurrencyGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        ThrowIfDisposed();
+        var correlationId = Guid.NewGuid().ToString("N");
+        const string operation = "list-models";
+        var sw = Stopwatch.StartNew();
+        var queueSw = Stopwatch.StartNew();
+        var acquired = false;
+        using var linked = CreateLinkedCts(_options.HealthTimeout, cancellationToken);
         try
         {
-            using var response = await SendAsync(HttpMethod.Get, "api/tags", null, cancellationToken).ConfigureAwait(false);
-            var body = await ReadBodyAsync(response, cancellationToken).ConfigureAwait(false);
+            await _concurrencyGate.WaitAsync(linked.Token).ConfigureAwait(false);
+            acquired = true;
+            queueSw.Stop();
+            ThrowIfDisposed();
+
+            using var response = await SendAsync(HttpMethod.Get, "api/tags", null, linked.Token).ConfigureAwait(false);
+            var body = await ReadBodyAsync(response, linked.Token).ConfigureAwait(false);
             EnsureSuccess(response, body, model: null);
 
             OllamaTagsResponseDto dto;
             try
             {
                 dto = JsonSerializer.Deserialize<OllamaTagsResponseDto>(body, JsonOptions)
-                      ?? throw new AiProviderException("Ollama returned an invalid model inventory response.");
+                      ?? throw new AiProviderException(AiProviderErrorCategory.MalformedResponse, "Ollama returned an invalid model inventory response.");
             }
             catch (JsonException ex)
             {
-                throw new AiProviderException("Ollama returned a malformed model inventory response.", ex);
+                throw new AiProviderException(AiProviderErrorCategory.MalformedResponse, "Ollama returned a malformed model inventory response.", innerException: ex);
             }
 
             if (dto.Models is null)
             {
-                throw new AiProviderException("Ollama returned an invalid model inventory response (missing models list).");
+                throw new AiProviderException(AiProviderErrorCategory.MalformedResponse, "Ollama returned an invalid model inventory response (missing models list).");
             }
 
             var result = new List<ModelInfo>(dto.Models.Count);
@@ -164,17 +210,46 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
             {
                 if (m is null || string.IsNullOrWhiteSpace(m.Name))
                 {
-                    throw new AiProviderException("Ollama returned an invalid model inventory entry.");
+                    throw new AiProviderException(AiProviderErrorCategory.MalformedResponse, "Ollama returned an invalid model inventory entry.");
                 }
 
                 result.Add(new ModelInfo(m.Name));
             }
 
+            EmitDiagnostic(correlationId, operation, null, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "success", null);
             return result;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            EmitDiagnostic(correlationId, operation, null, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "failure", (ex as AiProviderException)?.Category.ToString());
+            throw;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            EmitDiagnostic(correlationId, operation, null, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "cancelled", nameof(AiProviderErrorCategory.Cancelled));
+            throw;
+        }
+        catch (ObjectDisposedException ex) when (Volatile.Read(ref _disposed) == 1 || _disposeCts.IsCancellationRequested)
+        {
+            EmitDiagnostic(correlationId, operation, null, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "disposed", nameof(AiProviderErrorCategory.Disposed));
+            throw new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: ex);
+        }
+        catch (OperationCanceledException) when (Volatile.Read(ref _disposed) == 1 || _disposeCts.IsCancellationRequested)
+        {
+            EmitDiagnostic(correlationId, operation, null, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "disposed", nameof(AiProviderErrorCategory.Disposed));
+            throw new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: new ObjectDisposedException(nameof(OllamaChatProvider)));
+        }
+        catch (OperationCanceledException ex)
+        {
+            EmitDiagnostic(correlationId, operation, null, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "timeout", nameof(AiProviderErrorCategory.Timeout));
+            throw new AiProviderException(AiProviderErrorCategory.Timeout, $"Ollama health/discovery deadline exceeded ({_options.HealthTimeout.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)}s).", isTransient: true, innerException: ex);
         }
         finally
         {
-            _concurrencyGate.Release();
+            if (acquired)
+            {
+                SafeRelease();
+            }
         }
     }
 
@@ -182,15 +257,126 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
     {
         if (string.IsNullOrWhiteSpace(modelName))
         {
-            throw new ArgumentException("Model name is required.", nameof(modelName));
+            throw new AiProviderException(AiProviderErrorCategory.InvalidRequest, "Model name is required.");
         }
 
         var models = await ListModelsAsync(cancellationToken).ConfigureAwait(false);
         return models.Any(m => string.Equals(m.Name, modelName, StringComparison.OrdinalIgnoreCase));
     }
 
+    public async Task<ProviderHealthStatus> CheckHealthAsync(CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        var sw = Stopwatch.StartNew();
+        var correlationId = Guid.NewGuid().ToString("N");
+        using var linked = CreateLinkedCts(_options.HealthTimeout, cancellationToken);
+
+        try
+        {
+            string? version = null;
+            var acquired = false;
+            try
+            {
+                await _concurrencyGate.WaitAsync(linked.Token).ConfigureAwait(false);
+                acquired = true;
+                ThrowIfDisposed();
+                using var response = await SendAsync(HttpMethod.Get, "api/version", null, linked.Token).ConfigureAwait(false);
+                var body = await ReadBodyAsync(response, linked.Token).ConfigureAwait(false);
+                EnsureSuccess(response, body, model: null);
+                try
+                {
+                    using var doc = JsonDocument.Parse(body);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String)
+                    {
+                        version = v.GetString();
+                    }
+                }
+                catch (JsonException)
+                {
+                    // version is diagnostic-only
+                }
+            }
+            finally
+            {
+                if (acquired)
+                {
+                    SafeRelease();
+                }
+            }
+
+            var models = await ListModelsAsync(linked.Token).ConfigureAwait(false);
+            var modelAvailable = models.Any(m => string.Equals(m.Name, _options.DefaultModel, StringComparison.OrdinalIgnoreCase));
+            var status = new ProviderHealthStatus
+            {
+                ProviderId = ProviderId,
+                IsReachable = true,
+                IsModelAvailable = modelAvailable,
+                IsReady = modelAvailable,
+                ProviderVersion = version,
+                Endpoint = _options.Endpoint.ToString(),
+                Model = _options.DefaultModel,
+                Message = modelAvailable
+                    ? "Provider reachable and configured model is available."
+                    : $"Provider reachable but configured model '{_options.DefaultModel}' is not available.",
+                LatencyMs = sw.Elapsed.TotalMilliseconds,
+                CheckedAtUtc = DateTimeOffset.UtcNow
+            };
+            EmitDiagnostic(correlationId, "health", _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, status.IsReady ? "ready" : "degraded", null);
+            return status;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            EmitDiagnostic(correlationId, "health", _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, "cancelled", nameof(AiProviderErrorCategory.Cancelled));
+            throw;
+        }
+        catch (OperationCanceledException) when (Volatile.Read(ref _disposed) == 1 || _disposeCts.IsCancellationRequested)
+        {
+            EmitDiagnostic(correlationId, "health", _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, "disposed", nameof(AiProviderErrorCategory.Disposed));
+            throw new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: new ObjectDisposedException(nameof(OllamaChatProvider)));
+        }
+        catch (OperationCanceledException)
+        {
+            EmitDiagnostic(correlationId, "health", _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, "timeout", nameof(AiProviderErrorCategory.Timeout));
+            return new ProviderHealthStatus
+            {
+                ProviderId = ProviderId,
+                IsReachable = false,
+                IsModelAvailable = false,
+                IsReady = false,
+                Endpoint = _options.Endpoint.ToString(),
+                Model = _options.DefaultModel,
+                Message = $"Provider health check timed out ({_options.HealthTimeout.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)}s).",
+                LatencyMs = sw.Elapsed.TotalMilliseconds,
+                CheckedAtUtc = DateTimeOffset.UtcNow,
+                ErrorCategory = nameof(AiProviderErrorCategory.Timeout)
+            };
+        }
+        catch (AiProviderException ex) when (ex.Category == AiProviderErrorCategory.Disposed)
+        {
+            EmitDiagnostic(correlationId, "health", _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, "disposed", ex.Category.ToString());
+            throw;
+        }
+        catch (AiProviderException ex)
+        {
+            EmitDiagnostic(correlationId, "health", _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, "unhealthy", ex.Category.ToString());
+            return new ProviderHealthStatus
+            {
+                ProviderId = ProviderId,
+                IsReachable = ex.Category != AiProviderErrorCategory.RuntimeUnavailable && ex.Category != AiProviderErrorCategory.TransportFailure && ex.Category != AiProviderErrorCategory.Timeout,
+                IsModelAvailable = false,
+                IsReady = false,
+                Endpoint = _options.Endpoint.ToString(),
+                Model = _options.DefaultModel,
+                Message = ex.Message,
+                LatencyMs = sw.Elapsed.TotalMilliseconds,
+                CheckedAtUtc = DateTimeOffset.UtcNow,
+                ErrorCategory = ex.Category.ToString()
+            };
+        }
+    }
     private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, HttpContent? content, CancellationToken cancellationToken)
     {
+        ThrowIfDisposed();
         try
         {
             using var request = new HttpRequestMessage(method, path) { Content = content };
@@ -198,7 +384,7 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
             if (IsRedirect(response.StatusCode))
             {
                 response.Dispose();
-                throw new AiProviderException("Ollama endpoint returned a redirect, which is not allowed.");
+                throw new AiProviderException(AiProviderErrorCategory.ProviderRejected, "Ollama endpoint returned a redirect, which is not allowed.", isTransient: false, httpStatusCode: (int)response.StatusCode);
             }
 
             return response;
@@ -207,9 +393,22 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
         {
             throw;
         }
+        catch (ObjectDisposedException ex) when (Volatile.Read(ref _disposed) == 1 || _disposeCts.IsCancellationRequested)
+        {
+            throw new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: ex);
+        }
         catch (HttpRequestException ex)
         {
-            throw new AiProviderException($"Failed to connect to Ollama at {_options.Endpoint}.", ex);
+            var category = ClassifyTransportFailure(ex);
+            throw new AiProviderException(category, $"Failed to reach Ollama at {_options.Endpoint}.", isTransient: true, innerException: ex);
+        }
+        catch (InvalidOperationException ex) when (Volatile.Read(ref _disposed) == 1 || _disposeCts.IsCancellationRequested)
+        {
+            throw new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: ex);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new AiProviderException(AiProviderErrorCategory.TransportFailure, "Ollama request could not be sent.", isTransient: true, innerException: ex);
         }
     }
 
@@ -223,9 +422,9 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
         {
             throw;
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException)
+        catch (Exception ex) when (ex is HttpRequestException or IOException or ObjectDisposedException)
         {
-            throw new AiProviderException("Failed to read response from Ollama.", ex);
+            throw new AiProviderException(AiProviderErrorCategory.TransportFailure, "Failed to read response from Ollama.", isTransient: true, innerException: ex);
         }
     }
 
@@ -237,18 +436,25 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
         }
 
         var detail = TryExtractError(body);
+        var status = (int)response.StatusCode;
         if (response.StatusCode == HttpStatusCode.NotFound && model is not null)
         {
-            throw new AiProviderException($"Ollama model '{model}' was not found. {detail}".Trim());
+            var msg = $"Ollama model '{model}' was not found.";
+            if (!string.IsNullOrWhiteSpace(detail))
+            {
+                msg += " " + detail;
+            }
+            throw new AiProviderException(AiProviderErrorCategory.ModelUnavailable, msg, isTransient: false, httpStatusCode: status, providerDetail: detail);
         }
 
-        var message = $"Ollama request failed with HTTP {(int)response.StatusCode} ({response.ReasonPhrase}).";
+        var category = status >= 500 ? AiProviderErrorCategory.RuntimeUnavailable : AiProviderErrorCategory.ProviderRejected;
+        var transient = status == 408 || status == 429 || status >= 500;
+        var message = $"Ollama request failed with HTTP {status} ({response.ReasonPhrase}).";
         if (!string.IsNullOrWhiteSpace(detail))
         {
             message += " " + detail;
         }
-
-        throw new AiProviderException(message);
+        throw new AiProviderException(category, message, isTransient: transient, httpStatusCode: status, providerDetail: detail);
     }
 
     private static string? TryExtractError(string body)
@@ -288,15 +494,71 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
         return code >= 300 && code < 400;
     }
 
+    private static AiProviderErrorCategory ClassifyTransportFailure(HttpRequestException ex)
+    {
+        if (ex.InnerException is System.Net.Sockets.SocketException)
+        {
+            return AiProviderErrorCategory.RuntimeUnavailable;
+        }
+        return AiProviderErrorCategory.TransportFailure;
+    }
+
+    private static void ValidateRequest(ChatRequest request)
+    {
+        if (request.Messages is null || request.Messages.Count == 0)
+        {
+            throw new AiProviderException(AiProviderErrorCategory.InvalidRequest, "At least one message is required.");
+        }
+
+        for (var i = 0; i < request.Messages.Count; i++)
+        {
+            var m = request.Messages[i];
+            if (m is null)
+            {
+                throw new AiProviderException(AiProviderErrorCategory.InvalidRequest, $"Message at index {i} is null.");
+            }
+            if (m.Content is null)
+            {
+                throw new AiProviderException(AiProviderErrorCategory.InvalidRequest, $"Message content at index {i} is required.");
+            }
+            if (!Enum.IsDefined(m.Role))
+            {
+                throw new AiProviderException(AiProviderErrorCategory.InvalidRequest, $"Message role at index {i} is invalid.");
+            }
+        }
+
+        var options = request.Options;
+        if (options is null)
+        {
+            return;
+        }
+        if (options.Temperature is < 0 or > 2)
+        {
+            throw new AiProviderException(AiProviderErrorCategory.InvalidRequest, "Temperature must be between 0 and 2.");
+        }
+        if (options.ContextWindow is <= 0)
+        {
+            throw new AiProviderException(AiProviderErrorCategory.InvalidRequest, "ContextWindow must be greater than 0.");
+        }
+        if (options.MaxOutputTokens is <= 0)
+        {
+            throw new AiProviderException(AiProviderErrorCategory.InvalidRequest, "MaxOutputTokens must be greater than 0.");
+        }
+        if (options.KeepAlive is { } ka && ka < TimeSpan.Zero)
+        {
+            throw new AiProviderException(AiProviderErrorCategory.InvalidRequest, "KeepAlive must be zero or positive.");
+        }
+    }
+
     private string ResolveModel(string? requestModel)
     {
         var model = string.IsNullOrWhiteSpace(requestModel) ? _options.DefaultModel : requestModel;
         if (string.IsNullOrWhiteSpace(model))
         {
-            throw new ArgumentException("A model must be specified either in the request or in provider options.");
+            throw new AiProviderException(AiProviderErrorCategory.InvalidRequest, "A model must be specified either in the request or in provider options.");
         }
 
-        return model;
+        return model.Trim();
     }
 
     private Dictionary<string, object?> BuildChatPayload(ChatRequest request, string model)
@@ -349,7 +611,7 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
         ChatRole.System => "system",
         ChatRole.User => "user",
         ChatRole.Assistant => "assistant",
-        _ => throw new ArgumentOutOfRangeException(nameof(role), role, "Unsupported chat role.")
+        _ => throw new AiProviderException(AiProviderErrorCategory.InvalidRequest, $"Unsupported chat role '{role}'.")
     };
 
     private static ChatCompletionStatus MapStatus(string? doneReason)
@@ -379,31 +641,34 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
 
     private static void ValidateEndpoint(Uri endpoint)
     {
-        ArgumentNullException.ThrowIfNull(endpoint);
+        if (endpoint is null)
+        {
+            throw new AiProviderException(AiProviderErrorCategory.InvalidConfiguration, "Ollama endpoint is required.");
+        }
 
         if (!endpoint.IsAbsoluteUri)
         {
-            throw new AiProviderException("Ollama endpoint must be an absolute URI.");
+            throw new AiProviderException(AiProviderErrorCategory.InvalidConfiguration, "Ollama endpoint must be an absolute URI.");
         }
 
         if (endpoint.Scheme != Uri.UriSchemeHttp && endpoint.Scheme != Uri.UriSchemeHttps)
         {
-            throw new AiProviderException("Ollama endpoint must use HTTP or HTTPS.");
+            throw new AiProviderException(AiProviderErrorCategory.InvalidConfiguration, "Ollama endpoint must use HTTP or HTTPS.");
         }
 
         if (!string.IsNullOrEmpty(endpoint.UserInfo))
         {
-            throw new AiProviderException("Ollama endpoint must not contain user credentials.");
+            throw new AiProviderException(AiProviderErrorCategory.InvalidConfiguration, "Ollama endpoint must not contain user credentials.");
         }
 
         if (string.IsNullOrWhiteSpace(endpoint.Host))
         {
-            throw new AiProviderException("Ollama endpoint host is required.");
+            throw new AiProviderException(AiProviderErrorCategory.InvalidConfiguration, "Ollama endpoint host is required.");
         }
 
         if (!IsLoopbackHost(endpoint.Host))
         {
-            throw new AiProviderException($"Endpoint '{endpoint}' is not allowed. Remote endpoints require explicit authorization and future security controls; only loopback endpoints are permitted in S1.");
+            throw new AiProviderException(AiProviderErrorCategory.InvalidConfiguration, $"Endpoint '{endpoint}' is not allowed. Remote endpoints require explicit authorization and future security controls; only loopback endpoints are permitted.");
         }
     }
 
@@ -422,10 +687,121 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
         return false;
     }
 
+    private static OllamaOptions ValidateAndNormalizeOptions(OllamaOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ValidateEndpoint(options.Endpoint);
+
+        if (string.IsNullOrWhiteSpace(options.DefaultModel))
+        {
+            throw new AiProviderException(AiProviderErrorCategory.InvalidConfiguration, "DefaultModel is required.");
+        }
+        if (options.MaxConcurrency < 1)
+        {
+            throw new AiProviderException(AiProviderErrorCategory.InvalidConfiguration, "MaxConcurrency must be at least 1.");
+        }
+        if (options.InferenceTimeout <= TimeSpan.Zero)
+        {
+            throw new AiProviderException(AiProviderErrorCategory.InvalidConfiguration, "InferenceTimeout must be greater than zero.");
+        }
+        if (options.HealthTimeout <= TimeSpan.Zero)
+        {
+            throw new AiProviderException(AiProviderErrorCategory.InvalidConfiguration, "HealthTimeout must be greater than zero.");
+        }
+
+        var defaults = options.Defaults ?? new OllamaOptions.ChatRequestDefaults();
+        if (defaults.Temperature is < 0 or > 2)
+        {
+            throw new AiProviderException(AiProviderErrorCategory.InvalidConfiguration, "Default temperature must be between 0 and 2.");
+        }
+        if (defaults.ContextWindow is <= 0)
+        {
+            throw new AiProviderException(AiProviderErrorCategory.InvalidConfiguration, "Default ContextWindow must be greater than 0.");
+        }
+        if (defaults.MaxOutputTokens is <= 0)
+        {
+            throw new AiProviderException(AiProviderErrorCategory.InvalidConfiguration, "Default MaxOutputTokens must be greater than 0.");
+        }
+        if (defaults.KeepAlive is { } ka && ka < TimeSpan.Zero)
+        {
+            throw new AiProviderException(AiProviderErrorCategory.InvalidConfiguration, "Default KeepAlive must be zero or positive.");
+        }
+
+        return options with { DefaultModel = options.DefaultModel.Trim(), Defaults = defaults };
+    }
+
+    private CancellationTokenSource CreateLinkedCts(TimeSpan timeout, CancellationToken callerToken)
+    {
+        try
+        {
+            var linked = CancellationTokenSource.CreateLinkedTokenSource(callerToken, _disposeCts.Token);
+            linked.CancelAfter(timeout);
+            return linked;
+        }
+        catch (ObjectDisposedException ex)
+        {
+            throw new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: ex);
+        }
+    }
+
+    private void ThrowIfDisposed()
+    {
+        if (Volatile.Read(ref _disposed) == 1)
+        {
+            throw new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: new ObjectDisposedException(nameof(OllamaChatProvider)));
+        }
+    }
+
+    private void SafeRelease()
+    {
+        try
+        {
+            _concurrencyGate.Release();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Disposal can race with release; no further work is possible.
+        }
+    }
+
+    private static void EmitDiagnostic(string correlationId, string operation, string? model, double? queueMs, double? elapsedMs, string outcome, string? errorCategory)
+    {
+        try
+        {
+            var diag = new ProviderOperationDiagnostic
+            {
+                CorrelationId = correlationId,
+                Operation = operation,
+                Model = model,
+                QueueDurationMs = queueMs,
+                ElapsedMs = elapsedMs,
+                Outcome = outcome,
+                ErrorCategory = errorCategory,
+                TimestampUtc = DateTimeOffset.UtcNow
+            };
+            Console.Error.WriteLine($"[localai.provider] {JsonSerializer.Serialize(diag, JsonOptions)}");
+        }
+        catch
+        {
+            // Diagnostics must never break provider operations.
+        }
+    }
+
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) == 1)
+        {
+            return;
+        }
+
+        lock (_disposeLock)
+        {
+            try { _disposeCts.Cancel(); } catch { }
+        }
+
         _httpClient.Dispose();
         _concurrencyGate.Dispose();
+        _disposeCts.Dispose();
     }
 
     private sealed class OllamaChatResponseDto

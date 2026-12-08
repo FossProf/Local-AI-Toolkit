@@ -209,6 +209,17 @@ public sealed class BenchmarkExecutor
             cancelled = true;
             error = ex;
         }
+        catch (LocalAI.Core.Models.AiProviderException ex) when (ex.Category == LocalAI.Core.Models.AiProviderErrorCategory.Cancelled && cancellationToken.IsCancellationRequested)
+        {
+            cancelled = true;
+            error = ex;
+        }
+        catch (LocalAI.Core.Models.AiProviderException ex) when (ex.Category == LocalAI.Core.Models.AiProviderErrorCategory.Timeout)
+        {
+            timedOut = true;
+            cancelled = true;
+            error = new TimeoutException(ex.Message, ex);
+        }
         catch (Exception ex)
         {
             error = ex;

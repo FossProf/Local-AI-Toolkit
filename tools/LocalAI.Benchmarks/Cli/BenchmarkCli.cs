@@ -25,7 +25,7 @@ Options:
   --case <id>                 Case id filter (repeatable or comma-separated). Default: all
   --repetitions <n>           Measured repetitions per case/mode. Default: 2
   --warmups <n>               Warmup runs per model (warm mode). Default: 1
-  --timeout-seconds <n>       Per-request timeout. Default: 120
+  --timeout-seconds <n>       Per-request timeout. Default: 180
   --temperature <n>           Temperature. Default: 0.1
   --context-window <n>        Context window (num_ctx). Default: 4096
   --max-output-tokens <n>     Max output tokens (num_predict). Default: suite/case-defined
@@ -62,7 +62,7 @@ Notes:
         string suite = Path.Combine("tools", "LocalAI.Benchmarks", "Fixtures", "core-quality-v1.json");
         int repetitions = 2;
         int warmups = 1;
-        int timeout = 120;
+        int timeout = 180;
         double temperature = 0.1;
         int contextWindow = 4096;
         int? maxOutputTokens = null;

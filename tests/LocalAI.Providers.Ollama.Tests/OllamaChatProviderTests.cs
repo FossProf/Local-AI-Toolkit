@@ -280,6 +280,7 @@ public class OllamaChatProviderTests
         var ex = await Assert.ThrowsAsync<AiProviderException>(() => provider.SendChatAsync(new ChatRequest { Messages = [ChatMessage.User("hi")] }));
         Assert.Contains("500", ex.Message);
         Assert.Contains("boom", ex.Message);
+        Assert.Equal(AiProviderErrorCategory.RuntimeUnavailable, ex.Category);
     }
 
     [Fact]
@@ -313,7 +314,7 @@ public class OllamaChatProviderTests
         var handler = new StubHttpMessageHandler((req, ct) => throw new HttpRequestException("nope"));
         using var provider = new OllamaChatProvider(new OllamaOptions(), handler, false);
         var ex = await Assert.ThrowsAsync<AiProviderException>(() => provider.SendChatAsync(new ChatRequest { Messages = [ChatMessage.User("hi")] }));
-        Assert.Contains("Failed to connect", ex.Message);
+        Assert.Contains("Failed to reach Ollama", ex.Message);
     }
 
     [Fact]
