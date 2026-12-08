@@ -1,5 +1,8 @@
-﻿namespace LocalAI.Core.Models;
+﻿using System.Text.Json.Serialization;
 
+namespace LocalAI.Core.Models;
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum AiProviderErrorCategory
 {
     InvalidConfiguration,

@@ -1,5 +1,6 @@
 ﻿using System.Net;
 using System.Text;
+using System.Text.Json;
 using LocalAI.Core.Models;
 using Xunit;
 
@@ -54,16 +55,75 @@ public class OllamaChatProviderS3Tests
         using var p = new OllamaChatProvider(new OllamaOptions { DefaultModel = "qwen2.5:7b" }, h, false);
         var status = await p.CheckHealthAsync();
         Assert.True(status.IsReachable);
-        Assert.True(status.IsModelAvailable);
+        Assert.Equal(true, status.IsModelAvailable);
         Assert.True(status.IsReady);
         Assert.Equal("0.40.21", status.ProviderVersion);
+        Assert.Null(status.ErrorCategory);
 
         using var p2 = new OllamaChatProvider(new OllamaOptions { DefaultModel = "missing:model" }, h, false);
         var missing = await p2.CheckHealthAsync();
         Assert.True(missing.IsReachable);
-        Assert.False(missing.IsModelAvailable);
+        Assert.Equal(false, missing.IsModelAvailable);
         Assert.False(missing.IsReady);
         Assert.Contains("not available", missing.Message);
+        Assert.Equal(AiProviderErrorCategory.ModelUnavailable, missing.ErrorCategory);
+    }
+
+    [Fact]
+    public async Task CheckHealthAsync_ModelDiscoveryFailure_PreservesReachability()
+    {
+        var h = new StubHttpMessageHandler((req, ct) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/version")
+                return Task.FromResult(StubHttpMessageHandler.JsonResponse(new { version = "0.40.21" }));
+            return Task.FromResult(StubHttpMessageHandler.JsonResponse(new { error = "boom" }, HttpStatusCode.InternalServerError));
+        });
+        using var p = new OllamaChatProvider(new OllamaOptions { DefaultModel = "qwen2.5:7b" }, h, false);
+        var status = await p.CheckHealthAsync();
+        Assert.True(status.IsReachable);
+        Assert.Null(status.IsModelAvailable);
+        Assert.False(status.IsReady);
+        Assert.Equal("0.40.21", status.ProviderVersion);
+        Assert.Equal(AiProviderErrorCategory.RuntimeUnavailable, status.ErrorCategory);
+        Assert.Contains("inventory", status.Message);
+    }
+
+    [Fact]
+    public async Task CheckHealthAsync_MalformedVersion_DoesNotEstablishIdentity()
+    {
+        var h = new StubHttpMessageHandler((req, ct) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("not-json", Encoding.UTF8, "application/json")
+        }));
+        using var p = new OllamaChatProvider(new OllamaOptions(), h, false);
+        var status = await p.CheckHealthAsync();
+        Assert.True(status.IsReachable);
+        Assert.Null(status.ProviderVersion);
+        Assert.Null(status.IsModelAvailable);
+        Assert.False(status.IsReady);
+        Assert.Equal(AiProviderErrorCategory.MalformedResponse, status.ErrorCategory);
+    }
+
+    [Fact]
+    public async Task CheckHealthAsync_DeadlineBeforeReachability_ReturnsUnreachableTimeout()
+    {
+        var h = new StubHttpMessageHandler(async (req, ct) => { await Task.Delay(5000, ct); return StubHttpMessageHandler.JsonResponse(new { version = "0.40.21" }); });
+        using var p = new OllamaChatProvider(new OllamaOptions { HealthTimeout = TimeSpan.FromMilliseconds(50) }, h, false);
+        var status = await p.CheckHealthAsync();
+        Assert.False(status.IsReachable);
+        Assert.False(status.IsReady);
+        Assert.Null(status.IsModelAvailable);
+        Assert.Equal(AiProviderErrorCategory.Timeout, status.ErrorCategory);
+    }
+
+    [Fact]
+    public async Task CheckHealthAsync_CallerCancellation_Throws()
+    {
+        var h = new StubHttpMessageHandler(async (req, ct) => { await Task.Delay(5000, ct); return StubHttpMessageHandler.JsonResponse(new { version = "0.40.21" }); });
+        using var p = new OllamaChatProvider(new OllamaOptions(), h, false);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => p.CheckHealthAsync(cts.Token));
     }
 
     [Fact]
@@ -74,7 +134,7 @@ public class OllamaChatProviderS3Tests
         var status = await p.CheckHealthAsync();
         Assert.False(status.IsReachable);
         Assert.False(status.IsReady);
-        Assert.Equal(nameof(AiProviderErrorCategory.RuntimeUnavailable), status.ErrorCategory);
+        Assert.Equal(AiProviderErrorCategory.RuntimeUnavailable, status.ErrorCategory);
     }
 
     [Fact]
@@ -137,6 +197,27 @@ public class OllamaChatProviderS3Tests
     }
 
     [Fact]
+    public async Task CallerCancellation_TakesPrecedence_OverDisposal()
+    {
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var h = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            started.TrySetResult(true);
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return StubHttpMessageHandler.JsonResponse(new { });
+        });
+        var p = new OllamaChatProvider(new OllamaOptions { InferenceTimeout = TimeSpan.FromSeconds(30) }, h, false);
+        using var cts = new CancellationTokenSource();
+        var active = p.SendChatAsync(new ChatRequest { Messages = [ChatMessage.User("hi")] }, cts.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        cts.Cancel();
+        p.Dispose();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => active);
+    }
+
+    [Fact]
     public async Task Provider_Recovers_AfterFailedRequest()
     {
         var calls = 0;
@@ -158,38 +239,36 @@ public class OllamaChatProviderS3Tests
     public async Task Dispose_DuringActiveRequest_RejectsNewAndUnblocks()
     {
         var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var h = new StubHttpMessageHandler(async (req, ct) =>
         {
             started.TrySetResult(true);
-            await release.Task.WaitAsync(ct);
-            return StubHttpMessageHandler.JsonResponse(new { model = "qwen2.5:7b", message = new { role = "assistant", content = "ok" }, done = true, done_reason = "stop" });
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return StubHttpMessageHandler.JsonResponse(new { });
         });
         var p = new OllamaChatProvider(new OllamaOptions(), h, false);
         var active = p.SendChatAsync(new ChatRequest { Messages = [ChatMessage.User("hi")] });
         await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
         p.Dispose();
 
-        var ex = await Assert.ThrowsAnyAsync<Exception>(async () => await active);
-        Assert.True(ex is OperationCanceledException || (ex is AiProviderException ape && ape.Category == AiProviderErrorCategory.Disposed));
+        var ex = await Assert.ThrowsAsync<AiProviderException>(async () => await active);
+        Assert.Equal(AiProviderErrorCategory.Disposed, ex.Category);
 
         var ex2 = await Assert.ThrowsAsync<AiProviderException>(() => p.SendChatAsync(new ChatRequest { Messages = [ChatMessage.User("after")] }));
         Assert.Equal(AiProviderErrorCategory.Disposed, ex2.Category);
-        release.TrySetResult(true);
+        Assert.True(p.ResourcesDisposed);
     }
 
     [Fact]
     public async Task Dispose_DuringQueuedRequest_RejectsQueued()
     {
         var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var h = new StubHttpMessageHandler(async (req, ct) =>
         {
             var body = req.Content is null ? "" : await req.Content.ReadAsStringAsync(ct);
             if (body.Contains("\"first\""))
             {
                 started.TrySetResult(true);
-                await release.Task.WaitAsync(ct);
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
             }
             return StubHttpMessageHandler.JsonResponse(new { model = "qwen2.5:7b", message = new { role = "assistant", content = "ok" }, done = true, done_reason = "stop" });
         });
@@ -197,16 +276,49 @@ public class OllamaChatProviderS3Tests
         var first = p.SendChatAsync(new ChatRequest { Messages = [ChatMessage.User("first")] });
         await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
         var queued = p.SendChatAsync(new ChatRequest { Messages = [ChatMessage.User("second")] });
-        await Task.Delay(30);
+        Assert.Equal(2, p.ActiveOperationCount);
+
         p.Dispose();
 
-        var ex = await Assert.ThrowsAnyAsync<Exception>(async () => await queued);
-        Assert.True(ex is OperationCanceledException || (ex is AiProviderException ape && (ape.Category == AiProviderErrorCategory.Disposed || ape.Category == AiProviderErrorCategory.Cancelled || ape.Category == AiProviderErrorCategory.Timeout)));
+        var ex = await Assert.ThrowsAsync<AiProviderException>(async () => await queued);
+        Assert.Equal(AiProviderErrorCategory.Disposed, ex.Category);
+
+        var exFirst = await Assert.ThrowsAsync<AiProviderException>(async () => await first);
+        Assert.Equal(AiProviderErrorCategory.Disposed, exFirst.Category);
 
         var ex2 = await Assert.ThrowsAsync<AiProviderException>(() => p.ListModelsAsync());
         Assert.Equal(AiProviderErrorCategory.Disposed, ex2.Category);
-        release.TrySetResult(true);
-        try { await first; } catch { }
+    }
+
+    [Fact]
+    public async Task Dispose_RejectsAllConcurrentAdmissions()
+    {
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var h = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            started.TrySetResult(true);
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return StubHttpMessageHandler.JsonResponse(new { });
+        });
+        var p = new OllamaChatProvider(new OllamaOptions { MaxConcurrency = 1 }, h, false);
+        var active = p.SendChatAsync(new ChatRequest { Messages = [ChatMessage.User("hi")] });
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        var queued = Enumerable.Range(0, 4)
+            .Select(i => p.SendChatAsync(new ChatRequest { Messages = [ChatMessage.User($"q{i}")] }))
+            .ToArray();
+        Assert.Equal(5, p.ActiveOperationCount);
+
+        p.Dispose();
+
+        foreach (var op in queued.Append(active))
+        {
+            var ex = await Assert.ThrowsAsync<AiProviderException>(async () => await op);
+            Assert.Equal(AiProviderErrorCategory.Disposed, ex.Category);
+        }
+
+        Assert.Equal(0, p.ActiveOperationCount);
+        Assert.True(p.ResourcesDisposed);
     }
 
     [Fact]
@@ -216,6 +328,7 @@ public class OllamaChatProviderS3Tests
         var p = new OllamaChatProvider(new OllamaOptions(), h, false);
         p.Dispose();
         p.Dispose();
+        Assert.True(p.ResourcesDisposed);
     }
 
     [Fact]
@@ -228,6 +341,78 @@ public class OllamaChatProviderS3Tests
         using var p = new OllamaChatProvider(new OllamaOptions(), h, false);
         var status = await p.CheckHealthAsync();
         Assert.False(status.IsReady);
-        Assert.Equal(nameof(AiProviderErrorCategory.ProviderRejected), status.ErrorCategory);
+        Assert.Equal(AiProviderErrorCategory.ProviderRejected, status.ErrorCategory);
+    }
+
+    [Fact]
+    public async Task SendChatAsync_Diagnostics_Distinguish_Completion_Outcomes()
+    {
+        (string DoneReason, string ExpectedOutcome, ChatCompletionStatus ExpectedStatus)[] cases =
+        [
+            ("stop", "completed", ChatCompletionStatus.Completed),
+            ("length", "length-limited", ChatCompletionStatus.LengthLimited),
+            ("content_filter", "failed", ChatCompletionStatus.Failed),
+        ];
+
+        foreach (var c in cases)
+        {
+            var sink = new List<ProviderOperationDiagnostic>();
+            var h = new StubHttpMessageHandler((req, ct) => Task.FromResult(StubHttpMessageHandler.JsonResponse(new
+            {
+                model = "qwen2.5:7b",
+                message = new { role = "assistant", content = "ok" },
+                done = true,
+                done_reason = c.DoneReason
+            })));
+            using var p = new OllamaChatProvider(new OllamaOptions(), h, false, sink.Add);
+            await p.SendChatAsync(new ChatRequest { Messages = [ChatMessage.User("hi")] });
+
+            var diag = Assert.Single(sink);
+            Assert.Equal(c.ExpectedOutcome, diag.Outcome);
+            Assert.Equal(c.ExpectedStatus, diag.CompletionStatus);
+            Assert.Null(diag.ErrorCategory);
+        }
+    }
+
+    [Fact]
+    public async Task SendChatAsync_Diagnostics_Classify_TransportError()
+    {
+        var sink = new List<ProviderOperationDiagnostic>();
+        var h = new StubHttpMessageHandler((req, ct) => throw new HttpRequestException("connect failed", new System.Net.Sockets.SocketException(10061)));
+        using var p = new OllamaChatProvider(new OllamaOptions(), h, false, sink.Add);
+        await Assert.ThrowsAsync<AiProviderException>(() => p.SendChatAsync(new ChatRequest { Messages = [ChatMessage.User("hi")] }));
+
+        var diag = Assert.Single(sink);
+        Assert.Equal("error", diag.Outcome);
+        Assert.Equal(AiProviderErrorCategory.RuntimeUnavailable, diag.ErrorCategory);
+        Assert.Null(diag.CompletionStatus);
+    }
+
+    [Fact]
+    public void DiagnosticAndHealthEnums_Serialize_As_Strings()
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+
+        var diag = new ProviderOperationDiagnostic
+        {
+            CorrelationId = "c",
+            Operation = "chat",
+            Outcome = "completed",
+            ErrorCategory = AiProviderErrorCategory.Timeout,
+            CompletionStatus = ChatCompletionStatus.LengthLimited
+        };
+        var diagJson = JsonSerializer.Serialize(diag, options);
+        Assert.Contains("\"errorCategory\":\"Timeout\"", diagJson);
+        Assert.Contains("\"completionStatus\":\"LengthLimited\"", diagJson);
+
+        var health = new ProviderHealthStatus
+        {
+            ProviderId = "ollama",
+            IsReachable = true,
+            IsReady = false,
+            ErrorCategory = AiProviderErrorCategory.ModelUnavailable
+        };
+        var healthJson = JsonSerializer.Serialize(health, options);
+        Assert.Contains("\"errorCategory\":\"ModelUnavailable\"", healthJson);
     }
 }

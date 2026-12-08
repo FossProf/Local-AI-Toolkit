@@ -84,7 +84,7 @@ Exit codes: `0` benchmark executed (including model-quality failures), `1` infra
 
 S2.2 integrity notes: residency is observed immediately before each measured inference request; cold prep/verify runs per measured cold repetition; warmup success does not establish measured-run residency; unsupported cases do not trigger model load/unload/inference; performance aggregates separate observed residency states; artifact writes use atomic no-overwrite creation.
 
-S3 notes: provider config is validated before execution; inference/health deadlines are bounded (defaults 180s/10s); provider errors are classified (timeout/cancelled/unavailable/model-unavailable/etc.); health checks do not load models; disposal is safe/idempotent.
+S3 notes: provider config is validated before execution; inference/health deadlines are bounded (defaults 180s/10s) and include queue wait; provider errors are classified (timeout/cancelled/disposed/unavailable/model-unavailable/etc.) with readable string serialization; health checks do not load models and report tri-state model availability plus reachability-preserving degraded states; disposal is admission-aware, deferred, and idempotent; chat diagnostics distinguish completion/length-limited/failed/error.
 
 ## Documentation
 - [Project Charter](docs/PROJECT_CHARTER.md)
@@ -98,4 +98,4 @@ S3 notes: provider config is validated before execution; inference/health deadli
 - [Changelog](docs/CHANGELOG.md)
 
 ## Status
-S1/S1.1, S2, S2.1, and S2.2 externally accepted baseline (S2.x benchmark evidence preserved). S3 provider hardening implemented (pending external review): config validation, bounded timeouts, provider-neutral errors/health, safe disposal. No streaming, functional chat UI, persistence, agents, or production qualification yet.
+S1/S1.1, S2, S2.1, and S2.2 externally accepted baseline (S2.x benchmark evidence preserved). S3 provider hardening implemented; external review corrections applied in S3.1 (pending external review): config validation, bounded timeouts, provider-neutral errors/health, admission-aware disposal, structured diagnostics. No streaming, functional chat UI, persistence, agents, or production qualification yet.

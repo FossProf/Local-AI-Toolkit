@@ -1,11 +1,11 @@
-﻿# Changelog - LocalAI Toolkit
+# Changelog - LocalAI Toolkit
 
 ## [Unreleased]
 
 ### Added (S0 - Foundation, externally accepted)
 - Initial solution `LocalAI.Toolkit.sln` with projects: `LocalAI.Core`, `LocalAI.Providers.Ollama`, `LocalAI.Chat.Wpf`, `LocalAI.Standalone`, `LocalAI.SampleHost`, `LocalAI.Core.Tests`, `LocalAI.Providers.Ollama.Tests`.
 - Centralized build config: `global.json` (pins .NET 10 SDK 10.0.100), `Directory.Build.props`, `Directory.Packages.props`, `.editorconfig`.
-- Minimal WPF shells for Standalone ("LocalAI Toolkit â€” Standalone") and Sample Host ("LocalAI Toolkit â€” Sample Host").
+- Minimal WPF shells for Standalone ("LocalAI Toolkit — Standalone") and Sample Host ("LocalAI Toolkit — Sample Host").
 - Placeholder embeddable `ChatControl` in `LocalAI.Chat.Wpf`.
 - Architecture dependency tests.
 - Governance/documentation: `AGENTS.md`, `README.md`, `docs/*` (charter, requirements, architecture, roadmap, project state, decisions, known issues, testing, changelog).
@@ -147,3 +147,33 @@
 - Cold unload verification remains best-effort (`/api/ps`) and can be unverified when model remains listed.
 - Streaming/TTFT, functional UI, persistence, profiles, structured output enforcement, tools/agents, remote inference, auto retries/routing, new model installs deferred.
 
+## [Unreleased] - S3.1
+
+### Fixed (S3.1 - external review corrections)
+- **R01 exception classification:** reordered provider catch clauses so `ObjectDisposedException`/provider-owned disposal paths are classified as `Disposed` instead of being swallowed by the generic catch, and added missing disposal handling in health checks. Caller cancellation keeps precedence. No raw `ObjectDisposedException` escapes provider-owned lifecycle races.
+- **R02 lifecycle integrity:** replaced immediate resource disposal with admission-counted deferred disposal (`_activeOperations`/`_resourcesDisposed` under `_lifecycleLock`). Operations admitted before disposal complete deterministically with `Disposed`; post-dispose calls are rejected; the concurrency gate/HTTP resources are released only after the last active operation ends. Idempotent disposal preserved. Replaced permissive lifecycle assertions with exact `Disposed` expectations and added concurrency/cancellation-disposal tests.
+- **R03 health semantics:** health checks now use one overall deadline and one gate acquisition, fetching version and inventory via internal helpers. Version success preserves reachability when inventory fails/times out (`IsModelAvailable` is tri-state; `null` = unknown); missing model reports `ModelUnavailable`; malformed/absent version no longer silently establishes runtime identity (`MalformedResponse`).
+- **R04 benchmark timeout semantics:** provider/deadline timeouts no longer set the caller-cancellation flag. Timeouts are recorded as `TimedOut=true`, `Cancelled=false`, disposition `TimedOut`; infrastructure exit code 1 vs caller cancellation 130 and continuation/persisted results are preserved and tested.
+- **R05 diagnostics:** chat diagnostics distinguish natural completion (`completed`), truncation (`length-limited`), failed generation (`failed`), and errors via `ErrorCategory`; diagnostics cannot affect inference results and never log prompt/response content.
+- **R06 error contract consistency:** `ProviderHealthStatus`/`ProviderOperationDiagnostic` use `AiProviderErrorCategory?`; enums serialize as readable strings (`JsonStringEnumConverter`); `ProviderOperationDiagnostic` records `CompletionStatus`. Consumers/tests/docs updated.
+- **R07 docs/encoding:** repaired mojibake em dashes in `CHANGELOG.md`/`ARCHITECTURE.md`; documented exact lifecycle/health/diagnostic semantics. Historical benchmark evidence preserved.
+
+### Verification (S3.1)
+- Restore: PASS (`dotnet restore LocalAI.Toolkit.sln`, local .NET 10 SDK 10.0.100).
+- Build: PASS Debug/Release (`dotnet build LocalAI.Toolkit.sln -c Debug --no-restore`; `-c Release --no-restore`) with pre-existing analyzer warnings and no errors.
+- Tests (deterministic, Release): PASS
+  - `LocalAI.Core.Tests`: 7 passed
+  - `LocalAI.Providers.Ollama.Tests` (`Category!=Live`): 57 passed
+  - `LocalAI.Benchmarks.Tests`: 15 passed
+- Live `qwen2.5:7b` (actual, 2026-12-08, local Ollama, targeted S3.1 checks): ready health reachable+available+ready (version `0.40.21`); missing-model health reachable/not-available/not-ready with `ModelUnavailable`; exact-echo completed (`Local AI operational.`); 1ms inference deadline classified `Timeout`; 1ms caller cancellation raised `TaskCanceledException` (caller precedence). No model installs, no Ollama stop, no full benchmark rerun.
+
+### Deviations
+- .NET 10 SDK not system-installed; used local `.dotnet/` SDK (KI-001).
+- Full solution `dotnet test --filter Category!=Live` run per affected project rather than as one solution command; counts above.
+- Pre-existing analyzer warnings remain; no unrelated cleanup outside S3.1-touched code.
+
+### Known issues / deferred
+- S3.1 pending external review (no self-approval).
+- Runtime-wide concurrency scheduling across provider instances deferred.
+- Cold unload verification remains best-effort (`/api/ps`) (KI-003).
+- Streaming/TTFT, functional UI, persistence, profiles, structured output enforcement, tools/agents, remote inference, auto retries/routing, new model installs deferred.

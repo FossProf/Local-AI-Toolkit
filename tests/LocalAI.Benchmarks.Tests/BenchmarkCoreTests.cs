@@ -93,10 +93,77 @@ public class BenchmarkCoreTests
         var slow = new FakeChatProvider(async (req, ct) => { await Task.Delay(3000, ct); return new ChatResponse { Content = "ok", Model = req.Model, Status = ChatCompletionStatus.Completed }; });
         var timeoutRuns = await new BenchmarkExecutor(slow).ExecuteAsync(manifest, new BenchmarkRunConfig { Models = ["m1"], Endpoint = cfg.Endpoint, Provider = cfg.Provider, SuitePath = cfg.SuitePath, Repetitions = 1, WarmupRuns = 0, TimeoutSeconds = 1, Temperature = 0.1, ContextWindow = 4096, KeepAlive = "15m", OutputDirectory = "out", Warm = true, Cold = false }, null, null, null, CancellationToken.None);
         Assert.True(timeoutRuns[0].TimedOut);
-        Assert.True(timeoutRuns[0].Cancelled);
+        Assert.False(timeoutRuns[0].Cancelled);
         Assert.False(timeoutRuns[0].TransportSuccess);
         Assert.Equal(TaskDisposition.TimedOut, timeoutRuns[0].TaskDisposition);
         Assert.Null(timeoutRuns[0].AutomatedValidationPassed);
+    }
+
+    [Fact]
+    public async Task Executor_ProviderTimeout_IsTimeoutNotCancellation()
+    {
+        var manifest = new BenchmarkFixtureManifest { SchemaVersion = "1", Suite = "s", Cases = [new BenchmarkCase { Id = "c1", Category = "cat", Description = "d", Prompt = "p", Expectations = new BenchmarkExpectations { ExactMatch = "ok" } }] };
+        var cfg = new BenchmarkRunConfig { Models = ["m1"], Endpoint = "http://127.0.0.1:11434", Provider = "ollama", SuitePath = "s.json", Repetitions = 1, WarmupRuns = 0, TimeoutSeconds = 30, Temperature = 0.1, ContextWindow = 4096, KeepAlive = "15m", OutputDirectory = "out", Warm = true, Cold = false };
+
+        var provider = new FakeChatProvider((req, ct) => throw new AiProviderException(AiProviderErrorCategory.Timeout, "provider deadline"));
+        var runs = await new BenchmarkExecutor(provider).ExecuteAsync(manifest, cfg, null, null, null, CancellationToken.None);
+
+        var run = Assert.Single(runs);
+        Assert.True(run.TimedOut);
+        Assert.False(run.Cancelled);
+        Assert.False(run.TransportSuccess);
+        Assert.False(run.InfrastructureFailure);
+        Assert.Equal(TaskDisposition.TimedOut, run.TaskDisposition);
+        Assert.Null(run.AutomatedValidationPassed);
+        Assert.Contains(run.Validations, v => v.CheckName == "timeout");
+    }
+
+    [Fact]
+    public async Task Program_ProviderTimeout_PersistsTimeoutAndReturnsInfrastructureExit()
+    {
+        var fixturePath = Path.GetTempFileName();
+        var outDir = Path.Combine(Path.GetTempPath(), "localai-bench-timeout-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(outDir);
+        File.WriteAllText(fixturePath, "{\"schemaVersion\":\"1\",\"suite\":\"s\",\"cases\":[{\"id\":\"c1\",\"category\":\"cat\",\"description\":\"d\",\"prompt\":\"p1\",\"expectations\":{\"exactMatch\":\"ok\"}}]}");
+        try
+        {
+            var cfg = new BenchmarkRunConfig { Models = ["m1"], Endpoint = "http://127.0.0.1:11434", Provider = "fake", SuitePath = fixturePath, Repetitions = 2, WarmupRuns = 0, TimeoutSeconds = 30, Temperature = 0.1, ContextWindow = 4096, KeepAlive = "15m", OutputDirectory = outDir, Warm = true, Cold = false };
+            var calls = 0;
+            var provider = new FakeChatProvider((req, ct) =>
+            {
+                calls++;
+                if (calls == 1) throw new AiProviderException(AiProviderErrorCategory.Timeout, "provider deadline");
+                return Task.FromResult(new ChatResponse { Content = "ok", Model = req.Model, Status = ChatCompletionStatus.Completed, FinishReason = "stop" });
+            });
+
+            var code = await Program.RunAsync(cfg, CancellationToken.None, () => provider);
+
+            Assert.Equal(Program.ExitInfrastructureFailure, code);
+            Assert.NotEqual(Program.ExitCancelled, code);
+            Assert.Equal(2, calls);
+
+            var json = Directory.GetFiles(outDir, "*.json").Single();
+            var report = JsonSerializer.Deserialize<BenchmarkReport>(File.ReadAllText(json), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            Assert.NotNull(report);
+            Assert.Equal(2, report!.Runs.Count);
+            Assert.Equal(1, report.Totals.TimedOut);
+            Assert.Equal(0, report.Totals.Cancelled);
+
+            var timedOut = report.Runs[0];
+            Assert.True(timedOut.TimedOut);
+            Assert.False(timedOut.Cancelled);
+            Assert.Equal(TaskDisposition.TimedOut, timedOut.TaskDisposition);
+
+            var subsequent = report.Runs[1];
+            Assert.False(subsequent.TimedOut);
+            Assert.False(subsequent.Cancelled);
+            Assert.Equal(TaskDisposition.Passed, subsequent.TaskDisposition);
+        }
+        finally
+        {
+            File.Delete(fixturePath);
+            if (Directory.Exists(outDir)) Directory.Delete(outDir, recursive: true);
+        }
     }
 
     [Fact]
@@ -245,7 +312,7 @@ public class BenchmarkCoreTests
             MakeRun("c1","instruction", TaskDisposition.Passed, transport:true, completed:true, automated:true, wall:100, tps:10),
             MakeRun("c1","instruction", TaskDisposition.Failed, transport:true, completed:true, automated:false, wall:200, tps:20),
             MakeRun("c1","instruction", TaskDisposition.InfrastructureFailure, transport:false, completed:false, automated:null, wall:5000, tps:null),
-            MakeRun("c1","instruction", TaskDisposition.TimedOut, transport:false, completed:false, automated:null, wall:3000, tps:null, timedOut:true, cancelled:true),
+            MakeRun("c1","instruction", TaskDisposition.TimedOut, transport:false, completed:false, automated:null, wall:3000, tps:null, timedOut:true, cancelled:false),
             MakeRun("c1","instruction", TaskDisposition.ManualReviewRequired, transport:true, completed:true, automated:true, wall:150, tps:12, manual:true),
             MakeRun("c2","streaming", TaskDisposition.Unsupported, transport:false, completed:false, automated:null, wall:null, tps:null, unsupported:true),
         };

@@ -8,6 +8,7 @@ public sealed record ProviderOperationDiagnostic
     public double? QueueDurationMs { get; init; }
     public double? ElapsedMs { get; init; }
     public required string Outcome { get; init; }
-    public string? ErrorCategory { get; init; }
+    public AiProviderErrorCategory? ErrorCategory { get; init; }
+    public ChatCompletionStatus? CompletionStatus { get; init; }
     public DateTimeOffset TimestampUtc { get; init; } = DateTimeOffset.UtcNow;
 }

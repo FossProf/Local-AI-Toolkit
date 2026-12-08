@@ -129,3 +129,9 @@
 - **Status:** Accepted (pending external review)
 - **Decision:** Keep `IChatProvider` provider-neutral and extend it with `CheckHealthAsync` + `IDisposable`. Add provider-neutral error category/health/diagnostic contracts. Validate config before use, enforce bounded inference (180s default) and health (10s default) deadlines including queue wait, preserve caller-cancellation precedence, and keep instance-level concurrency (default 1). No automatic retries/fallback/model switching.
 - **Rationale:** Establishes production-oriented reliability/lifecycle foundation before S4 streaming without breaking provider independence or S2 benchmark semantics.
+
+## D-023 - S3.1 provider lifecycle and health semantics
+- **Date:** 2026-12-08
+- **Status:** Accepted (pending external review)
+- **Decision:** Disposal is admission-aware: operations admitted before disposal complete deterministically with `Disposed`, new calls are rejected, and gate/HTTP resources are released only after the last active operation ends (idempotent). Provider-owned disposal is classified as `Disposed` and never leaks raw `ObjectDisposedException`. Health uses one overall deadline and one gate acquisition; version success preserves reachability even if inventory fails/times out; model availability is tri-state (`bool?`); malformed/absent version does not establish runtime identity. Chat diagnostics distinguish `completed`/`length-limited`/`failed`/error and carry typed error/completion enums serialized as strings. Timeouts are not caller cancellations in benchmark results (exit 1 for timeout, 130 only for user cancellation).
+- **Rationale:** Addresses external review findings R01-R07 without changing provider-neutral boundaries, S2 benchmark result semantics, or historical evidence.

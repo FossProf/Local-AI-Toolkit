@@ -1,7 +1,7 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S3 - Provider hardening (config, errors, timeouts, health checks)
+- **Slice:** S3.1 - Provider reliability review corrections (R01-R07)
 - **Status:** Implemented (pending external review)
 
 ## S0/S0.1/S1/S2 status
@@ -15,6 +15,7 @@
 - S2/S2.1: CLI benchmark harness (tools/LocalAI.Benchmarks) with deterministic synthetic fixtures, provider-independent execution/evaluation via IChatProvider, isolated Ollama diagnostics, JSON/CSV/Markdown reports. S2.1 adds explicit exit codes/classification, residency evidence, unsupported-case handling, diagnostics hardening, resource disposal, aggregation denominators, and artifact-integrity fixes.
 - S2.2: Residency observed immediately before each measured inference request; cold prep/verify per measured cold repetition; warmup success does not establish measured-run residency; unsupported cases do not trigger model load/unload/inference; performance aggregates separate observed residency states; artifact writes use atomic no-overwrite creation; partial completed run records persisted on cancellation/unexpected execution failure (exit 130 retained for user cancellation).
 - S3: Provider config validation + defaults preserved; bounded configurable inference/health deadlines (defaults 180s/10s); provider-neutral error taxonomy and `AiProviderException` classification; minimal provider-neutral health/readiness contract (`IChatProvider.CheckHealthAsync`); safe disposal/idempotent disposal with in-flight cancellation and post-dispose rejection; minimal structured operational diagnostics (no prompt/response content). Benchmark harness adapted only to preserve S2 semantics with revised provider contracts.
+- S3.1: Review corrections R01-R07. Exception classification/catch ordering fixed (no raw `ObjectDisposedException` leakage); admission-counted lifecycle with deferred resource disposal and deterministic `Disposed` outcomes; single-deadline health with reachability-preserving degraded states, tri-state model availability, missing-model `ModelUnavailable`, malformed-version rejection; benchmark timeout no longer sets caller-cancellation (exit 1 vs 130 preserved); diagnostics distinguish completion/length-limited/failed/error with typed `CompletionStatus`; error contracts use `AiProviderErrorCategory?` with readable string serialization; docs encoding repaired and lifecycle/health semantics documented.
 
 ## Baseline (recorded from external review; not production-qualified)
 - Provider/runtime: Ollama 0.40.21, default endpoint http://127.0.0.1:11434 (loopback-only enforced for provider/diagnostics).
@@ -27,10 +28,12 @@
 - S2.1 infrastructure-failure checks (actual): unavailable endpoint (127.0.0.1:11435, 2s timeout) produced timed-out unevaluated run and exit code 1; missing model (definitely-not-installed-model) produced infrastructure failure and exit code 1; reports persisted.
 - S2.2 live verification (actual, 2026-12-08, local Ollama, qwen2.5:7b, `exact-echo` only): warm 2/2 measured pass (rep1 not-loaded/load 18029.1347ms; rep2 loaded/load 35.7574ms). Cold verified evidence: 2 measured verified-cold reps (batch rep1 load 14375.8913ms; extra single rep load 10177.8635ms). Cold batch deviation: rep2 unverified ("model still listed in /api/ps after unload", load 37.3843ms) but task-pass; not counted as verified-cold evidence. Historical evidence preserved.
 - S3 live verification (actual, 2026-12-08, local Ollama, qwen2.5:7b, temp harness): health/readiness reachable+model available+ready (version 0.40.21). Successful exact-echo inference completed (`Local AI operational.`, 5 completion tokens). Missing-model readiness: reachable=true, modelAvailable=false, ready=false, actionable message. Unavailable endpoint (`http://127.0.0.1:11435`): health reported unreachable/timeout; inference classified `Timeout` (transient) "Ollama inference deadline exceeded (2s)". Bounded timeout: 1ms inference deadline classified `Timeout` (transient). Caller cancellation: 1ms caller token produced `TaskCanceledException` (caller cancellation precedence preserved). No Ollama stop/unrelated-model changes; server-side cancellation not claimed without evidence.
+- S3.1 live verification (actual, 2026-12-08, local Ollama, qwen2.5:7b, temp harness not committed): ready health reachable=true/modelAvailable=true/ready=true (version `0.40.21`); missing-model health reachable=true/modelAvailable=false/ready=false with `ModelUnavailable`; exact-echo completed (`Local AI operational.`, finish=stop); 1ms inference deadline classified `Timeout`; 1ms caller cancellation raised `TaskCanceledException` (caller precedence preserved). No model installs, no Ollama stop, no full benchmark rerun.
 
 ## Acceptance status
 - S2.2: **Externally accepted** (R01-R05 evidence preserved; no re-verification of accepted baseline).
-- S3: Implemented (pending external review; no self-approval). Evidence recorded in `docs/CHANGELOG.md`, `docs/TESTING.md`, and S3 live verification above.
+- S3: Implemented; external review corrections addressed in S3.1.
+- S3.1: Implemented (pending external review; no self-approval). Evidence recorded in `docs/CHANGELOG.md`, `docs/TESTING.md`, and S3.1 live verification above.
 
 ## Next slice
 - S4 - Reusable streaming chat (Core + provider) (NOT started; awaits authorization)
@@ -38,4 +41,4 @@
 ## Blockers / pending
 - KI-001: .NET 10 SDK not installed system-wide; local .dotnet/ SDK workaround used (gitignored).
 - KI-003: cold unload verification via `/api/ps` can report `unverified` when the model remains listed (evidence limitation).
-- S3 remains pending external review (no self-approval); S4 not started.
+- S3.1 remains pending external review (no self-approval); S4 not started.

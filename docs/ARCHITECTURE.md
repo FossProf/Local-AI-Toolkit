@@ -25,7 +25,7 @@ Future (when required): `LocalAI.Agent`, `LocalAI.Storage`, `LocalAI.Documents` 
 ## S1/S1.1 public contracts (Core)
 - `IChatProvider` (`ProviderId`, `SendChatAsync`, `ListModelsAsync`, `IsModelAvailableAsync`).
 - `ChatRequest` (`Messages`, `Model?`, `Options?`), `ChatMessage` (`Role`, `Content`), `ChatRole`.
-- `ChatRequestOptions` (Temperature, ContextWindow, MaxOutputTokens, KeepAlive) â€” nullable fields; unspecified values inherit provider defaults then toolkit baseline.
+- `ChatRequestOptions` (Temperature, ContextWindow, MaxOutputTokens, KeepAlive) — nullable fields; unspecified values inherit provider defaults then toolkit baseline.
 - `ChatResponse` (`Content`, `ReasoningContent?`, `Model`, `Status`, `FinishReason?`, `Usage?`, `Timing?`, `IsSuccess`).
 - `ChatCompletionStatus` (`Completed`, `LengthLimited`, `Failed`); length-limited is not represented as successful natural completion.
 - `UsageMetrics`, `TimingMetrics`, `ModelInfo`, `AiProviderException`.
@@ -72,10 +72,11 @@ Future (when required): `LocalAI.Agent`, `LocalAI.Storage`, `LocalAI.Documents` 
 
 - `IChatProvider` remains provider-neutral and now includes `CheckHealthAsync` and `IDisposable` (safe lifecycle boundary).
 - Core error model: `AiProviderErrorCategory` + `AiProviderException` (category, transient flag, HTTP status/provider detail where useful). No secrets/raw prompts in diagnostics.
-- `ProviderHealthStatus` is a minimal readiness contract (reachable, model available, ready, version/endpoint/model/message/latency/UTC timestamp/error category). Health checks do not invoke inference, load/download models, or modify runtime state.
+- `ProviderHealthStatus` is a minimal readiness contract (reachable, tri-state model availability, ready, version/endpoint/model/message/latency/UTC timestamp, typed error category). Health checks do not invoke inference, load/download models, or modify runtime state.
 - `OllamaOptions` validates endpoint/model/defaults/concurrency/timeouts before use. Defaults preserved: loopback `http://127.0.0.1:11434`, `qwen2.5:7b`, temp 0.1, ctx 4096, keep_alive 15m, concurrency 1. Added bounded deadlines: inference 180s, health/discovery 10s.
 - Request precedence preserved: request > provider defaults > toolkit baseline. Invalid config/request rejected before network execution.
-- Concurrency remains instance-level gate (default 1). Inference deadline includes queue wait; caller cancellation takes precedence. Timeouts/cancellations/disposal are classified distinctly.
-- Disposal is idempotent; new operations rejected after disposal begins; in-flight operations observe disposal/cancellation; gate/resources are released safely.
-- Minimal structured operational diagnostics emitted as JSON (`ProviderOperationDiagnostic`: correlation id, operation, model, queue/elapsed ms, outcome, error category, UTC timestamp). No prompt/response content logged by default.
+- Concurrency remains instance-level gate (default 1). Inference deadline includes queue wait; caller cancellation takes precedence. Timeouts/cancellations/disposal are classified distinctly, and caller cancellation is never reported as caller cancellation when only the provider deadline elapsed.
+- Lifecycle: disposal is idempotent and admission-aware. New operations are rejected once disposal begins; operations already admitted complete deterministically with `Disposed`; the gate/HTTP resources are released after the last active operation ends.
+- Health semantics: a single overall deadline with one gate acquisition. Version success establishes reachability even if model inventory discovery fails or times out. `IsModelAvailable` is tri-state (`true`/`false`/`null` where `null` means inventory unknown). Missing configured model reports `ModelUnavailable`; malformed/absent version responses report `MalformedResponse` and do not establish runtime identity.
+- Minimal structured operational diagnostics emitted as JSON (`ProviderOperationDiagnostic`: correlation id, operation, model, queue/elapsed ms, outcome, error category, completion status, UTC timestamp). Chat outcomes distinguish `completed`, `length-limited`, `failed`, and error categories; no prompt/response content logged by default. Error categories serialize as readable strings.
 

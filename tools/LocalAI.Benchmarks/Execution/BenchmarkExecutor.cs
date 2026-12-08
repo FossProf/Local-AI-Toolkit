@@ -201,7 +201,6 @@ public sealed class BenchmarkExecutor
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
             timedOut = true;
-            cancelled = true;
             error = new TimeoutException($"Request exceeded timeout of {config.TimeoutSeconds}s.", ex);
         }
         catch (OperationCanceledException ex)
@@ -217,7 +216,6 @@ public sealed class BenchmarkExecutor
         catch (LocalAI.Core.Models.AiProviderException ex) when (ex.Category == LocalAI.Core.Models.AiProviderErrorCategory.Timeout)
         {
             timedOut = true;
-            cancelled = true;
             error = new TimeoutException(ex.Message, ex);
         }
         catch (Exception ex)

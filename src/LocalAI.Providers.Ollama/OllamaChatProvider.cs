@@ -13,15 +13,18 @@ namespace LocalAI.Providers.Ollama;
 public sealed class OllamaChatProvider : IChatProvider, IDisposable
 {
     private readonly HttpClient _httpClient;
-    private readonly bool _ownsClient;
     private readonly OllamaOptions _options;
     private readonly SemaphoreSlim _concurrencyGate;
     private readonly CancellationTokenSource _disposeCts = new();
-    private readonly object _disposeLock = new();
+    private readonly Action<ProviderOperationDiagnostic>? _diagnosticSink;
+    private readonly object _lifecycleLock = new();
     private int _disposed;
+    private int _activeOperations;
+    private bool _resourcesDisposed;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Converters = { new JsonStringEnumConverter() }
     };
 
     public OllamaChatProvider(OllamaOptions? options = null)
@@ -29,9 +32,14 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
     {
     }
 
-    internal OllamaChatProvider(OllamaOptions? options, HttpMessageHandler? httpHandler, bool handlerOwnedByProvider = false)
+    internal OllamaChatProvider(
+        OllamaOptions? options,
+        HttpMessageHandler? httpHandler,
+        bool handlerOwnedByProvider = false,
+        Action<ProviderOperationDiagnostic>? diagnosticSink = null)
     {
         _options = ValidateAndNormalizeOptions(options ?? OllamaOptions.Default);
+        _diagnosticSink = diagnosticSink;
 
         if (httpHandler is not null)
         {
@@ -42,7 +50,6 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
             }
 
             _httpClient = new HttpClient(httpHandler, disposeHandler: handlerOwnedByProvider);
-            _ownsClient = handlerOwnedByProvider;
         }
         else
         {
@@ -52,7 +59,6 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
                 UseProxy = false
             };
             _httpClient = new HttpClient(handler, disposeHandler: true);
-            _ownsClient = true;
         }
 
         _httpClient.BaseAddress = _options.Endpoint;
@@ -62,6 +68,21 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
     }
 
     public string ProviderId => "ollama";
+
+    internal int ActiveOperationCount => Volatile.Read(ref _activeOperations);
+
+    internal bool ResourcesDisposed
+    {
+        get
+        {
+            lock (_lifecycleLock)
+            {
+                return _resourcesDisposed;
+            }
+        }
+    }
+
+    private bool IsDisposed => Volatile.Read(ref _disposed) == 1;
 
     public async Task<ChatResponse> SendChatAsync(ChatRequest request, CancellationToken cancellationToken = default)
     {
@@ -77,7 +98,7 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
         var queueSw = Stopwatch.StartNew();
         var acquired = false;
 
-        using var linked = CreateLinkedCts(_options.InferenceTimeout, cancellationToken);
+        var linked = BeginOperation(_options.InferenceTimeout, cancellationToken);
         try
         {
             await _concurrencyGate.WaitAsync(linked.Token).ConfigureAwait(false);
@@ -111,12 +132,13 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
                 throw new AiProviderException(AiProviderErrorCategory.MalformedResponse, "Ollama returned an incomplete response (done flag not set).");
             }
 
+            var status = MapStatus(dto.DoneReason);
             var result = new ChatResponse
             {
                 Content = dto.Message.Content,
                 ReasoningContent = dto.Message.Thinking ?? dto.Message.Reasoning,
                 Model = string.IsNullOrWhiteSpace(dto.Model) ? model : dto.Model,
-                Status = MapStatus(dto.DoneReason),
+                Status = status,
                 FinishReason = dto.DoneReason,
                 Usage = new UsageMetrics
                 {
@@ -132,33 +154,43 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
                 }
             };
 
-            EmitDiagnostic(correlationId, operation, model, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "success", null);
+            EmitDiagnostic(correlationId, operation, model, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, OutcomeFor(status), null, status);
             return result;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            EmitDiagnostic(correlationId, operation, model, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "failure", (ex as AiProviderException)?.Category.ToString());
-            throw;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            EmitDiagnostic(correlationId, operation, model, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "cancelled", nameof(AiProviderErrorCategory.Cancelled));
+            EmitDiagnostic(correlationId, operation, model, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "cancelled", AiProviderErrorCategory.Cancelled);
             throw;
         }
-        catch (ObjectDisposedException ex) when (Volatile.Read(ref _disposed) == 1 || _disposeCts.IsCancellationRequested)
+        catch (OperationCanceledException) when (IsDisposed)
         {
-            EmitDiagnostic(correlationId, operation, model, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "disposed", nameof(AiProviderErrorCategory.Disposed));
-            throw new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: ex);
-        }
-        catch (OperationCanceledException) when (Volatile.Read(ref _disposed) == 1 || _disposeCts.IsCancellationRequested)
-        {
-            EmitDiagnostic(correlationId, operation, model, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "disposed", nameof(AiProviderErrorCategory.Disposed));
-            throw new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: new ObjectDisposedException(nameof(OllamaChatProvider)));
+            EmitDiagnostic(correlationId, operation, model, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "disposed", AiProviderErrorCategory.Disposed);
+            throw CreateDisposedException();
         }
         catch (OperationCanceledException ex)
         {
-            EmitDiagnostic(correlationId, operation, model, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "timeout", nameof(AiProviderErrorCategory.Timeout));
+            EmitDiagnostic(correlationId, operation, model, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "timeout", AiProviderErrorCategory.Timeout);
             throw new AiProviderException(AiProviderErrorCategory.Timeout, $"Ollama inference deadline exceeded ({_options.InferenceTimeout.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)}s).", isTransient: true, innerException: ex);
+        }
+        catch (ObjectDisposedException ex)
+        {
+            EmitDiagnostic(correlationId, operation, model, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "disposed", AiProviderErrorCategory.Disposed);
+            throw new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: ex);
+        }
+        catch (AiProviderException ex) when (ex.Category == AiProviderErrorCategory.Disposed)
+        {
+            EmitDiagnostic(correlationId, operation, model, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "disposed", ex.Category);
+            throw;
+        }
+        catch (AiProviderException ex)
+        {
+            EmitDiagnostic(correlationId, operation, model, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "error", ex.Category);
+            throw;
+        }
+        catch (Exception)
+        {
+            EmitDiagnostic(correlationId, operation, model, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "error", null);
+            throw;
         }
         finally
         {
@@ -166,6 +198,9 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
             {
                 SafeRelease();
             }
+
+            linked.Dispose();
+            EndOperation();
         }
     }
 
@@ -177,7 +212,8 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
         var sw = Stopwatch.StartNew();
         var queueSw = Stopwatch.StartNew();
         var acquired = false;
-        using var linked = CreateLinkedCts(_options.HealthTimeout, cancellationToken);
+
+        var linked = BeginOperation(_options.HealthTimeout, cancellationToken);
         try
         {
             await _concurrencyGate.WaitAsync(linked.Token).ConfigureAwait(false);
@@ -185,64 +221,44 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
             queueSw.Stop();
             ThrowIfDisposed();
 
-            using var response = await SendAsync(HttpMethod.Get, "api/tags", null, linked.Token).ConfigureAwait(false);
-            var body = await ReadBodyAsync(response, linked.Token).ConfigureAwait(false);
-            EnsureSuccess(response, body, model: null);
-
-            OllamaTagsResponseDto dto;
-            try
-            {
-                dto = JsonSerializer.Deserialize<OllamaTagsResponseDto>(body, JsonOptions)
-                      ?? throw new AiProviderException(AiProviderErrorCategory.MalformedResponse, "Ollama returned an invalid model inventory response.");
-            }
-            catch (JsonException ex)
-            {
-                throw new AiProviderException(AiProviderErrorCategory.MalformedResponse, "Ollama returned a malformed model inventory response.", innerException: ex);
-            }
-
-            if (dto.Models is null)
-            {
-                throw new AiProviderException(AiProviderErrorCategory.MalformedResponse, "Ollama returned an invalid model inventory response (missing models list).");
-            }
-
-            var result = new List<ModelInfo>(dto.Models.Count);
-            foreach (var m in dto.Models)
-            {
-                if (m is null || string.IsNullOrWhiteSpace(m.Name))
-                {
-                    throw new AiProviderException(AiProviderErrorCategory.MalformedResponse, "Ollama returned an invalid model inventory entry.");
-                }
-
-                result.Add(new ModelInfo(m.Name));
-            }
-
-            EmitDiagnostic(correlationId, operation, null, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "success", null);
-            return result;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            EmitDiagnostic(correlationId, operation, null, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "failure", (ex as AiProviderException)?.Category.ToString());
-            throw;
+            var models = await FetchModelsAsync(linked.Token).ConfigureAwait(false);
+            EmitDiagnostic(correlationId, operation, null, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "completed", null);
+            return models;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            EmitDiagnostic(correlationId, operation, null, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "cancelled", nameof(AiProviderErrorCategory.Cancelled));
+            EmitDiagnostic(correlationId, operation, null, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "cancelled", AiProviderErrorCategory.Cancelled);
             throw;
         }
-        catch (ObjectDisposedException ex) when (Volatile.Read(ref _disposed) == 1 || _disposeCts.IsCancellationRequested)
+        catch (OperationCanceledException) when (IsDisposed)
         {
-            EmitDiagnostic(correlationId, operation, null, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "disposed", nameof(AiProviderErrorCategory.Disposed));
-            throw new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: ex);
-        }
-        catch (OperationCanceledException) when (Volatile.Read(ref _disposed) == 1 || _disposeCts.IsCancellationRequested)
-        {
-            EmitDiagnostic(correlationId, operation, null, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "disposed", nameof(AiProviderErrorCategory.Disposed));
-            throw new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: new ObjectDisposedException(nameof(OllamaChatProvider)));
+            EmitDiagnostic(correlationId, operation, null, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "disposed", AiProviderErrorCategory.Disposed);
+            throw CreateDisposedException();
         }
         catch (OperationCanceledException ex)
         {
-            EmitDiagnostic(correlationId, operation, null, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "timeout", nameof(AiProviderErrorCategory.Timeout));
-            throw new AiProviderException(AiProviderErrorCategory.Timeout, $"Ollama health/discovery deadline exceeded ({_options.HealthTimeout.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)}s).", isTransient: true, innerException: ex);
+            EmitDiagnostic(correlationId, operation, null, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "timeout", AiProviderErrorCategory.Timeout);
+            throw new AiProviderException(AiProviderErrorCategory.Timeout, $"Ollama discovery deadline exceeded ({_options.HealthTimeout.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)}s).", isTransient: true, innerException: ex);
+        }
+        catch (ObjectDisposedException ex)
+        {
+            EmitDiagnostic(correlationId, operation, null, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "disposed", AiProviderErrorCategory.Disposed);
+            throw new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: ex);
+        }
+        catch (AiProviderException ex) when (ex.Category == AiProviderErrorCategory.Disposed)
+        {
+            EmitDiagnostic(correlationId, operation, null, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "disposed", ex.Category);
+            throw;
+        }
+        catch (AiProviderException ex)
+        {
+            EmitDiagnostic(correlationId, operation, null, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "error", ex.Category);
+            throw;
+        }
+        catch (Exception)
+        {
+            EmitDiagnostic(correlationId, operation, null, queueSw.Elapsed.TotalMilliseconds, sw.Elapsed.TotalMilliseconds, "error", null);
+            throw;
         }
         finally
         {
@@ -250,6 +266,9 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
             {
                 SafeRelease();
             }
+
+            linked.Dispose();
+            EndOperation();
         }
     }
 
@@ -269,111 +288,270 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
         ThrowIfDisposed();
         var sw = Stopwatch.StartNew();
         var correlationId = Guid.NewGuid().ToString("N");
-        using var linked = CreateLinkedCts(_options.HealthTimeout, cancellationToken);
+        const string operation = "health";
+        var acquired = false;
 
+        var linked = BeginOperation(_options.HealthTimeout, cancellationToken);
         try
         {
-            string? version = null;
-            var acquired = false;
+            await _concurrencyGate.WaitAsync(linked.Token).ConfigureAwait(false);
+            acquired = true;
+            ThrowIfDisposed();
+
+            string version;
             try
             {
-                await _concurrencyGate.WaitAsync(linked.Token).ConfigureAwait(false);
-                acquired = true;
-                ThrowIfDisposed();
-                using var response = await SendAsync(HttpMethod.Get, "api/version", null, linked.Token).ConfigureAwait(false);
-                var body = await ReadBodyAsync(response, linked.Token).ConfigureAwait(false);
-                EnsureSuccess(response, body, model: null);
-                try
-                {
-                    using var doc = JsonDocument.Parse(body);
-                    if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String)
-                    {
-                        version = v.GetString();
-                    }
-                }
-                catch (JsonException)
-                {
-                    // version is diagnostic-only
-                }
+                version = await FetchVersionAsync(linked.Token).ConfigureAwait(false);
             }
-            finally
+            catch (OperationCanceledException)
             {
-                if (acquired)
-                {
-                    SafeRelease();
-                }
+                throw;
+            }
+            catch (ObjectDisposedException)
+            {
+                throw;
+            }
+            catch (AiProviderException ex) when (ex.Category == AiProviderErrorCategory.MalformedResponse)
+            {
+                EmitDiagnostic(correlationId, operation, _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, "degraded", AiProviderErrorCategory.MalformedResponse);
+                return CreateHealthStatus(
+                    reachable: true,
+                    modelAvailable: null,
+                    ready: false,
+                    version: null,
+                    errorCategory: AiProviderErrorCategory.MalformedResponse,
+                    message: "Ollama is reachable but returned a malformed version response; runtime identity could not be verified.",
+                    latencyMs: sw.Elapsed.TotalMilliseconds);
+            }
+            catch (AiProviderException ex) when (ex.Category == AiProviderErrorCategory.Disposed)
+            {
+                throw;
+            }
+            catch (AiProviderException ex)
+            {
+                EmitDiagnostic(correlationId, operation, _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, "unreachable", ex.Category);
+                return CreateHealthStatus(
+                    reachable: false,
+                    modelAvailable: null,
+                    ready: false,
+                    version: null,
+                    errorCategory: ex.Category,
+                    message: ex.Message,
+                    latencyMs: sw.Elapsed.TotalMilliseconds);
             }
 
-            var models = await ListModelsAsync(linked.Token).ConfigureAwait(false);
-            var modelAvailable = models.Any(m => string.Equals(m.Name, _options.DefaultModel, StringComparison.OrdinalIgnoreCase));
-            var status = new ProviderHealthStatus
+            IReadOnlyList<ModelInfo>? models = null;
+            AiProviderErrorCategory? discoveryError = null;
+            try
             {
-                ProviderId = ProviderId,
-                IsReachable = true,
-                IsModelAvailable = modelAvailable,
-                IsReady = modelAvailable,
-                ProviderVersion = version,
-                Endpoint = _options.Endpoint.ToString(),
-                Model = _options.DefaultModel,
-                Message = modelAvailable
+                models = await FetchModelsAsync(linked.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !IsDisposed)
+            {
+                EmitDiagnostic(correlationId, operation, _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, "degraded", AiProviderErrorCategory.Timeout);
+                return CreateHealthStatus(
+                    reachable: true,
+                    modelAvailable: null,
+                    ready: false,
+                    version: version,
+                    errorCategory: AiProviderErrorCategory.Timeout,
+                    message: "Ollama is reachable but model inventory discovery timed out.",
+                    latencyMs: sw.Elapsed.TotalMilliseconds);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (ObjectDisposedException)
+            {
+                throw;
+            }
+            catch (AiProviderException ex) when (ex.Category == AiProviderErrorCategory.Disposed)
+            {
+                throw;
+            }
+            catch (AiProviderException ex)
+            {
+                discoveryError = ex.Category;
+            }
+
+            if (models is null)
+            {
+                EmitDiagnostic(correlationId, operation, _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, "degraded", discoveryError);
+                return CreateHealthStatus(
+                    reachable: true,
+                    modelAvailable: null,
+                    ready: false,
+                    version: version,
+                    errorCategory: discoveryError,
+                    message: $"Ollama is reachable but model inventory could not be retrieved ({discoveryError}).",
+                    latencyMs: sw.Elapsed.TotalMilliseconds);
+            }
+
+            var modelAvailable = models.Any(m => string.Equals(m.Name, _options.DefaultModel, StringComparison.OrdinalIgnoreCase));
+            var errorCategory = modelAvailable ? (AiProviderErrorCategory?)null : AiProviderErrorCategory.ModelUnavailable;
+            EmitDiagnostic(correlationId, operation, _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, modelAvailable ? "ready" : "degraded", errorCategory);
+            return CreateHealthStatus(
+                reachable: true,
+                modelAvailable: modelAvailable,
+                ready: modelAvailable,
+                version: version,
+                errorCategory: errorCategory,
+                message: modelAvailable
                     ? "Provider reachable and configured model is available."
                     : $"Provider reachable but configured model '{_options.DefaultModel}' is not available.",
-                LatencyMs = sw.Elapsed.TotalMilliseconds,
-                CheckedAtUtc = DateTimeOffset.UtcNow
-            };
-            EmitDiagnostic(correlationId, "health", _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, status.IsReady ? "ready" : "degraded", null);
-            return status;
+                latencyMs: sw.Elapsed.TotalMilliseconds);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            EmitDiagnostic(correlationId, "health", _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, "cancelled", nameof(AiProviderErrorCategory.Cancelled));
+            EmitDiagnostic(correlationId, operation, _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, "cancelled", AiProviderErrorCategory.Cancelled);
             throw;
         }
-        catch (OperationCanceledException) when (Volatile.Read(ref _disposed) == 1 || _disposeCts.IsCancellationRequested)
+        catch (OperationCanceledException) when (IsDisposed)
         {
-            EmitDiagnostic(correlationId, "health", _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, "disposed", nameof(AiProviderErrorCategory.Disposed));
-            throw new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: new ObjectDisposedException(nameof(OllamaChatProvider)));
+            EmitDiagnostic(correlationId, operation, _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, "disposed", AiProviderErrorCategory.Disposed);
+            throw CreateDisposedException();
         }
         catch (OperationCanceledException)
         {
-            EmitDiagnostic(correlationId, "health", _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, "timeout", nameof(AiProviderErrorCategory.Timeout));
-            return new ProviderHealthStatus
-            {
-                ProviderId = ProviderId,
-                IsReachable = false,
-                IsModelAvailable = false,
-                IsReady = false,
-                Endpoint = _options.Endpoint.ToString(),
-                Model = _options.DefaultModel,
-                Message = $"Provider health check timed out ({_options.HealthTimeout.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)}s).",
-                LatencyMs = sw.Elapsed.TotalMilliseconds,
-                CheckedAtUtc = DateTimeOffset.UtcNow,
-                ErrorCategory = nameof(AiProviderErrorCategory.Timeout)
-            };
+            EmitDiagnostic(correlationId, operation, _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, "unreachable", AiProviderErrorCategory.Timeout);
+            return CreateHealthStatus(
+                reachable: false,
+                modelAvailable: null,
+                ready: false,
+                version: null,
+                errorCategory: AiProviderErrorCategory.Timeout,
+                message: $"Provider health check timed out ({_options.HealthTimeout.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)}s).",
+                latencyMs: sw.Elapsed.TotalMilliseconds);
+        }
+        catch (ObjectDisposedException ex)
+        {
+            EmitDiagnostic(correlationId, operation, _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, "disposed", AiProviderErrorCategory.Disposed);
+            throw new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: ex);
         }
         catch (AiProviderException ex) when (ex.Category == AiProviderErrorCategory.Disposed)
         {
-            EmitDiagnostic(correlationId, "health", _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, "disposed", ex.Category.ToString());
+            EmitDiagnostic(correlationId, operation, _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, "disposed", ex.Category);
             throw;
         }
         catch (AiProviderException ex)
         {
-            EmitDiagnostic(correlationId, "health", _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, "unhealthy", ex.Category.ToString());
-            return new ProviderHealthStatus
+            EmitDiagnostic(correlationId, operation, _options.DefaultModel, null, sw.Elapsed.TotalMilliseconds, "unreachable", ex.Category);
+            return CreateHealthStatus(
+                reachable: false,
+                modelAvailable: null,
+                ready: false,
+                version: null,
+                errorCategory: ex.Category,
+                message: ex.Message,
+                latencyMs: sw.Elapsed.TotalMilliseconds);
+        }
+        finally
+        {
+            if (acquired)
             {
-                ProviderId = ProviderId,
-                IsReachable = ex.Category != AiProviderErrorCategory.RuntimeUnavailable && ex.Category != AiProviderErrorCategory.TransportFailure && ex.Category != AiProviderErrorCategory.Timeout,
-                IsModelAvailable = false,
-                IsReady = false,
-                Endpoint = _options.Endpoint.ToString(),
-                Model = _options.DefaultModel,
-                Message = ex.Message,
-                LatencyMs = sw.Elapsed.TotalMilliseconds,
-                CheckedAtUtc = DateTimeOffset.UtcNow,
-                ErrorCategory = ex.Category.ToString()
-            };
+                SafeRelease();
+            }
+
+            linked.Dispose();
+            EndOperation();
         }
     }
+
+    private ProviderHealthStatus CreateHealthStatus(
+        bool reachable,
+        bool? modelAvailable,
+        bool ready,
+        string? version,
+        AiProviderErrorCategory? errorCategory,
+        string message,
+        double latencyMs)
+    {
+        return new ProviderHealthStatus
+        {
+            ProviderId = ProviderId,
+            IsReachable = reachable,
+            IsModelAvailable = modelAvailable,
+            IsReady = ready,
+            ProviderVersion = version,
+            Endpoint = _options.Endpoint.ToString(),
+            Model = _options.DefaultModel,
+            Message = message,
+            LatencyMs = latencyMs,
+            CheckedAtUtc = DateTimeOffset.UtcNow,
+            ErrorCategory = errorCategory
+        };
+    }
+
+    private async Task<string> FetchVersionAsync(CancellationToken cancellationToken)
+    {
+        using var response = await SendAsync(HttpMethod.Get, "api/version", null, cancellationToken).ConfigureAwait(false);
+        var body = await ReadBodyAsync(response, cancellationToken).ConfigureAwait(false);
+        EnsureSuccess(response, body, model: null);
+
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(body);
+        }
+        catch (JsonException ex)
+        {
+            throw new AiProviderException(AiProviderErrorCategory.MalformedResponse, "Ollama returned a malformed version response.", innerException: ex);
+        }
+
+        using (doc)
+        {
+            if (doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("version", out var v)
+                && v.ValueKind == JsonValueKind.String)
+            {
+                var value = v.GetString();
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    return value!;
+                }
+            }
+        }
+
+        throw new AiProviderException(AiProviderErrorCategory.MalformedResponse, "Ollama version response did not contain a valid version.");
+    }
+
+    private async Task<IReadOnlyList<ModelInfo>> FetchModelsAsync(CancellationToken cancellationToken)
+    {
+        using var response = await SendAsync(HttpMethod.Get, "api/tags", null, cancellationToken).ConfigureAwait(false);
+        var body = await ReadBodyAsync(response, cancellationToken).ConfigureAwait(false);
+        EnsureSuccess(response, body, model: null);
+
+        OllamaTagsResponseDto dto;
+        try
+        {
+            dto = JsonSerializer.Deserialize<OllamaTagsResponseDto>(body, JsonOptions)
+                  ?? throw new AiProviderException(AiProviderErrorCategory.MalformedResponse, "Ollama returned an invalid model inventory response.");
+        }
+        catch (JsonException ex)
+        {
+            throw new AiProviderException(AiProviderErrorCategory.MalformedResponse, "Ollama returned a malformed model inventory response.", innerException: ex);
+        }
+
+        if (dto.Models is null)
+        {
+            throw new AiProviderException(AiProviderErrorCategory.MalformedResponse, "Ollama returned an invalid model inventory response (missing models list).");
+        }
+
+        var result = new List<ModelInfo>(dto.Models.Count);
+        foreach (var m in dto.Models)
+        {
+            if (m is null || string.IsNullOrWhiteSpace(m.Name))
+            {
+                throw new AiProviderException(AiProviderErrorCategory.MalformedResponse, "Ollama returned an invalid model inventory entry.");
+            }
+
+            result.Add(new ModelInfo(m.Name));
+        }
+
+        return result;
+    }
+
     private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, HttpContent? content, CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
@@ -393,7 +571,7 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
         {
             throw;
         }
-        catch (ObjectDisposedException ex) when (Volatile.Read(ref _disposed) == 1 || _disposeCts.IsCancellationRequested)
+        catch (ObjectDisposedException ex)
         {
             throw new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: ex);
         }
@@ -402,7 +580,7 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
             var category = ClassifyTransportFailure(ex);
             throw new AiProviderException(category, $"Failed to reach Ollama at {_options.Endpoint}.", isTransient: true, innerException: ex);
         }
-        catch (InvalidOperationException ex) when (Volatile.Read(ref _disposed) == 1 || _disposeCts.IsCancellationRequested)
+        catch (InvalidOperationException ex) when (IsDisposed)
         {
             throw new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: ex);
         }
@@ -422,7 +600,7 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
         {
             throw;
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or ObjectDisposedException)
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
         {
             throw new AiProviderException(AiProviderErrorCategory.TransportFailure, "Failed to read response from Ollama.", isTransient: true, innerException: ex);
         }
@@ -629,6 +807,13 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
         return ChatCompletionStatus.Failed;
     }
 
+    private static string OutcomeFor(ChatCompletionStatus status) => status switch
+    {
+        ChatCompletionStatus.Completed => "completed",
+        ChatCompletionStatus.LengthLimited => "length-limited",
+        _ => "failed"
+    };
+
     private static TimeSpan? FromNanoseconds(long? value)
     {
         if (!value.HasValue)
@@ -730,8 +915,18 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
         return options with { DefaultModel = options.DefaultModel.Trim(), Defaults = defaults };
     }
 
-    private CancellationTokenSource CreateLinkedCts(TimeSpan timeout, CancellationToken callerToken)
+    private CancellationTokenSource BeginOperation(TimeSpan timeout, CancellationToken callerToken)
     {
+        lock (_lifecycleLock)
+        {
+            if (_disposed == 1)
+            {
+                throw CreateDisposedException();
+            }
+
+            _activeOperations++;
+        }
+
         try
         {
             var linked = CancellationTokenSource.CreateLinkedTokenSource(callerToken, _disposeCts.Token);
@@ -740,16 +935,52 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
         }
         catch (ObjectDisposedException ex)
         {
+            EndOperation();
             throw new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: ex);
         }
+        catch
+        {
+            EndOperation();
+            throw;
+        }
+    }
+
+    private void EndOperation()
+    {
+        bool disposeResources = false;
+        lock (_lifecycleLock)
+        {
+            _activeOperations--;
+            if (_disposed == 1 && _activeOperations <= 0 && !_resourcesDisposed)
+            {
+                _resourcesDisposed = true;
+                disposeResources = true;
+            }
+        }
+
+        if (disposeResources)
+        {
+            DisposeResources();
+        }
+    }
+
+    private void DisposeResources()
+    {
+        _httpClient.Dispose();
+        _concurrencyGate.Dispose();
     }
 
     private void ThrowIfDisposed()
     {
-        if (Volatile.Read(ref _disposed) == 1)
+        if (IsDisposed)
         {
-            throw new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: new ObjectDisposedException(nameof(OllamaChatProvider)));
+            throw CreateDisposedException();
         }
+    }
+
+    private static AiProviderException CreateDisposedException()
+    {
+        return new AiProviderException(AiProviderErrorCategory.Disposed, "Ollama provider has been disposed.", innerException: new ObjectDisposedException(nameof(OllamaChatProvider)));
     }
 
     private void SafeRelease()
@@ -764,7 +995,15 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
         }
     }
 
-    private static void EmitDiagnostic(string correlationId, string operation, string? model, double? queueMs, double? elapsedMs, string outcome, string? errorCategory)
+    private void EmitDiagnostic(
+        string correlationId,
+        string operation,
+        string? model,
+        double? queueMs,
+        double? elapsedMs,
+        string outcome,
+        AiProviderErrorCategory? errorCategory,
+        ChatCompletionStatus? completionStatus = null)
     {
         try
         {
@@ -777,8 +1016,16 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
                 ElapsedMs = elapsedMs,
                 Outcome = outcome,
                 ErrorCategory = errorCategory,
+                CompletionStatus = completionStatus,
                 TimestampUtc = DateTimeOffset.UtcNow
             };
+
+            if (_diagnosticSink is not null)
+            {
+                _diagnosticSink(diag);
+                return;
+            }
+
             Console.Error.WriteLine($"[localai.provider] {JsonSerializer.Serialize(diag, JsonOptions)}");
         }
         catch
@@ -789,19 +1036,38 @@ public sealed class OllamaChatProvider : IChatProvider, IDisposable
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) == 1)
+        lock (_lifecycleLock)
         {
-            return;
+            if (_disposed == 1)
+            {
+                return;
+            }
+
+            _disposed = 1;
         }
 
-        lock (_disposeLock)
+        try
         {
-            try { _disposeCts.Cancel(); } catch { }
+            _disposeCts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
         }
 
-        _httpClient.Dispose();
-        _concurrencyGate.Dispose();
-        _disposeCts.Dispose();
+        bool disposeResources = false;
+        lock (_lifecycleLock)
+        {
+            if (_activeOperations == 0 && !_resourcesDisposed)
+            {
+                _resourcesDisposed = true;
+                disposeResources = true;
+            }
+        }
+
+        if (disposeResources)
+        {
+            DisposeResources();
+        }
     }
 
     private sealed class OllamaChatResponseDto

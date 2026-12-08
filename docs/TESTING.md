@@ -62,3 +62,13 @@ User-confirmed desktop launch verification completed for both shells (KI-002 res
   - `LocalAI.Benchmarks.Tests` (Release): 13 passed
 - Live targeted S3 checks (actual, local Ollama, `qwen2.5:7b`): health/readiness ready (version 0.40.21); exact-echo completed (`Local AI operational.`); missing-model readiness reachable/not-ready; unavailable endpoint timeout/unreachable classification; 1ms inference deadline classified timeout; 1ms caller cancellation raised `TaskCanceledException`.
 - Limitation: cold unload verification is best-effort via `/api/ps` and may report unverified when model remains listed.
+
+## S3.1 provider reliability review corrections (2026-12-08)
+- Restore: PASS (`dotnet restore LocalAI.Toolkit.sln`)
+- Build: PASS Debug/Release (`dotnet build LocalAI.Toolkit.sln -c Debug --no-restore`; `-c Release --no-restore`), 0 errors (pre-existing analyzer warnings remain).
+- Tests (deterministic, Release): PASS
+  - `LocalAI.Core.Tests`: 7 passed
+  - `LocalAI.Providers.Ollama.Tests` (`--filter "Category!=Live"`): 57 passed
+  - `LocalAI.Benchmarks.Tests`: 15 passed
+- Added coverage: exact disposal outcome for active/queued/concurrent admissions, deterministic post-dispose rejection, deferred resource release, caller-cancellation precedence over disposal; health partial failures (inventory failure preserves reachability, malformed version rejected, missing-model category, deadline-before-reachability timeout, caller cancellation); diagnostics completion/length-limited/failed/transport classification + readable enum serialization; benchmark provider-timeout classification/continuation/persisted results and exit code 1 (not 130).
+- Live targeted S3.1 checks (actual, local Ollama, `qwen2.5:7b`, temp harness not committed): ready health `0.40.21`; missing-model `ModelUnavailable`; exact-echo completed (`Local AI operational.`); 1ms inference deadline `Timeout`; 1ms caller cancellation `TaskCanceledException`. No full benchmark rerun; no model installs.
