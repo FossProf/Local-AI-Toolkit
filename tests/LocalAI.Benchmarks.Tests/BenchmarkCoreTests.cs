@@ -32,6 +32,8 @@ public class BenchmarkCoreTests
         Assert.NotNull(bad.Error);
         var unknown = BenchmarkCli.Parse(["--nope"]);
         Assert.Contains("Unknown argument", unknown.Error);
+        var badKeepAlive = BenchmarkCli.Parse(["--mode", "warm", "--keep-alive", "0"]);
+        Assert.Contains("Incompatible", badKeepAlive.Error);
     }
 
     [Fact]
@@ -77,68 +79,152 @@ public class BenchmarkCoreTests
     }
 
     [Fact]
-    public async Task Executor_Records_Repetitions_Timeout_Cancellation_And_Missing_Metrics()
+    public async Task Executor_Records_Repetitions_Timeout_And_Missing_Metrics()
     {
         var manifest = new BenchmarkFixtureManifest { SchemaVersion = "1", Suite = "s", Cases = [new BenchmarkCase { Id = "c1", Category = "cat", Description = "d", Prompt = "p", Expectations = new BenchmarkExpectations { ExactMatch = "ok" } }] };
         var cfg = new BenchmarkRunConfig { Models = ["m1"], Endpoint = "http://127.0.0.1:11434", Provider = "ollama", SuitePath = "s.json", Repetitions = 2, WarmupRuns = 0, TimeoutSeconds = 120, Temperature = 0.1, ContextWindow = 4096, KeepAlive = "15m", OutputDirectory = "out", Warm = true, Cold = false };
 
-        int call = 0;
-        var provider = new FakeChatProvider((req, ct) =>
-        {
-            call++;
-            return Task.FromResult(new ChatResponse { Content = "ok", Model = req.Model, Status = ChatCompletionStatus.Completed, FinishReason = "stop", Usage = null, Timing = null });
-        });
+        var provider = new FakeChatProvider((req, ct) => Task.FromResult(new ChatResponse { Content = "ok", Model = req.Model, Status = ChatCompletionStatus.Completed, FinishReason = "stop", Usage = null, Timing = null }));
         var executor = new BenchmarkExecutor(provider);
-        var runs = await executor.ExecuteAsync(manifest, cfg, null, null, CancellationToken.None);
+        var runs = await executor.ExecuteAsync(manifest, cfg, null, null, null, CancellationToken.None);
         Assert.Equal(2, runs.Count);
-        Assert.All(runs, r => { Assert.Null(r.TokensPerSecond); Assert.Null(r.ProviderTotalMs); Assert.True(r.TaskValidationPassed); });
+        Assert.All(runs, r => { Assert.Null(r.TokensPerSecond); Assert.Null(r.ProviderTotalMs); Assert.Equal(TaskDisposition.Passed, r.TaskDisposition); Assert.False(r.IsWarmup); });
 
-        // timeout
         var slow = new FakeChatProvider(async (req, ct) => { await Task.Delay(3000, ct); return new ChatResponse { Content = "ok", Model = req.Model, Status = ChatCompletionStatus.Completed }; });
-        var timeoutRuns = await new BenchmarkExecutor(slow).ExecuteAsync(manifest, new BenchmarkRunConfig { Models = ["m1"], Endpoint = cfg.Endpoint, Provider = cfg.Provider, SuitePath = cfg.SuitePath, Repetitions = 1, WarmupRuns = 0, TimeoutSeconds = 1, Temperature = 0.1, ContextWindow = 4096, KeepAlive = "15m", OutputDirectory = "out", Warm = true, Cold = false }, null, null, CancellationToken.None);
+        var timeoutRuns = await new BenchmarkExecutor(slow).ExecuteAsync(manifest, new BenchmarkRunConfig { Models = ["m1"], Endpoint = cfg.Endpoint, Provider = cfg.Provider, SuitePath = cfg.SuitePath, Repetitions = 1, WarmupRuns = 0, TimeoutSeconds = 1, Temperature = 0.1, ContextWindow = 4096, KeepAlive = "15m", OutputDirectory = "out", Warm = true, Cold = false }, null, null, null, CancellationToken.None);
         Assert.True(timeoutRuns[0].TimedOut);
         Assert.True(timeoutRuns[0].Cancelled);
         Assert.False(timeoutRuns[0].TransportSuccess);
-
-        // cancellation
-        using var cts = new CancellationTokenSource();
-        cts.Cancel();
-        var cancelling = new FakeChatProvider((req, ct) => { ct.ThrowIfCancellationRequested(); return Task.FromResult(new ChatResponse { Content = "ok", Model = req.Model, Status = ChatCompletionStatus.Completed }); });
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new BenchmarkExecutor(cancelling).ExecuteAsync(manifest, cfg with { Repetitions = 1 }, null, null, cts.Token));
+        Assert.Equal(TaskDisposition.TimedOut, timeoutRuns[0].TaskDisposition);
+        Assert.Null(timeoutRuns[0].AutomatedValidationPassed);
     }
 
     [Fact]
-    public void Aggregator_And_ReportWriter_Produce_Summary_And_Csv()
+    public async Task Executor_Cancellation_Throws_And_Infrastructure_Failure_Continues()
+    {
+        var manifest = new BenchmarkFixtureManifest { SchemaVersion = "1", Suite = "s", Cases = [new BenchmarkCase { Id = "c1", Category = "cat", Description = "d", Prompt = "p", Expectations = new BenchmarkExpectations { ExactMatch = "ok" } }, new BenchmarkCase { Id = "c2", Category = "cat", Description = "d2", Prompt = "p2", Expectations = new BenchmarkExpectations { ExactMatch = "ok" } }] };
+        var cfg = new BenchmarkRunConfig { Models = ["m1"], Endpoint = "http://127.0.0.1:11434", Provider = "ollama", SuitePath = "s.json", Repetitions = 1, WarmupRuns = 0, TimeoutSeconds = 30, Temperature = 0.1, ContextWindow = 4096, KeepAlive = "15m", OutputDirectory = "out", Warm = true, Cold = false };
+
+        var calls = 0;
+        var flaky = new FakeChatProvider((req, ct) =>
+        {
+            calls++;
+            if (req.Messages.Last().Content == "p") throw new HttpRequestException("connection refused");
+            return Task.FromResult(new ChatResponse { Content = "ok", Model = req.Model, Status = ChatCompletionStatus.Completed, FinishReason = "stop" });
+        });
+        var runs = await new BenchmarkExecutor(flaky).ExecuteAsync(manifest, cfg, null, null, null, CancellationToken.None);
+        Assert.Equal(2, runs.Count);
+        Assert.Equal(TaskDisposition.InfrastructureFailure, runs[0].TaskDisposition);
+        Assert.Null(runs[0].AutomatedValidationPassed);
+        Assert.False(runs[0].TransportSuccess);
+        Assert.Equal(TaskDisposition.Passed, runs[1].TaskDisposition);
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var cancelling = new FakeChatProvider((req, ct) => { ct.ThrowIfCancellationRequested(); return Task.FromResult(new ChatResponse { Content = "ok", Model = req.Model, Status = ChatCompletionStatus.Completed }); });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new BenchmarkExecutor(cancelling).ExecuteAsync(manifest, cfg, null, null, null, cts.Token));
+    }
+
+    [Fact]
+    public async Task Unsupported_Case_Not_Executed_And_Excluded()
+    {
+        var manifest = new BenchmarkFixtureManifest { SchemaVersion = "1", Suite = "s", Cases = [new BenchmarkCase { Id = "u1", Category = "streaming", Description = "unsupported", Prompt = "", Unsupported = true, UnsupportedReason = "Streaming/TTFT deferred in S2." }] };
+        var cfg = new BenchmarkRunConfig { Models = ["m1"], Endpoint = "http://127.0.0.1:11434", Provider = "ollama", SuitePath = "s.json", Repetitions = 2, WarmupRuns = 0, TimeoutSeconds = 30, Temperature = 0.1, ContextWindow = 4096, KeepAlive = "15m", OutputDirectory = "out", Warm = true, Cold = false };
+        var provider = new FakeChatProvider((req, ct) => throw new InvalidOperationException("should not be called"));
+        var runs = await new BenchmarkExecutor(provider).ExecuteAsync(manifest, cfg, null, null, null, CancellationToken.None);
+        var run = Assert.Single(runs);
+        Assert.Equal(TaskDisposition.Unsupported, run.TaskDisposition);
+        Assert.True(run.Unsupported);
+        Assert.Null(run.AutomatedValidationPassed);
+        Assert.Equal(0, provider.Calls);
+    }
+
+    [Fact]
+    public void Aggregator_Separates_Latency_And_Denominators()
     {
         var runs = new List<BenchmarkRunResult>
         {
-            new() { RunId="r", CaseId="c1", Category="instruction", Model="m", Provider="ollama", TimestampUtc=DateTimeOffset.UtcNow, FixtureVersion="1", Suite="s", Repetition=1, Mode=RunMode.Warm, ColdState="not-requested", EffectiveConfig=new BenchmarkEffectiveConfig{ Endpoint="http://127.0.0.1:11434", Temperature=0.1, ContextWindow=4096, KeepAlive="15m", Concurrency=1 }, TransportSuccess=true, GenerationCompleted=true, CompletionStatus="Completed", WallClockMs=100, TokensPerSecond=10, TaskValidationPassed=true, Validations=[] },
-            new() { RunId="r", CaseId="c1", Category="instruction", Model="m", Provider="ollama", TimestampUtc=DateTimeOffset.UtcNow, FixtureVersion="1", Suite="s", Repetition=2, Mode=RunMode.Warm, ColdState="not-requested", EffectiveConfig=new BenchmarkEffectiveConfig{ Endpoint="http://127.0.0.1:11434", Temperature=0.1, ContextWindow=4096, KeepAlive="15m", Concurrency=1 }, TransportSuccess=true, GenerationCompleted=true, CompletionStatus="Completed", WallClockMs=200, TokensPerSecond=20, TaskValidationPassed=false, Validations=[] }
+            MakeRun("c1","instruction", TaskDisposition.Passed, transport:true, completed:true, automated:true, wall:100, tps:10),
+            MakeRun("c1","instruction", TaskDisposition.Failed, transport:true, completed:true, automated:false, wall:200, tps:20),
+            MakeRun("c1","instruction", TaskDisposition.InfrastructureFailure, transport:false, completed:false, automated:null, wall:5000, tps:null),
+            MakeRun("c1","instruction", TaskDisposition.TimedOut, transport:false, completed:false, automated:null, wall:3000, tps:null, timedOut:true, cancelled:true),
+            MakeRun("c1","instruction", TaskDisposition.ManualReviewRequired, transport:true, completed:true, automated:true, wall:150, tps:12, manual:true),
+            MakeRun("c2","streaming", TaskDisposition.Unsupported, transport:false, completed:false, automated:null, wall:null, tps:null, unsupported:true),
         };
         var agg = new RunAggregator();
-        var summary = Assert.Single(agg.Summarize(runs));
-        Assert.Equal(150, summary.WallClockMedianMs);
-        Assert.Equal(15, summary.TokensPerSecondMedian);
-        Assert.Equal(1, summary.TaskValidationPassCount);
-        Assert.Equal(1, summary.TaskValidationFailCount);
+        var summary = agg.Summarize(runs).Single(s => s.CaseId == "c1");
+        Assert.Equal(150, summary.SuccessfulWallClockMedianMs); // only successful transport/non-timeout/cancel
+        Assert.Equal(4000, summary.FailedOrTimeoutWallClockMedianMs);
+        Assert.Equal(3, summary.EligibleAutomatedDenominator); // passed/failed/manual-review(auto-pass) count as evaluated? manual has automated=true
+        Assert.Equal(2, summary.EligibleTaskDenominator); // passed+failed only
+        Assert.Equal(0, summary.UnsupportedCount);
+        Assert.Equal(1, summary.ManualReviewRequiredCount);
 
+        var totals = agg.Totals(runs);
+        Assert.Equal(1, totals.Unsupported);
+        Assert.Equal(1, totals.InfrastructureFailures);
+        Assert.Equal(1, totals.TimedOut);
+        Assert.Equal(1, totals.ManualReviewRequired);
+        Assert.Equal(2, totals.EligibleTaskDenominator);
+    }
+
+    [Fact]
+    public void ReportWriter_Escapes_Csv_And_RoundTrips_Json()
+    {
+        var runs = new List<BenchmarkRunResult> { MakeRun("c,1","instr", TaskDisposition.Failed, transport:true, completed:true, automated:false, wall:100, tps:1) with { Error = "line1\nline2,\"q\"" } };
+        var agg = new RunAggregator();
         var report = new BenchmarkReport
         {
-            SchemaVersion = "1.0",
-            RunId = "r",
+            SchemaVersion = "1.1",
+            RunId = "r123",
             StartedAtUtc = DateTimeOffset.UtcNow,
             CompletedAtUtc = DateTimeOffset.UtcNow,
-            Config = new BenchmarkRunConfig { Models = ["m"], Endpoint = "http://127.0.0.1:11434", Provider = "ollama", SuitePath = "s.json", Repetitions = 2, WarmupRuns = 0, TimeoutSeconds = 30, Temperature = 0.1, ContextWindow = 4096, KeepAlive = "15m", OutputDirectory = "out" },
+            Config = new BenchmarkRunConfig { Models = ["m"], Endpoint = "http://127.0.0.1:11434", Provider = "ollama", SuitePath = "s.json", Repetitions = 1, WarmupRuns = 0, TimeoutSeconds = 30, Temperature = 0.1, ContextWindow = 4096, KeepAlive = "15m", OutputDirectory = "out" },
             Environment = new EnvironmentSnapshot { CapturedAtUtc = DateTimeOffset.UtcNow, ProviderName = "ollama", ProviderEndpoint = "http://127.0.0.1:11434" },
             Runs = runs,
-            Summaries = [summary],
+            Summaries = agg.Summarize(runs),
+            CategorySummaries = agg.SummarizeCategories(runs),
             Totals = agg.Totals(runs)
         };
         var csv = BenchmarkReportWriter.BuildCsv(report);
-        Assert.Contains("run_id,timestamp_utc", csv);
-        Assert.Contains("c1", csv);
-        var md = BenchmarkReportWriter.BuildMarkdownSummary(report);
-        Assert.Contains("Per-case Summary", md);
-        Assert.Contains("manual review", md.ToLowerInvariant());
+        Assert.Contains("\"c,1\"", csv);
+        Assert.Contains("\"line1\nline2,\"\"q\"\"\"", csv);
+
+        var json = JsonSerializer.Serialize(report, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var roundTrip = JsonSerializer.Deserialize<BenchmarkReport>(json, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.NotNull(roundTrip);
+        Assert.Equal(report.RunId, roundTrip!.RunId);
+        Assert.Equal(report.Runs[0].Error, roundTrip.Runs[0].Error);
     }
+
+    private static BenchmarkRunResult MakeRun(string caseId, string category, TaskDisposition disposition, bool transport, bool completed, bool? automated, double? wall, double? tps, bool manual=false, bool unsupported=false, bool timedOut=false, bool cancelled=false)
+        => new()
+        {
+            RunId = "r",
+            CaseId = caseId,
+            Category = category,
+            Model = "m",
+            Provider = "ollama",
+            TimestampUtc = DateTimeOffset.UtcNow,
+            FixtureVersion = "1",
+            Suite = "s",
+            Repetition = 1,
+            Mode = RunMode.Warm,
+            RequestedMode = "warm",
+            ObservedResidencyState = "unknown",
+            EffectiveConfig = new BenchmarkEffectiveConfig { Endpoint = "http://127.0.0.1:11434", Temperature = 0.1, ContextWindow = 4096, KeepAlive = "15m", Concurrency = 1 },
+            TransportSuccess = transport,
+            GenerationCompleted = completed,
+            AutomatedValidationPassed = automated,
+            TaskValidationPassed = transport ? automated : null,
+            TaskDisposition = disposition,
+            ManualReviewRequired = manual,
+            Unsupported = unsupported,
+            InfrastructureFailure = disposition == TaskDisposition.InfrastructureFailure,
+            TimedOut = timedOut,
+            Cancelled = cancelled,
+            WallClockMs = wall,
+            TokensPerSecond = tps,
+            Validations = []
+        };
 }

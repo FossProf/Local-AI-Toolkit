@@ -12,6 +12,12 @@ public sealed class ResponseEvaluator
         var results = new List<CaseValidationResult>();
         var exp = testCase.Expectations ?? new BenchmarkExpectations();
 
+        if (testCase.Unsupported)
+        {
+            results.Add(new CaseValidationResult { CheckName = "unsupported", Status = ValidationStatus.NotApplicable, Details = testCase.UnsupportedReason ?? "Unsupported in S2." });
+            return results;
+        }
+
         if (!transportSuccess || response is null)
         {
             results.Add(new CaseValidationResult { CheckName = "transport", Status = ValidationStatus.Fail, Details = error?.Message ?? "No response." });
@@ -19,10 +25,12 @@ public sealed class ResponseEvaluator
         }
 
         results.Add(new CaseValidationResult { CheckName = "transport", Status = ValidationStatus.Pass, Details = "Request completed." });
+        var completionPass = response.Status == ChatCompletionStatus.Completed
+            || (exp.ExpectLengthLimited == true && response.Status == ChatCompletionStatus.LengthLimited);
         results.Add(new CaseValidationResult
         {
             CheckName = "generation_completed",
-            Status = response.Status == ChatCompletionStatus.Completed ? ValidationStatus.Pass : ValidationStatus.Fail,
+            Status = completionPass ? ValidationStatus.Pass : ValidationStatus.Fail,
             Details = $"status={response.Status}; finish={response.FinishReason ?? "n/a"}"
         });
 
@@ -174,12 +182,15 @@ public sealed class ResponseEvaluator
         return firstLine;
     }
 
-    public static bool IsTaskPassed(IReadOnlyList<CaseValidationResult> results)
+    public static bool? IsAutomatedValidationPassed(IReadOnlyList<CaseValidationResult> results)
     {
         var evaluable = results.Where(r => r.Status is ValidationStatus.Pass or ValidationStatus.Fail).ToList();
-        if (evaluable.Count == 0) return false;
+        if (evaluable.Count == 0) return null;
         return evaluable.All(r => r.Status == ValidationStatus.Pass);
     }
+
+    public static bool IsTaskPassed(IReadOnlyList<CaseValidationResult> results)
+        => IsAutomatedValidationPassed(results) == true;
 
     private static CaseValidationResult Result(string name, bool pass, string details)
         => new() { CheckName = name, Status = pass ? ValidationStatus.Pass : ValidationStatus.Fail, Details = details };

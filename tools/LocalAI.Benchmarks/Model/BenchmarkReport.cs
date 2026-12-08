@@ -10,7 +10,9 @@ public sealed record BenchmarkReport
     public required EnvironmentSnapshot Environment { get; init; }
     public required IReadOnlyList<BenchmarkRunResult> Runs { get; init; }
     public required IReadOnlyList<CaseSummary> Summaries { get; init; }
+    public required IReadOnlyList<CategorySummary> CategorySummaries { get; init; }
     public required BenchmarkReportTotals Totals { get; init; }
+    public string? ExecutionError { get; init; }
 }
 
 public sealed record CaseSummary
@@ -20,29 +22,70 @@ public sealed record CaseSummary
     public required string Model { get; init; }
     public required RunMode Mode { get; init; }
     public required int SampleCount { get; init; }
+    public int MeasuredCount { get; init; }
     public int TransportSuccessCount { get; init; }
     public int GenerationCompletedCount { get; init; }
-    public int TaskValidationPassCount { get; init; }
-    public int TaskValidationFailCount { get; init; }
-    public int ManualReviewCount { get; init; }
+    public int AutomatedValidationPassCount { get; init; }
+    public int AutomatedValidationFailCount { get; init; }
+    public int TaskPassedCount { get; init; }
+    public int TaskFailedCount { get; init; }
+    public int ManualReviewRequiredCount { get; init; }
     public int UnsupportedCount { get; init; }
-    public double? WallClockMedianMs { get; init; }
-    public double? WallClockMinMs { get; init; }
-    public double? WallClockMaxMs { get; init; }
+    public int UnevaluatedCount { get; init; }
+    public int InfrastructureFailureCount { get; init; }
+    public int CancelledCount { get; init; }
+    public int TimedOutCount { get; init; }
+    public int EligibleAutomatedDenominator { get; init; }
+    public int EligibleTaskDenominator { get; init; }
+    public double? SuccessfulWallClockMedianMs { get; init; }
+    public double? SuccessfulWallClockMinMs { get; init; }
+    public double? SuccessfulWallClockMaxMs { get; init; }
+    public double? FailedOrTimeoutWallClockMedianMs { get; init; }
     public double? TokensPerSecondMedian { get; init; }
     public double? TokensPerSecondMin { get; init; }
     public double? TokensPerSecondMax { get; init; }
 }
 
+public sealed record CategorySummary
+{
+    public required string Category { get; init; }
+    public required string Model { get; init; }
+    public required RunMode Mode { get; init; }
+    public int TotalCases { get; init; }
+    public int MeasuredCount { get; init; }
+    public int TransportSuccessCount { get; init; }
+    public int GenerationCompletedCount { get; init; }
+    public int AutomatedValidationPassCount { get; init; }
+    public int AutomatedValidationFailCount { get; init; }
+    public int TaskPassedCount { get; init; }
+    public int TaskFailedCount { get; init; }
+    public int ManualReviewRequiredCount { get; init; }
+    public int UnsupportedCount { get; init; }
+    public int UnevaluatedCount { get; init; }
+    public int InfrastructureFailureCount { get; init; }
+    public int EligibleAutomatedDenominator { get; init; }
+    public int EligibleTaskDenominator { get; init; }
+    public double? AutomatedValidationPassRate { get; init; }
+    public double? TaskPassRate { get; init; }
+}
+
 public sealed record BenchmarkReportTotals
 {
     public int TotalRuns { get; init; }
+    public int MeasuredRuns { get; init; }
+    public int WarmupRuns { get; init; }
     public int TransportSuccesses { get; init; }
     public int GenerationCompleted { get; init; }
-    public int TaskValidationPassed { get; init; }
-    public int TaskValidationFailed { get; init; }
+    public int AutomatedValidationPassed { get; init; }
+    public int AutomatedValidationFailed { get; init; }
+    public int TaskPassed { get; init; }
+    public int TaskFailed { get; init; }
     public int ManualReviewRequired { get; init; }
     public int Unsupported { get; init; }
+    public int Unevaluated { get; init; }
+    public int InfrastructureFailures { get; init; }
     public int Cancelled { get; init; }
     public int TimedOut { get; init; }
+    public int EligibleAutomatedDenominator { get; init; }
+    public int EligibleTaskDenominator { get; init; }
 }

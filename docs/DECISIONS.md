@@ -97,3 +97,23 @@
 - **Status:** Accepted
 - **Decision:** Opt-in live Ollama tests use `[SkippableFact]` and skip when `LOCALAI_RUN_LIVE_TESTS!=1`; default deterministic runs exclude `Category=Live`.
 - **Rationale:** Disabled live tests must not be counted as executed passes.
+
+## D-017 - S2.1 benchmark exit semantics
+- **Date:** 2026-12-08
+- **Decision:** Benchmark CLI exits 0 when the run executed (including model-quality failures), 1 for infrastructure/execution failure, 2 for invalid configuration, 130 for user cancellation. Reports are persisted before failure exit where practical.
+- **Impact:** Automation can distinguish harness/infra failures from model quality outcomes.
+
+## D-018 - S2.1 result classification and denominators
+- **Date:** 2026-12-08
+- **Decision:** Separate transport, generation, automated validation, manual review, and final task disposition. Timeouts/infra failures/cancellation are unevaluated (not model-quality fails). Unsupported cases are explicit and excluded from quality denominators.
+- **Impact:** Prevents misleading pass/fail rates and preserves manual-review limits.
+
+## D-019 - S2.1 residency evidence
+- **Date:** 2026-12-08
+- **Decision:** Record requested mode separately from observed runtime residency. Warm/cold claims require diagnostics evidence; failed warmups do not establish warm state.
+- **Impact:** Cold/warm comparisons remain evidence-based.
+
+## D-020 - S2.1 diagnostics transport boundary
+- **Date:** 2026-12-08
+- **Decision:** Benchmark diagnostics use the same loopback-only/no-redirect/no-proxy/no-credentials boundary as provider transport; no public arbitrary handler injection.
+- **Impact:** Diagnostics cannot bypass S1.1 security constraints.

@@ -56,3 +56,13 @@ Future (when required): `LocalAI.Agent`, `LocalAI.Storage`, `LocalAI.Documents` 
 - `global.json` pins .NET 10 SDK (`10.0.100`, latestFeature roll-forward).
 - `Directory.Build.props` / `Directory.Packages.props` centralize settings and versions.
 - Nullable + implicit usings enabled; deterministic builds.
+
+## S2.1 Benchmark Harness
+
+- 	ools/LocalAI.Benchmarks is a CLI harness; it depends on LocalAI.Core and uses IChatProvider for execution/evaluation.
+- Provider-specific runtime diagnostics are isolated (Diagnostics/OllamaDiagnostics) and must obey the same loopback/no-redirect/no-proxy/no-credentials boundary as provider transport.
+- Benchmark execution records requested mode vs observed residency evidence; warmups are excluded from measured stats.
+- Result model separates transport/generation/automated validation/manual review/final disposition. Unsupported cases are explicit and excluded from quality denominators.
+- Artifacts: JSON (full records + raw content), CSV, Markdown summary; filenames include UTC stamp + run ID; raw artifacts gitignored by default, sanitized summaries may be committed under docs/benchmarks/.
+- Exit codes: 0 executed (incl. quality failures), 1 infra/execution failure, 2 invalid config, 130 cancelled.
+- No Core/WPF benchmark dependencies; no S3 UI/agent/storage work.

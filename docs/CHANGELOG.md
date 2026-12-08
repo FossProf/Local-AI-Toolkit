@@ -40,3 +40,39 @@
 - No streaming, functional chat UI, persistence, profiles, agents, tools, structured output, or benchmark harness.
 - Length-limited output is mapped as `LengthLimited` (not successful natural completion).
 - S1.1 status: implemented, pending external review.
+
+## [Unreleased] - S2.1
+
+### Added (S2.1)
+- docs/benchmarks/2026-12-08-s2.1-qwen2.5-7b-warm-summary.md sanitized representative summary (raw JSON/CSV remain gitignored).
+- Unsupported-case fixture entry (streaming-ttft) recorded as explicit unsupported (not executed).
+
+### Changed (S2.1)
+- Benchmark CLI exit semantics: 0 executed (incl. model-quality failures), 1 infrastructure/execution failure, 2 invalid config, 130 cancelled.
+- Result classification separated (transport/generation/automated validation/manual review/disposition); timeouts/infra failures/cancellation are not model-quality passes.
+- Execution state records requested mode + observed residency evidence; warmups excluded from measured stats; failed warmup does not establish warm state.
+- Aggregation reports per-category counts/rates with explicit eligible denominators; successful vs failed/timeout latency separated.
+- Report artifacts include unique run ID and no-overwrite protection.
+
+### Fixed (S2.1)
+- Ollama diagnostics hardened to loopback-only/no-redirect/no-proxy/no-credentials/no public handler injection; caller cancellation not swallowed.
+- Provider/diagnostics resource disposal in CLI execution path; README disposal example corrected.
+- CLI/fixture validation rejects incompatible warm+keep_alive=0, empty/invalid inputs.
+- Benchmark report persistence attempted before failure exit where practical.
+
+### Verification (S2.1)
+- Debug build: PASS (dotnet build LocalAI.Toolkit.sln -c Debug --no-restore, local .NET SDK 10.0.100).
+- Release build: PASS (dotnet build LocalAI.Toolkit.sln -c Release --no-restore).
+- Deterministic tests: PASS (Core 7, Ollama 35 Category!=Live, Benchmarks 10; total 52 passed / 0 failed).
+- Live compact benchmark (actual, qwen2.5:7b, warm, 1 warmup + 2 measured reps): 15 measured runs, 14 transport ok, 12 completed, 10 task pass / 2 task fail / 2 manual review / 1 unsupported / 0 unevaluated / 0 infra / 0 cancelled / 0 timeout. See docs/benchmarks/2026-12-08-s2.1-qwen2.5-7b-warm-summary.md.
+- Live cold probe (actual): verified-cold, load 11287.1309ms, total 12860.3871ms, 4.735 tok/s, pass.
+- Infra checks (actual): unavailable endpoint -> exit 1 + timed-out unevaluated persisted; missing model -> exit 1 + infrastructure failure persisted.
+
+### Deviations
+- .NET 10 SDK not system-installed; used local .dotnet/ SDK (KI-001).
+- Full solution dotnet test --filter Category!=Live not rerun as a single command after final S2.1 code edit; component projects were rerun (counts above).
+
+### Known issues / deferred
+- S2.1 pending external review.
+- Provider lifecycle/timeout/runtime-wide concurrency hardening deferred (S3+).
+- Streaming/TTFT, native schema/tool-calling, remote inference, agent eval, auto model routing deferred.

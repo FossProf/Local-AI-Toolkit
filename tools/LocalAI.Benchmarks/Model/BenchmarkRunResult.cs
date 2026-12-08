@@ -24,6 +24,18 @@ public enum RunMode { Warm, Cold }
 
 public enum ValidationStatus { Pass, Fail, NotApplicable, ManualReviewRequired }
 
+public enum TaskDisposition
+{
+    Passed,
+    Failed,
+    ManualReviewRequired,
+    Unsupported,
+    Unevaluated,
+    InfrastructureFailure,
+    Cancelled,
+    TimedOut
+}
+
 public sealed record CaseValidationResult
 {
     public required string CheckName { get; init; }
@@ -43,7 +55,9 @@ public sealed record BenchmarkRunResult
     public required string Suite { get; init; }
     public required int Repetition { get; init; }
     public required RunMode Mode { get; init; }
-    public required string ColdState { get; init; }
+    public required string RequestedMode { get; init; }
+    public required string ObservedResidencyState { get; init; }
+    public string? ResidencyEvidence { get; init; }
     public required BenchmarkEffectiveConfig EffectiveConfig { get; init; }
     public bool TransportSuccess { get; init; }
     public bool GenerationCompleted { get; init; }
@@ -60,8 +74,13 @@ public sealed record BenchmarkRunResult
     public string? Content { get; init; }
     public string? ReasoningContent { get; init; }
     public IReadOnlyList<CaseValidationResult> Validations { get; init; } = [];
+    public bool? AutomatedValidationPassed { get; init; }
     public bool? TaskValidationPassed { get; init; }
+    public TaskDisposition TaskDisposition { get; init; }
     public bool ManualReviewRequired { get; init; }
+    public bool Unsupported { get; init; }
+    public bool InfrastructureFailure { get; init; }
+    public bool IsWarmup { get; init; }
     public string? Error { get; init; }
     public bool Cancelled { get; init; }
     public bool TimedOut { get; init; }

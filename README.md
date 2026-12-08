@@ -42,11 +42,10 @@ dotnet run --project src/LocalAI.SampleHost/LocalAI.SampleHost.csproj
 
 ## S1 headless usage (Ollama)
 ```csharp
-using LocalAI.Core.Abstractions;
 using LocalAI.Core.Models;
 using LocalAI.Providers.Ollama;
 
-using IChatProvider provider = new OllamaChatProvider(new OllamaOptions
+using var provider = new OllamaChatProvider(new OllamaOptions
 {
     Endpoint = new Uri("http://127.0.0.1:11434"), // loopback only in S1/S1.1
     DefaultModel = "qwen2.5:7b",
@@ -66,6 +65,23 @@ Console.WriteLine(response.ReasoningContent); // optional; null when not provide
 
 Option precedence: request options override provider defaults; provider defaults override toolkit baseline. Concurrency is enforced per provider instance (default 1); shared runtime-wide scheduling is deferred.
 
+
+## S2/S2.1 benchmark harness (CLI)
+
+`tools/LocalAI.Benchmarks` runs a repeatable, provider-independent benchmark harness (Ollama default provider) with deterministic synthetic fixtures.
+
+```powershell
+# options
+.\.dotnet\dotnet.exe run --project tools/LocalAI.Benchmarks/LocalAI.Benchmarks.csproj -- --help
+
+# compact warm benchmark (2 measured reps, 1 warmup) against installed qwen2.5:7b
+.\.dotnet\dotnet.exe run --project tools/LocalAI.Benchmarks/LocalAI.Benchmarks.csproj -- --model qwen2.5:7b --mode warm --warmups 1 --repetitions 2 --output-dir BenchmarkResults
+```
+
+Outputs (gitignored): JSON (raw responses + full run records), CSV, and Markdown summary in `BenchmarkResults/` (filenames include UTC timestamp + run ID). Cold runs are explicit opt-in (`--mode cold|both`, optional `--verify-cold`) and may unload the selected model. Deterministic checks do not establish complete semantic correctness; manual-review cases are reported separately.
+
+Exit codes: `0` benchmark executed (including model-quality failures), `1` infrastructure/execution failure, `2` invalid configuration, `130` user cancellation. Results are persisted before failure exit where practical.
+
 ## Documentation
 - [Project Charter](docs/PROJECT_CHARTER.md)
 - [Requirements](docs/REQUIREMENTS.md)
@@ -79,3 +95,4 @@ Option precedence: request options override provider defaults; provider defaults
 
 ## Status
 Slice 1.1 (S1 external review corrections) implemented; pending external review. No streaming, functional chat UI, persistence, agents, or benchmark harness yet.
+

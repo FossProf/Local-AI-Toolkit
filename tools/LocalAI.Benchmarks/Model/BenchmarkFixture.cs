@@ -13,11 +13,13 @@ public sealed record BenchmarkCase
     public required string Id { get; init; }
     public required string Category { get; init; }
     public required string Description { get; init; }
-    public required string Prompt { get; init; }
+    public string Prompt { get; init; } = string.Empty;
     public IReadOnlyList<string>? SystemMessages { get; init; }
     public BenchmarkExpectations Expectations { get; init; } = new();
     public int? MaxOutputTokens { get; init; }
     public bool RequiresManualReview { get; init; }
+    public bool Unsupported { get; init; }
+    public string? UnsupportedReason { get; init; }
     public string? Notes { get; init; }
 }
 

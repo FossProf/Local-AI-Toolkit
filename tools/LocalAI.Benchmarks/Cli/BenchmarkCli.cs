@@ -148,6 +148,19 @@ Notes:
             // allowed: explicit cold mode is opt-in; verification is separate.
         }
 
+        if (models.Count == 0)
+        {
+            return CliParseResult.Fail("At least one --model is required.");
+        }
+        if (string.IsNullOrWhiteSpace(suite))
+        {
+            return CliParseResult.Fail("--suite is required.");
+        }
+        if (string.IsNullOrWhiteSpace(outputDir))
+        {
+            return CliParseResult.Fail("--output-dir is required.");
+        }
+
         var config = new BenchmarkRunConfig
         {
             Models = models,
@@ -168,8 +181,18 @@ Notes:
             VerifyCold = verifyCold
         };
 
-        try { Execution.BenchmarkExecutor.ParseKeepAlive(keepAlive); }
-        catch (ArgumentException ex) { return CliParseResult.Fail(ex.Message); }
+        try
+        {
+            var keepAliveValue = Execution.BenchmarkExecutor.ParseKeepAlive(keepAlive);
+            if (warm && keepAliveValue == TimeSpan.Zero)
+            {
+                return CliParseResult.Fail("Incompatible configuration: --mode warm (or both) cannot be used with --keep-alive 0 because it requests immediate unload. Use --mode cold or a non-zero keep-alive.");
+            }
+        }
+        catch (ArgumentException ex)
+        {
+            return CliParseResult.Fail(ex.Message);
+        }
 
         return CliParseResult.Ok(config);
     }

@@ -39,3 +39,16 @@ User-confirmed desktop launch verification completed for both shells (KI-002 res
 - Do not claim tests/builds passed unless the command was executed and exit code observed.
 - Report environment-limited checks as pending with reason.
 - Never fabricate results.
+
+## S2.1 benchmark harness verification (2026-12-08)
+- Restore: PASS (dotnet restore LocalAI.Toolkit.sln)
+- Build: PASS Debug/Release (dotnet build LocalAI.Toolkit.sln -c Debug --no-restore; -c Release --no-restore)
+- Tests (deterministic): PASS
+  - LocalAI.Core.Tests: 7 passed
+  - LocalAI.Providers.Ollama.Tests (--filter "Category!=Live"): 35 passed
+  - LocalAI.Benchmarks.Tests: 10 passed
+- CLI help: PASS (dotnet run --project tools/LocalAI.Benchmarks/LocalAI.Benchmarks.csproj -- --help)
+- Live compact benchmark (actual, qwen2.5:7b, warm 1 warmup + 2 measured reps): 15 measured, 10 pass / 2 fail / 2 manual review / 1 unsupported / 0 unevaluated / 0 infra / 0 cancelled / 0 timeout. Sanitized summary: docs/benchmarks/2026-12-08-s2.1-qwen2.5-7b-warm-summary.md.
+- Live cold probe (actual): verified-cold, load 11287.1309ms, total 12860.3871ms, 4.735 tok/s, pass.
+- Infra failure checks (actual): unavailable endpoint -> exit 1, timed-out unevaluated result persisted; missing model -> exit 1, infrastructure failure persisted.
+- Exit codes: 0 executed (incl. model-quality failures), 1 infrastructure/execution failure, 2 invalid config, 130 cancelled.
