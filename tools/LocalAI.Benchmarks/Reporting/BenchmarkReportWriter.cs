@@ -32,12 +32,9 @@ public sealed class BenchmarkReportWriter
 
     internal static void WriteTextNoOverwrite(string path, string content)
     {
-        if (File.Exists(path))
-        {
-            throw new IOException($"Refusing to overwrite existing artifact: {path}");
-        }
-
-        File.WriteAllText(path, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        using var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        writer.Write(content);
     }
 
     public static string BuildCsv(BenchmarkReport report)

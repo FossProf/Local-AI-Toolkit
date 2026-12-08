@@ -117,3 +117,9 @@
 - **Date:** 2026-12-08
 - **Decision:** Benchmark diagnostics use the same loopback-only/no-redirect/no-proxy/no-credentials boundary as provider transport; no public arbitrary handler injection.
 - **Impact:** Diagnostics cannot bypass S1.1 security constraints.
+
+## D-021 - S2.2 residency observation and aggregate integrity
+- **Date:** 2026-12-08
+- **Status:** Accepted (pending external review)
+- **Decision:** Observe runtime residency immediately before each measured inference request; do not reuse stale evidence. Cold prep/verify is per measured cold repetition. Warmup success does not establish measured-run residency. Unsupported cases must not trigger probe/cold prep/inference/unload. Performance aggregates separate observed residency states; artifact writes use atomic no-overwrite creation.
+- **Rationale:** Prevents misleading cold/warm claims and protects benchmark evidence integrity.

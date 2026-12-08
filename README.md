@@ -66,7 +66,7 @@ Console.WriteLine(response.ReasoningContent); // optional; null when not provide
 Option precedence: request options override provider defaults; provider defaults override toolkit baseline. Concurrency is enforced per provider instance (default 1); shared runtime-wide scheduling is deferred.
 
 
-## S2/S2.1 benchmark harness (CLI)
+## S2 benchmark harness (CLI)
 
 `tools/LocalAI.Benchmarks` runs a repeatable, provider-independent benchmark harness (Ollama default provider) with deterministic synthetic fixtures.
 
@@ -82,6 +82,8 @@ Outputs (gitignored): JSON (raw responses + full run records), CSV, and Markdown
 
 Exit codes: `0` benchmark executed (including model-quality failures), `1` infrastructure/execution failure, `2` invalid configuration, `130` user cancellation. Results are persisted before failure exit where practical.
 
+S2.2 integrity notes: residency is observed immediately before each measured inference request; cold prep/verify runs per measured cold repetition; warmup success does not establish measured-run residency; unsupported cases do not trigger model load/unload/inference; performance aggregates separate observed residency states; artifact writes use atomic no-overwrite creation.
+
 ## Documentation
 - [Project Charter](docs/PROJECT_CHARTER.md)
 - [Requirements](docs/REQUIREMENTS.md)
@@ -94,5 +96,5 @@ Exit codes: `0` benchmark executed (including model-quality failures), `1` infra
 - [Changelog](docs/CHANGELOG.md)
 
 ## Status
-Slice 1.1 (S1 external review corrections) implemented; pending external review. No streaming, functional chat UI, persistence, agents, or benchmark harness yet.
+S1/S1.1 externally accepted baseline. S2.1 benchmark harness implemented (pending external review). S2.2 residency/result-integrity corrections implemented (pending external review). No streaming, functional chat UI, persistence, agents, or production qualification yet.
 

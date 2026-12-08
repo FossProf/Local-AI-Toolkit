@@ -21,22 +21,23 @@ public sealed record CaseSummary
     public required string Category { get; init; }
     public required string Model { get; init; }
     public required RunMode Mode { get; init; }
+    public required string ObservedResidencyState { get; init; }
     public required int SampleCount { get; init; }
-    public int MeasuredCount { get; init; }
-    public int TransportSuccessCount { get; init; }
-    public int GenerationCompletedCount { get; init; }
-    public int AutomatedValidationPassCount { get; init; }
-    public int AutomatedValidationFailCount { get; init; }
-    public int TaskPassedCount { get; init; }
-    public int TaskFailedCount { get; init; }
-    public int ManualReviewRequiredCount { get; init; }
-    public int UnsupportedCount { get; init; }
-    public int UnevaluatedCount { get; init; }
-    public int InfrastructureFailureCount { get; init; }
-    public int CancelledCount { get; init; }
-    public int TimedOutCount { get; init; }
-    public int EligibleAutomatedDenominator { get; init; }
-    public int EligibleTaskDenominator { get; init; }
+    public required int MeasuredCount { get; init; }
+    public required int TransportSuccessCount { get; init; }
+    public required int GenerationCompletedCount { get; init; }
+    public required int AutomatedValidationPassCount { get; init; }
+    public required int AutomatedValidationFailCount { get; init; }
+    public required int TaskPassedCount { get; init; }
+    public required int TaskFailedCount { get; init; }
+    public required int ManualReviewRequiredCount { get; init; }
+    public required int UnsupportedCount { get; init; }
+    public required int UnevaluatedCount { get; init; }
+    public required int InfrastructureFailureCount { get; init; }
+    public required int CancelledCount { get; init; }
+    public required int TimedOutCount { get; init; }
+    public required int EligibleAutomatedDenominator { get; init; }
+    public required int EligibleTaskDenominator { get; init; }
     public double? SuccessfulWallClockMedianMs { get; init; }
     public double? SuccessfulWallClockMinMs { get; init; }
     public double? SuccessfulWallClockMaxMs { get; init; }

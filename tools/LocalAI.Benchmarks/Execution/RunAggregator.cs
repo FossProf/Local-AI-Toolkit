@@ -7,7 +7,7 @@ public sealed class RunAggregator
     public IReadOnlyList<CaseSummary> Summarize(IReadOnlyList<BenchmarkRunResult> runs)
     {
         return runs
-            .GroupBy(r => new { r.CaseId, r.Category, r.Model, r.Mode })
+            .GroupBy(r => new { r.CaseId, r.Category, r.Model, r.Mode, Residency = NormalizeResidency(r.ObservedResidencyState) })
             .Select(g =>
             {
                 var measured = g.Where(r => !r.IsWarmup).ToList();
@@ -36,6 +36,7 @@ public sealed class RunAggregator
                     Category = g.Key.Category,
                     Model = g.Key.Model,
                     Mode = g.Key.Mode,
+                    ObservedResidencyState = g.Key.Residency,
                     SampleCount = g.Count(),
                     MeasuredCount = measured.Count,
                     TransportSuccessCount = measured.Count(r => r.TransportSuccess),
@@ -61,7 +62,7 @@ public sealed class RunAggregator
                     TokensPerSecondMax = tps.Count > 0 ? tps.Max() : null
                 };
             })
-            .OrderBy(s => s.Model).ThenBy(s => s.Category).ThenBy(s => s.CaseId).ThenBy(s => s.Mode)
+            .OrderBy(s => s.Model).ThenBy(s => s.Category).ThenBy(s => s.CaseId).ThenBy(s => s.Mode).ThenBy(s => s.ObservedResidencyState)
             .ToList();
     }
 
@@ -142,5 +143,10 @@ public sealed class RunAggregator
         }
 
         return (sorted[mid - 1] + sorted[mid]) / 2.0;
+    }
+
+    private static string NormalizeResidency(string value)
+    {
+        return string.IsNullOrWhiteSpace(value) ? "unknown" : value.Trim().ToLowerInvariant();
     }
 }

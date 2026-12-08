@@ -100,6 +100,55 @@ public class BenchmarkCoreTests
     }
 
     [Fact]
+    public async Task Executor_Observes_Residency_Before_Each_Measured_Run_And_Cold_Prepares_Per_Repetition()
+    {
+        var manifest = new BenchmarkFixtureManifest { SchemaVersion = "1", Suite = "s", Cases = [new BenchmarkCase { Id = "c1", Category = "cat", Description = "d", Prompt = "p", Expectations = new BenchmarkExpectations { ExactMatch = "ok" } }] };
+        var cfg = new BenchmarkRunConfig { Models = ["m1"], Endpoint = "http://127.0.0.1:11434", Provider = "ollama", SuitePath = "s.json", Repetitions = 2, WarmupRuns = 0, TimeoutSeconds = 30, Temperature = 0.1, ContextWindow = 4096, KeepAlive = "15m", OutputDirectory = "out", Warm = true, Cold = true, VerifyCold = true };
+
+        var provider = new FakeChatProvider((req, ct) => Task.FromResult(new ChatResponse { Content = "ok", Model = req.Model, Status = ChatCompletionStatus.Completed, FinishReason = "stop" }));
+        var residencyCalls = 0;
+        var coldCalls = 0;
+        var runs = await new BenchmarkExecutor(provider).ExecuteAsync(manifest, cfg,
+            (model, ct) =>
+            {
+                residencyCalls++;
+                var state = residencyCalls == 1 ? "loaded" : "not-loaded";
+                return Task.FromResult(new ResidencyState("warm", state, state == "loaded" ? "model present in /api/ps" : "model absent from /api/ps"));
+            },
+            (model, ct) =>
+            {
+                coldCalls++;
+                return Task.FromResult(new ColdStateResult(coldCalls == 1 ? "verified-cold" : "unverified-cold", coldCalls == 1 ? "absent after unload" : "still loaded after unload"));
+            },
+            null, CancellationToken.None);
+
+        Assert.Equal(4, runs.Count);
+        Assert.Equal(["loaded", "not-loaded"], runs.Where(r => r.Mode == RunMode.Warm).Select(r => r.ObservedResidencyState).ToArray());
+        Assert.Equal(["verified-cold", "unverified-cold"], runs.Where(r => r.Mode == RunMode.Cold).Select(r => r.ObservedResidencyState).ToArray());
+        Assert.All(runs, r => Assert.False(string.IsNullOrWhiteSpace(r.ResidencyEvidence)));
+        Assert.Equal(2, residencyCalls); // only warm measured runs
+        Assert.Equal(2, coldCalls); // once per cold measured run
+    }
+
+    [Fact]
+    public async Task Executor_Cold_Warmup_Does_Not_Establish_Warm_Residency_For_Measured_Run()
+    {
+        var manifest = new BenchmarkFixtureManifest { SchemaVersion = "1", Suite = "s", Cases = [new BenchmarkCase { Id = "c1", Category = "cat", Description = "d", Prompt = "p", Expectations = new BenchmarkExpectations { ExactMatch = "ok" } }] };
+        var cfg = new BenchmarkRunConfig { Models = ["m1"], Endpoint = "http://127.0.0.1:11434", Provider = "ollama", SuitePath = "s.json", Repetitions = 1, WarmupRuns = 1, TimeoutSeconds = 30, Temperature = 0.1, ContextWindow = 4096, KeepAlive = "15m", OutputDirectory = "out", Warm = true, Cold = false };
+        var provider = new FakeChatProvider((req, ct) => Task.FromResult(new ChatResponse { Content = "ok", Model = req.Model, Status = ChatCompletionStatus.Completed, FinishReason = "stop" }));
+        var probeStates = new Queue<string>(["not-loaded", "loaded"]);
+        var runs = await new BenchmarkExecutor(provider).ExecuteAsync(manifest, cfg,
+            (model, ct) => Task.FromResult(new ResidencyState("warm", probeStates.Dequeue(), "observed before request")),
+            null, null, CancellationToken.None);
+
+        Assert.Equal(2, runs.Count);
+        Assert.True(runs[0].IsWarmup);
+        Assert.Equal("not-loaded", runs[0].ObservedResidencyState);
+        Assert.False(runs[1].IsWarmup);
+        Assert.Equal("loaded", runs[1].ObservedResidencyState);
+    }
+
+    [Fact]
     public async Task Executor_Cancellation_Throws_And_Infrastructure_Failure_Continues()
     {
         var manifest = new BenchmarkFixtureManifest { SchemaVersion = "1", Suite = "s", Cases = [new BenchmarkCase { Id = "c1", Category = "cat", Description = "d", Prompt = "p", Expectations = new BenchmarkExpectations { ExactMatch = "ok" } }, new BenchmarkCase { Id = "c2", Category = "cat", Description = "d2", Prompt = "p2", Expectations = new BenchmarkExpectations { ExactMatch = "ok" } }] };
@@ -126,17 +175,66 @@ public class BenchmarkCoreTests
     }
 
     [Fact]
+    public async Task Program_Persists_Partial_Report_On_Cancellation_After_Successful_Run()
+    {
+        var fixturePath = Path.GetTempFileName();
+        var outDir = Path.Combine(Path.GetTempPath(), "localai-bench-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(outDir);
+        File.WriteAllText(fixturePath, "{\"schemaVersion\":\"1\",\"suite\":\"s\",\"cases\":[{\"id\":\"c1\",\"category\":\"cat\",\"description\":\"d\",\"prompt\":\"p1\",\"expectations\":{\"exactMatch\":\"ok\"}},{\"id\":\"c2\",\"category\":\"cat\",\"description\":\"d2\",\"prompt\":\"p2\",\"expectations\":{\"exactMatch\":\"ok\"}}]}");
+        try
+        {
+            var cfg = new BenchmarkRunConfig { Models = ["m1"], Endpoint = "http://127.0.0.1:11434", Provider = "fake", SuitePath = fixturePath, Repetitions = 1, WarmupRuns = 0, TimeoutSeconds = 30, Temperature = 0.1, ContextWindow = 4096, KeepAlive = "15m", OutputDirectory = outDir, Warm = true, Cold = false };
+            var calls = 0;
+            using var cts = new CancellationTokenSource();
+            var provider = new FakeChatProvider((req, ct) =>
+            {
+                calls++;
+                if (calls >= 2) { cts.Cancel(); ct.ThrowIfCancellationRequested(); }
+                return Task.FromResult(new ChatResponse { Content = "ok", Model = req.Model, Status = ChatCompletionStatus.Completed, FinishReason = "stop" });
+            });
+            var code = await Program.RunAsync(cfg, cts.Token, () => provider);
+            Assert.Equal(Program.ExitCancelled, code);
+            Assert.Equal(2, calls);
+            var json = Directory.GetFiles(outDir, "*.json").Single();
+            var report = JsonSerializer.Deserialize<BenchmarkReport>(File.ReadAllText(json), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            Assert.NotNull(report);
+            Assert.Equal(2, report!.Runs.Count);
+            Assert.Equal("c1", report.Runs[0].CaseId);
+            Assert.Equal(TaskDisposition.Passed, report.Runs[0].TaskDisposition);
+            Assert.Equal("c2", report.Runs[1].CaseId);
+            Assert.Equal(TaskDisposition.Cancelled, report.Runs[1].TaskDisposition);
+            Assert.Equal("Benchmark cancelled by user.", report.ExecutionError);
+        }
+        finally
+        {
+            File.Delete(fixturePath);
+            if (Directory.Exists(outDir)) Directory.Delete(outDir, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Unsupported_Case_Not_Executed_And_Excluded()
     {
         var manifest = new BenchmarkFixtureManifest { SchemaVersion = "1", Suite = "s", Cases = [new BenchmarkCase { Id = "u1", Category = "streaming", Description = "unsupported", Prompt = "", Unsupported = true, UnsupportedReason = "Streaming/TTFT deferred in S2." }] };
-        var cfg = new BenchmarkRunConfig { Models = ["m1"], Endpoint = "http://127.0.0.1:11434", Provider = "ollama", SuitePath = "s.json", Repetitions = 2, WarmupRuns = 0, TimeoutSeconds = 30, Temperature = 0.1, ContextWindow = 4096, KeepAlive = "15m", OutputDirectory = "out", Warm = true, Cold = false };
+        var cfg = new BenchmarkRunConfig { Models = ["m1"], Endpoint = "http://127.0.0.1:11434", Provider = "ollama", SuitePath = "s.json", Repetitions = 2, WarmupRuns = 1, TimeoutSeconds = 30, Temperature = 0.1, ContextWindow = 4096, KeepAlive = "15m", OutputDirectory = "out", Warm = true, Cold = true, VerifyCold = true };
         var provider = new FakeChatProvider((req, ct) => throw new InvalidOperationException("should not be called"));
-        var runs = await new BenchmarkExecutor(provider).ExecuteAsync(manifest, cfg, null, null, null, CancellationToken.None);
-        var run = Assert.Single(runs);
-        Assert.Equal(TaskDisposition.Unsupported, run.TaskDisposition);
-        Assert.True(run.Unsupported);
-        Assert.Null(run.AutomatedValidationPassed);
+        var residencyCalls = 0;
+        var coldCalls = 0;
+        var runs = await new BenchmarkExecutor(provider).ExecuteAsync(manifest, cfg,
+            (model, ct) => { residencyCalls++; return Task.FromResult(new ResidencyState("warm", "loaded", "ps")); },
+            (model, ct) => { coldCalls++; return Task.FromResult(new ColdStateResult("verified-cold", "unloaded")); },
+            null, CancellationToken.None);
+        Assert.Equal(2, runs.Count); // one per mode, no warmup/inference
+        Assert.All(runs, run =>
+        {
+            Assert.Equal(TaskDisposition.Unsupported, run.TaskDisposition);
+            Assert.True(run.Unsupported);
+            Assert.Null(run.AutomatedValidationPassed);
+            Assert.Equal("not-applicable", run.ObservedResidencyState);
+        });
         Assert.Equal(0, provider.Calls);
+        Assert.Equal(0, residencyCalls);
+        Assert.Equal(0, coldCalls);
     }
 
     [Fact]

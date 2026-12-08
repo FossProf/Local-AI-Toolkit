@@ -70,7 +70,7 @@ public static class Program
         }
     }
 
-    internal static async Task<int> RunAsync(BenchmarkRunConfig config, CancellationToken cancellationToken)
+    public static async Task<int> RunAsync(BenchmarkRunConfig config, CancellationToken cancellationToken, Func<LocalAI.Core.Abstractions.IChatProvider>? providerFactory = null)
     {
         var started = DateTimeOffset.UtcNow;
         var runId = Guid.NewGuid().ToString("N");
@@ -86,7 +86,9 @@ public static class Program
             return ExitInvalidConfiguration;
         }
 
-        using var provider = CreateProvider(config);
+        var ownedProvider = providerFactory?.Invoke() ?? CreateProvider(config);
+        using var providerScope = ownedProvider as IDisposable;
+        var provider = ownedProvider;
         using var diagnostics = config.Provider == "ollama" ? new OllamaDiagnostics(new Uri(config.Endpoint)) : null;
         var evaluator = new ResponseEvaluator();
         var executor = new BenchmarkExecutor(provider, evaluator);
@@ -157,6 +159,17 @@ public static class Program
         {
             var executed = await executor.ExecuteAsync(fixture, config, residencyProbe, coldPreparer, msg => Console.WriteLine(msg), cancellationToken).ConfigureAwait(false);
             runs = executed.Select(r => r with { RunId = runId }).ToList();
+        }
+        catch (BenchmarkExecutionException ex)
+        {
+            runs = ex.PartialRuns.Select(r => r with { RunId = runId }).ToList();
+            cancelled = ex.Cancelled || cancellationToken.IsCancellationRequested;
+            executionInfrastructureFailure = !cancelled;
+            executionError = cancelled ? "Benchmark cancelled by user." : ex.Message;
+            if (!cancelled)
+            {
+                Console.Error.WriteLine($"error: {ex.Message}");
+            }
         }
         catch (OperationCanceledException)
         {

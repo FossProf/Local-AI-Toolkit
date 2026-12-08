@@ -57,12 +57,13 @@ Future (when required): `LocalAI.Agent`, `LocalAI.Storage`, `LocalAI.Documents` 
 - `Directory.Build.props` / `Directory.Packages.props` centralize settings and versions.
 - Nullable + implicit usings enabled; deterministic builds.
 
-## S2.1 Benchmark Harness
+## S2 Benchmark Harness
 
-- 	ools/LocalAI.Benchmarks is a CLI harness; it depends on LocalAI.Core and uses IChatProvider for execution/evaluation.
-- Provider-specific runtime diagnostics are isolated (Diagnostics/OllamaDiagnostics) and must obey the same loopback/no-redirect/no-proxy/no-credentials boundary as provider transport.
-- Benchmark execution records requested mode vs observed residency evidence; warmups are excluded from measured stats.
-- Result model separates transport/generation/automated validation/manual review/final disposition. Unsupported cases are explicit and excluded from quality denominators.
-- Artifacts: JSON (full records + raw content), CSV, Markdown summary; filenames include UTC stamp + run ID; raw artifacts gitignored by default, sanitized summaries may be committed under docs/benchmarks/.
-- Exit codes: 0 executed (incl. quality failures), 1 infra/execution failure, 2 invalid config, 130 cancelled.
+- `tools/LocalAI.Benchmarks` is a CLI harness; it depends on `LocalAI.Core` and uses `IChatProvider` for execution/evaluation.
+- Provider-specific runtime diagnostics are isolated (`Diagnostics/OllamaDiagnostics`) and must obey the same loopback/no-redirect/no-proxy/no-credentials boundary as provider transport.
+- Benchmark execution records requested mode vs observed residency evidence. Residency is observed immediately before each measured inference request; cold prep/verify runs per measured cold repetition; warmup success does not establish measured-run residency. Warmups are excluded from measured stats.
+- Result model separates transport/generation/automated validation/manual review/final disposition. Unsupported cases are explicit, do not trigger probe/cold prep/inference/unload, and are excluded from quality denominators.
+- Performance aggregates separate observed residency states (do not combine verified-cold/loaded/unknown). Category quality denominators remain explicit.
+- Artifacts: JSON (full records + raw content), CSV, Markdown summary; filenames include UTC stamp + run ID; writes use atomic no-overwrite creation. Raw artifacts gitignored by default, sanitized summaries may be committed under `docs/benchmarks/`.
+- Exit codes: 0 executed (incl. quality failures), 1 infra/execution failure, 2 invalid config, 130 cancelled. Partial completed run records are persisted before failure/cancellation exit where practical.
 - No Core/WPF benchmark dependencies; no S3 UI/agent/storage work.

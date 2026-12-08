@@ -5,8 +5,8 @@ Slices are sequential; later boundaries are provisional and refined at review. N
 | Slice | Focus | Status |
 |---|---|---|
 | S0 | Foundation: solution, projects, build/test config, minimal WPF shells, governance docs | Externally accepted |
-| S1 | Provider abstraction in Core + Ollama connectivity (non-streaming) | Implemented (pending external review) |
-| S2 | Automated hardware/model benchmarks on target machine (baseline `qwen2.5:7b`; further manual model selection deferred) | Implemented (S2.1 pending external review) |
+| S1 | Provider abstraction in Core + Ollama connectivity (non-streaming) | Externally accepted |
+| S2 | Automated hardware/model benchmarks on target machine (baseline `qwen2.5:7b`; further manual model selection deferred) | Implemented (S2.2 pending external review; S2/S2.1 externally reviewed) |
 | S3 | Provider hardening (config, errors, timeouts, health checks) | Planned |
 | S4 | Reusable streaming chat (Core + provider) | Planned |
 | S5 | Conversation persistence | Planned |

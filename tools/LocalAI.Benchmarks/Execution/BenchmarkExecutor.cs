@@ -26,6 +26,42 @@ public sealed class BenchmarkExecutor
         CancellationToken cancellationToken)
     {
         var results = new List<BenchmarkRunResult>();
+        await ExecuteIntoAsync(results, manifest, config, residencyProbe, coldPreparer, log, cancellationToken).ConfigureAwait(false);
+        return results;
+    }
+
+    public async Task ExecuteIntoAsync(
+        List<BenchmarkRunResult> results,
+        BenchmarkFixtureManifest manifest,
+        BenchmarkRunConfig config,
+        Func<string, CancellationToken, Task<ResidencyState>>? residencyProbe,
+        Func<string, CancellationToken, Task<ColdStateResult>>? coldPreparer,
+        Action<string>? log,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await ExecuteIntoCoreAsync(results, manifest, config, residencyProbe, coldPreparer, log, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            if (results.Count > 0)
+            {
+                throw new BenchmarkExecutionException(results, cancellationToken.IsCancellationRequested, ex);
+            }
+            throw;
+        }
+    }
+
+    private async Task ExecuteIntoCoreAsync(
+        List<BenchmarkRunResult> results,
+        BenchmarkFixtureManifest manifest,
+        BenchmarkRunConfig config,
+        Func<string, CancellationToken, Task<ResidencyState>>? residencyProbe,
+        Func<string, CancellationToken, Task<ColdStateResult>>? coldPreparer,
+        Action<string>? log,
+        CancellationToken cancellationToken)
+    {
         var selectedCases = manifest.Cases
             .Where(c => config.CaseIds is null || config.CaseIds.Count == 0 || config.CaseIds.Contains(c.Id, StringComparer.OrdinalIgnoreCase))
             .ToList();
@@ -53,31 +89,22 @@ public sealed class BenchmarkExecutor
         {
             foreach (var mode in modes)
             {
-                var residency = await ObserveResidencyAsync(model, mode, residencyProbe, coldPreparer, log, cancellationToken).ConfigureAwait(false);
+                var supportedCases = selectedCases.Where(c => !c.Unsupported).ToList();
+                var hasSupported = supportedCases.Count > 0;
 
-                if (mode == RunMode.Warm && config.WarmupRuns > 0)
+                if (mode == RunMode.Warm && config.WarmupRuns > 0 && hasSupported)
                 {
+                    var warmupCase = supportedCases[0];
                     for (var w = 0; w < config.WarmupRuns; w++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        log?.Invoke($"warmup model={model} case={selectedCases[0].Id} {w + 1}/{config.WarmupRuns}");
-                        var warmup = await SendOneAsync(selectedCases[0], model, manifest, config, mode, residency, -1, cancellationToken, isWarmup: true).ConfigureAwait(false);
+                        log?.Invoke($"warmup model={model} case={warmupCase.Id} {w + 1}/{config.WarmupRuns}");
+                        var residency = await ObserveResidencyAsync(model, mode, residencyProbe, coldPreparer, log, cancellationToken).ConfigureAwait(false);
+                        var warmup = await SendOneAsync(warmupCase, model, manifest, config, mode, residency, -1, cancellationToken, isWarmup: true).ConfigureAwait(false);
                         results.Add(warmup);
-                        if (warmup.InfrastructureFailure || warmup.Cancelled || warmup.TimedOut || !warmup.TransportSuccess)
+                        if (warmup.Cancelled || cancellationToken.IsCancellationRequested)
                         {
-                            residency = residency with
-                            {
-                                ObservedState = "unknown",
-                                Evidence = AppendEvidence(residency.Evidence, "warmup failed; warm state not established")
-                            };
-                        }
-                        else if (string.Equals(residency.ObservedState, "unknown", StringComparison.OrdinalIgnoreCase))
-                        {
-                            residency = residency with
-                            {
-                                ObservedState = "warm-assumed-after-successful-warmup",
-                                Evidence = AppendEvidence(residency.Evidence, "no pre-warmup residency verification; warmup transport succeeded")
-                            };
+                            throw new OperationCanceledException(cancellationToken);
                         }
                     }
                 }
@@ -86,21 +113,24 @@ public sealed class BenchmarkExecutor
                 {
                     if (testCase.Unsupported)
                     {
-                        results.Add(CreateUnsupportedResult(testCase, model, manifest, config, mode, residency));
+                        results.Add(CreateUnsupportedResult(testCase, model, manifest, config, mode));
                         continue;
                     }
 
                     for (var rep = 1; rep <= config.Repetitions; rep++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        log?.Invoke($"run mode={mode.ToString().ToLowerInvariant()} model={model} case={testCase.Id} rep={rep}/{config.Repetitions}");
+                        var residency = await ObserveResidencyAsync(model, mode, residencyProbe, coldPreparer, log, cancellationToken).ConfigureAwait(false);
+                        log?.Invoke($"run mode={mode.ToString().ToLowerInvariant()} model={model} case={testCase.Id} rep={rep}/{config.Repetitions} observed={residency.ObservedState}");
                         results.Add(await SendOneAsync(testCase, model, manifest, config, mode, residency, rep, cancellationToken, isWarmup: false).ConfigureAwait(false));
+                        if (cancellationToken.IsCancellationRequested)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                        }
                     }
                 }
             }
         }
-
-        return results;
     }
 
     private static async Task<ResidencyState> ObserveResidencyAsync(
@@ -128,7 +158,7 @@ public sealed class BenchmarkExecutor
         }
 
         var observed = await residencyProbe(model, cancellationToken).ConfigureAwait(false);
-        log?.Invoke($"residency model={model} mode=warm observed={observed.ObservedState}");
+        log?.Invoke($"residency model={model} mode=warm observed={observed.ObservedState} evidence={observed.Evidence ?? "n/a"}");
         return observed with { RequestedMode = "warm" };
     }
 
@@ -325,8 +355,7 @@ public sealed class BenchmarkExecutor
         string model,
         BenchmarkFixtureManifest manifest,
         BenchmarkRunConfig config,
-        RunMode mode,
-        ResidencyState residency)
+        RunMode mode)
     {
         return new BenchmarkRunResult
         {
@@ -340,9 +369,9 @@ public sealed class BenchmarkExecutor
             Suite = manifest.Suite,
             Repetition = 0,
             Mode = mode,
-            RequestedMode = residency.RequestedMode,
-            ObservedResidencyState = residency.ObservedState,
-            ResidencyEvidence = residency.Evidence,
+            RequestedMode = mode == RunMode.Cold ? "cold" : "warm",
+            ObservedResidencyState = "not-applicable",
+            ResidencyEvidence = "unsupported case; no model load/unload or inference performed",
             EffectiveConfig = new BenchmarkEffectiveConfig
             {
                 Endpoint = config.Endpoint,

@@ -76,3 +76,38 @@
 - S2.1 pending external review.
 - Provider lifecycle/timeout/runtime-wide concurrency hardening deferred (S3+).
 - Streaming/TTFT, native schema/tool-calling, remote inference, agent eval, auto model routing deferred.
+
+## [Unreleased] - S2.2
+
+### Fixed (S2.2)
+- Residency evidence observed immediately before each measured inference request (no stale reuse). Cold prep/verify runs per measured cold repetition; warmup success does not establish measured-run residency.
+- Unsupported cases do not trigger probe/cold prep/inference/unload and are recorded as explicit unsupported runs.
+- Performance aggregates separated by observed residency state; category quality denominators remain explicit.
+- Partial completed run records preserved on cancellation/unexpected execution failure; report persisted before exit where practical; user cancellation retains exit code 130.
+- Benchmark artifact writes use atomic no-overwrite creation (`FileMode.CreateNew`).
+
+### Changed (S2.2)
+- `CaseSummary` now includes `ObservedResidencyState`; warmups remain excluded from measured aggregates.
+- Docs reconciled: README stale S1.1 status corrected; ROADMAP marks S1/S1.1 accepted and S3 as provider hardening; PROJECT_STATE clarifies S2.1/S2.2 status and historical residency evidence.
+
+### Verification (S2.2)
+- Restore: PASS (`dotnet restore LocalAI.Toolkit.sln`, local .NET 10 SDK 10.0.100).
+- Build: PASS Debug/Release (`dotnet build LocalAI.Toolkit.sln -c Debug --no-restore`; `-c Release --no-restore`) with pre-existing analyzer warnings (CA2000/CA1515/CA1812/CA1707/xUnit1031) and no errors.
+- Tests (deterministic): PASS
+  - `LocalAI.Core.Tests`: 7 passed
+  - `LocalAI.Providers.Ollama.Tests` (`--filter "Category!=Live"`): 35 passed
+  - `LocalAI.Benchmarks.Tests`: 13 passed
+- Live `qwen2.5:7b` `exact-echo` (actual, 2026-12-08, local Ollama, no full quality-suite rerun, no additional models; temp output not committed):
+  - Warm (`--mode warm --warmups 0 --repetitions 2`): 2/2 measured pass. Rep1 observed=`not-loaded` (evidence: `/api/ps` before measured warm run), load 18029.1347ms, wall 22548.2431ms. Rep2 observed=`loaded`, load 35.7574ms, wall 2685.2517ms.
+  - Cold verified (`--mode cold --verify-cold --warmups 0 --repetitions 1`): 1/1 pass, observed=`verified-cold` (evidence: model not listed in `/api/ps` after unload), load 10177.8635ms, wall 14580.4ms.
+  - Cold batch deviation (`--mode cold --verify-cold --warmups 0 --repetitions 2`): 2/2 task pass but only rep1 verified-cold (rep2 observed=`unverified`, "model still listed in /api/ps after unload", load 37.3843ms). Not counted as verified-cold evidence; requirement met by verified batch rep1 + verified extra single-rep run.
+
+### Deviations
+- .NET 10 SDK not system-installed; used local `.dotnet/` SDK (KI-001).
+- Full solution `dotnet test --filter Category!=Live` not rerun as a single command in S2.2; affected/component projects were rerun (counts above).
+- Pre-existing analyzer warnings remain (not introduced by S2.2): CA2000/CA1515/CA1812 in `OllamaDiagnostics`/tests, xUnit1031 in Core tests.
+
+### Known issues / deferred
+- S2.2 pending external review.
+- Provider lifecycle/timeout/runtime-wide concurrency hardening deferred (S3+).
+- Streaming/TTFT, native schema/tool-calling, remote inference, agent eval, auto model routing deferred.
