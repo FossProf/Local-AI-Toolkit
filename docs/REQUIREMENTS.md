@@ -11,7 +11,7 @@ Status legend: **[C]** current slice scope / implemented foundation, **[F]** fut
 - **FR-04 [C/S4]** Support provider-independent streaming responses (incremental `IAsyncEnumerable` content/reasoning, terminal status/usage/timing) and reusable in-memory conversation orchestration in `LocalAI.Core`, headless only. Non-streaming `IChatProvider` remains supported; streaming UI is future (FR-23).
 - **FR-05 [C/S3]** Support cancellation of in-flight requests (CancellationToken propagation) with caller-cancellation precedence over deadlines, bounded timeouts, provider-neutral error classification, and safe disposal/lifecycle behavior.
 - **FR-05a [C/S3]** Provide a minimal provider-neutral health/readiness contract (reachability, configured model availability, readiness, diagnostics) with no inference/model-load side effects.
-- **FR-06 [F/S5]** Support conversation persistence.
+- **FR-06 [C/S5]** Support local conversation persistence (SQLite create/list/restore/rename/delete, turn begin/finalize, interrupted-turn recovery) while preserving S4 commit/cancellation semantics. No automatic replay, synchronization, or remote transfer.
 - **FR-07 [F/S6]** Support profiles (model/system prompt/parameters).
 - **FR-08 [F/S9]** Support host-provided context injection.
 - **FR-09 [F/S10]** Support headless programmatic AI access (no UI dependency). S1 provides headless provider execution; higher-level app API remains future.
@@ -42,3 +42,4 @@ Status legend: **[C]** current slice scope / implemented foundation, **[F]** fut
 - **NFR-08 [C]** Deterministic builds, nullable enabled, implicit usings, centralized package versions.
 - **NFR-09 [F]** Acceptable responsiveness on target hardware (validated by S2 benchmarks and ongoing measurement).
 - **NFR-10 [C]** Testable modular architecture; meaningful automated tests.
+- **NFR-11 [C/S5]** Persist conversations locally only. Database files remain outside Git, diagnostics remain content-free by default, and the documentation must not claim encryption-at-rest or secure forensic deletion. Storage implementation remains outside `LocalAI.Core`.

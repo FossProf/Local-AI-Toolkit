@@ -7,5 +7,7 @@ public enum ConversationTurnOutcome
     FailedGeneration,
     Cancelled,
     TimedOut,
-    ProviderError
+    ProviderError,
+    Interrupted,
+    PersistenceFailed
 }

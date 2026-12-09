@@ -2,6 +2,37 @@
 
 ## [Unreleased]
 
+### Added (S5 - Conversation persistence)
+- Core persistence contracts: `IConversationStore`, `CreateConversationRequest`, `ConversationSummary`, `ConversationRecord`, `ConversationTurnRecord`, `ConversationStoreException`, `ConversationNotFoundException`, `ConversationConflictException`.
+- `ConversationTurnOutcome.Interrupted` and `PersistenceFailed`.
+- `LocalAI.Storage` (EF Core SQLite 10.0.16) with `SqliteConversationStore`, `ConversationContext`, `SqliteConversationStoreOptions`, design-time factory, and initial migration `20261209020357_InitialCreate`.
+- Persistent `ChatConversation` paths: `CreateAsync`, `RestoreAsync`, `RenameAsync`, `ResetAsync`, `ConversationId`, `Title`, `IsPersistent`; `IDisposable` persistence gate.
+- `LocalAI.Storage.Tests` covering store CRUD/turn lifecycle/recovery/reset plus persistent conversation create/restore/cancel/finalize-failure behavior and late-cancellation consistency during finalization.
+- `.gitignore` entries for local SQLite database/WAL/SHM files.
+
+### Changed (S5)
+- Persistent user input is persisted before provider execution; assistant content is promoted only after successful DB finalization. DB finalization failure returns `PersistenceFailed` without adding assistant history.
+- Persistent sync `Reset()` is rejected; callers must use `ResetAsync()`. Sync `Cancel()` remains supported and preserves persisted history.
+- `InitializeAsync` recovers unfinished turns as `Interrupted`; migrations are applied automatically. No destructive reset or automatic replay.
+- Restore rebuilds ordered history from all user messages plus only committed assistant messages; partial/failed evidence remains in turn records.
+- Docs updated for storage architecture, dependency rules, privacy/at-rest limits, roadmap/status, and verification.
+
+### Verification (S5)
+- Restore: PASS (`dotnet restore LocalAI.Toolkit.sln`, local .NET 10 SDK 10.0.100).
+- Build: PASS Debug/Release (`dotnet build -c Debug --no-restore`; `-c Release --no-restore`), 0 errors (pre-existing Release analyzer warnings remain).
+- Tests (deterministic, Release, `--filter "Category!=Live"`): PASS 146/0
+  - `LocalAI.Core.Tests`: 35 passed
+  - `LocalAI.Providers.Ollama.Tests`: 82 passed
+  - `LocalAI.Benchmarks.Tests`: 15 passed
+  - `LocalAI.Storage.Tests`: 14 passed
+- Live `qwen2.5:7b` (actual, 2026-12-09, local Ollama, temporary SQLite DB/temp harness not committed): ready health; two persisted completed turns (`stored`, `ORCHID`); rename persisted; new store/provider restored system + two exchanges; third turn recalled `ORCHID`; unfinished turn recovered as `Interrupted` without assistant commit; list returned one conversation with four turns. No model installs, no Ollama stop, no full benchmark rerun.
+
+### Deviations / limitations (S5)
+- `.NET 10` SDK not system-installed; used local `.dotnet/` SDK (KI-001).
+- SQLite is local-only but not encrypted at rest; local machine/account protection is the current boundary. No secure forensic deletion claim.
+- Generated migration analyzer warnings are suppressed in the generated file; pre-existing test/analyzer warnings remain.
+- S5 pending external review (no self-approval); S6 not started.
+
 ### Added (S0 - Foundation, externally accepted)
 - Initial solution `LocalAI.Toolkit.sln` with projects: `LocalAI.Core`, `LocalAI.Providers.Ollama`, `LocalAI.Chat.Wpf`, `LocalAI.Standalone`, `LocalAI.SampleHost`, `LocalAI.Core.Tests`, `LocalAI.Providers.Ollama.Tests`.
 - Centralized build config: `global.json` (pins .NET 10 SDK 10.0.100), `Directory.Build.props`, `Directory.Packages.props`, `.editorconfig`.

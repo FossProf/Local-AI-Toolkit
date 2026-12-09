@@ -8,8 +8,8 @@ Slices are sequential; later boundaries are provisional and refined at review. N
 | S1 | Provider abstraction in Core + Ollama connectivity (non-streaming) | Externally accepted |
 | S2 | Automated hardware/model benchmarks on target machine (baseline `qwen2.5:7b`; further manual model selection deferred) | Externally accepted |
 | S3 | Provider hardening (config, errors, timeouts, health checks) | Externally accepted (incl. S3.1 review corrections) |
-| S4 | Reusable streaming chat (Core + provider) | Conditionally accepted; S4.1 review corrections implemented, pending external review |
-| S5 | Conversation persistence | Planned |
+| S4 | Reusable streaming chat (Core + provider) | Externally accepted (incl. S4.1 review corrections) |
+| S5 | Conversation persistence | Implemented; pending external review |
 | S6 | Profiles (model/system prompt/parameters) | Planned |
 | S7 | Embeddable WPF chat control (functional MVVM) | Planned |
 | S8 | Standalone assistant (composition, UX polish) | Planned |
@@ -30,5 +30,5 @@ Slices are sequential; later boundaries are provisional and refined at review. N
 
 Notes:
 - S2 results may adjust model/parameters but not core architecture.
-- Agent/storage/documents projects created only when their slice requires them.
+- Agent/documents projects created only when their slice requires them; `LocalAI.Storage` was added in S5.
 - Remote-capable design is configuration-only until explicit authorization and security controls are implemented.

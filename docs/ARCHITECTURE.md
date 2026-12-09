@@ -4,20 +4,23 @@
 
 | Project | Target | Responsibility | References |
 |---|---|---|---|
-| `LocalAI.Core` | `net10.0` | Provider- and UI-independent abstractions/contracts/models (chat request/response/messages/options/metrics, provider interfaces, streaming events, in-memory conversation orchestration). No provider/UI/app deps. | (none) |
+| `LocalAI.Core` | `net10.0` | Provider-, UI-, and storage-independent abstractions/contracts/models (chat request/response/messages/options/metrics, provider interfaces, streaming events, conversation orchestration, persistence contracts). No provider/UI/storage/app deps. | (none) |
 | `LocalAI.Providers.Ollama` | `net10.0` | Ollama implementation of Core abstractions; HTTP/local-runtime integration. | `LocalAI.Core` |
+| `LocalAI.Storage` | `net10.0` | Local SQLite conversation persistence implementing Core persistence contracts. | `LocalAI.Core` |
 | `LocalAI.Chat.Wpf` | `net10.0-windows` | Embeddable WPF chat control (MVVM). Consumes Core abstractions only. | `LocalAI.Core` |
 | `LocalAI.Standalone` | `net10.0-windows` | Standalone assistant composition root / WPF executable. Wires provider + chat control. | `LocalAI.Chat.Wpf`, `LocalAI.Core`, `LocalAI.Providers.Ollama` |
 | `LocalAI.SampleHost` | `net10.0-windows` | Independent sample WPF host demonstrating embedding; no dependency on Standalone. | `LocalAI.Chat.Wpf`, `LocalAI.Core`, `LocalAI.Providers.Ollama` |
 | `LocalAI.Core.Tests` | `net10.0` | Unit/architecture tests for Core. | `LocalAI.Core` |
 | `LocalAI.Providers.Ollama.Tests` | `net10.0` | Unit/architecture tests for Ollama provider (mocked HTTP + opt-in live smoke). | `LocalAI.Providers.Ollama`, `LocalAI.Core` |
+| `LocalAI.Storage.Tests` | `net10.0` | SQLite persistence and persistent-conversation tests. | `LocalAI.Storage`, `LocalAI.Core` |
 
-Future (when required): `LocalAI.Agent`, `LocalAI.Storage`, `LocalAI.Documents` - each added only at the slice that needs them, respecting the same dependency rules.
+Future (when required): `LocalAI.Agent`, `LocalAI.Documents` - each added only at the slice that needs them, respecting the same dependency rules.
 
 ## Dependency rules (enforced by structure/tests)
-- `LocalAI.Core` references no other solution project and has no provider/UI framework deps.
-- `LocalAI.Chat.Wpf` references only `LocalAI.Core` (no provider, no host).
+- `LocalAI.Core` references no other solution project and has no provider/UI/storage framework deps.
+- `LocalAI.Chat.Wpf` references only `LocalAI.Core` (no provider, no host, no storage).
 - `LocalAI.Providers.*` reference only `LocalAI.Core`.
+- `LocalAI.Storage` references only `LocalAI.Core`; EF Core/SQLite types stay out of Core.
 - Hosts compose; reusable libraries do not reference hosts.
 - No circular dependencies.
 - No application-specific domain logic in reusable libraries.
@@ -89,4 +92,14 @@ Future (when required): `LocalAI.Agent`, `LocalAI.Storage`, `LocalAI.Documents` 
 - Core conversation (reusable, UI-independent): `ChatConversation` maintains ordered in-memory history with an optional system instruction. User messages are committed at submission start (raw input preserved). Provider enumerator cleanup completes before the conversation finalizes state or publishes the terminal result; cleanup failures are classified and cannot produce a successful commit. The assistant message is committed once under the conversation lock only on `Completed` when the turn version still matches and the turn is not cancelled. Late `Reset()`/`Cancel()` invalidates completion as `Cancelled` without committing. Length-limited/failed/cancelled/error turns keep the user message and expose partial content without promoting it to history. `Reset()` clears history (restoring the system instruction) and cancels the active turn; `Cancel()` cancels only the active turn, preserves history, and is idempotent when idle. Overlapping submissions throw `InvalidOperationException`.
 - Conversation results expose outcome, partial content/reasoning, committed assistant message, model/status/finish/usage/timing, typed error category/message, and client metrics: total elapsed (queue-inclusive) plus time-to-first content and time-to-first reasoning (fragment-level; no token-level claims).
 - Provider diagnostics for streaming use operation `chat-stream` with one terminal outcome (`completed`/`length-limited`/`failed`/`cancelled`/`timeout`/`disposed`/`error`/`early-exit`), error category, completion status, and timing; no prompt/response content is logged by default.
+
+## S5 Conversation persistence
+
+- Core persistence boundary: `IConversationStore` plus `CreateConversationRequest`, `ConversationSummary`, `ConversationRecord`, `ConversationTurnRecord`, and typed store exceptions. No EF Core, SQLite, provider, or UI types cross into `LocalAI.Core`.
+- `LocalAI.Storage` provides `SqliteConversationStore` using EF Core SQLite `10.0.16`. `SqliteConversationStoreOptions.DatabasePath` defaults to `%LOCALAPPDATA%\LocalAI Toolkit\conversations.db`; `InitializeAsync` creates the directory and applies migrations. There is no destructive reset/fallback.
+- Schema: conversations store title, model, system instruction, JSON request options, and UTC created/updated timestamps. Turns store sequence, raw user input, outcome, committed assistant content, partial content/reasoning, model/completion/finish, JSON usage/timing/client metrics, typed error details, and UTC created/completed timestamps. Cascade delete; unique `(ConversationId, Sequence)`; filtered unique index permits at most one active turn per conversation.
+- `ChatConversation.CreateAsync`/`RestoreAsync` are the persistent construction paths. Restore rebuilds ordered history from every turn's user message plus only committed assistant messages; partial/failed content remains evidence in turn records and is not replayed into provider history.
+- Begin turn persists user input before provider execution. Finalize persists assistant/evidence data transactionally and updates conversation ordering. A finalization failure yields `ConversationTurnOutcome.PersistenceFailed` and does not promote assistant content to in-memory history. Cancelled/failed turns persist their evidence without a committed assistant message.
+- Initialization recovers unfinished turns as `Interrupted` (completed timestamp set, no assistant commit) before returning the conversation. Persistent sync `Reset()` is rejected; `ResetAsync()` deletes turns while preserving conversation metadata/system instruction. Sync `Cancel()` still cancels only the active turn.
+- Privacy boundary: local-only storage; SQLite is not encrypted at rest by this slice. Diagnostics remain content-free, and database files (`*.db`, WAL/SHM, SQLite variants) are gitignored. No automatic synchronization, replay, or remote transfer.
 

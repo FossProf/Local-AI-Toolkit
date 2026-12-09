@@ -26,3 +26,10 @@
 - **Description:** S4/S4.1 live verification used the baseline `qwen2.5:7b`, which did not emit reasoning/thinking stream fragments. The reasoning-delta path (`ChatStreamDelta.Reasoning` -> `ConversationDelta.Reasoning`, time-to-first reasoning) is covered by deterministic fake-provider/Ollama record tests but was not observed live.
 - **Impact:** Live evidence does not confirm reasoning separation with a reasoning-capable model.
 - **Resolution/mitigation:** Optionally verify with a reasoning-capable installed model in a later authorized slice; keep the deterministic coverage as the primary evidence. Server-side Ollama cancellation is likewise not claimed beyond client/transport cancellation.
+
+## KI-005 - SQLite conversation database is not encrypted at rest (limitation)
+- **Observed:** 2026-12-09 (S5)
+- **Severity:** Low/Medium (deployment-dependent)
+- **Description:** S5 stores conversations in a local SQLite database. The database and WAL/SHM files are protected by the local OS account/filesystem, not by application-level encryption.
+- **Impact:** Anyone with access to the database files may read persisted prompts and responses. Deleting rows or files does not guarantee secure forensic erasure on all storage media.
+- **Resolution/mitigation:** Keep database files outside Git/backups unless approved; restrict local filesystem access; document the limitation. Encryption-at-rest, key management, retention/erasure policy, and any synchronization are deferred to a future authorized slice.

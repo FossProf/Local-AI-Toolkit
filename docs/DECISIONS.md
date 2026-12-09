@@ -145,28 +145,35 @@
 
 ## D-025 - S4 streaming contract
 - **Date:** 2026-12-08
-- **Status:** Conditionally accepted; S4.1 corrections (D-028) pending external review
+- **Status:** Externally accepted (incl. S4.1 corrections)
 - **Decision:** Add a separate `IStreamingChatProvider : IChatProvider` rather than modifying `IChatProvider`. Streams are `IAsyncEnumerable<ChatStreamEvent>` of `ChatStreamDelta` (optional content/reasoning) and `ChatStreamCompleted` (model/status/finish/usage/timing). Terminal events are emitted only for provider-reported completion; errors/cancellation/deadline/disposal/premature EOF throw classified `AiProviderException` (EOF = `MalformedResponse`) instead of fabricating completion.
 - **Rationale:** Preserves non-streaming compatibility (including S2 benchmark `IChatProvider` consumers) and avoids dishonest terminal states.
 - **Impact:** Ollama implements both interfaces; benchmark provider unchanged.
 
 ## D-026 - S4 conversation history and metrics semantics
 - **Date:** 2026-12-08
-- **Status:** Conditionally accepted; S4.1 corrections (D-028) pending external review
+- **Status:** Externally accepted (incl. S4.1 corrections)
 - **Decision:** Reusable in-memory `ChatConversation` commits the user message at submission start (raw input) and the assistant message only on `Completed` with a matching turn version. Length-limited/failed/cancelled/error turns keep the user message and expose partial output without promoting it to history. `Reset()` clears history (restores system instruction) and cancels the active turn. Overlapping submissions throw `InvalidOperationException`. Client metrics report queue-inclusive elapsed and time-to-first content/reasoning; provider usage/timing are preserved; streaming is fragment-level, not token-level.
 - **Rationale:** Keeps history truthful under failure/cancellation/reset and avoids false latency/token claims.
 - **Impact:** Persistence (S5) must build on these commit semantics rather than reinterpreting partial turns.
 
 ## D-027 - S4 stream lifecycle and disposal semantics
 - **Date:** 2026-12-08
-- **Status:** Conditionally accepted; S4.1 corrections (D-028) pending external review
+- **Status:** Externally accepted (incl. S4.1 corrections)
 - **Decision:** Provider streaming validates eagerly but acquires admission, concurrency gate, HTTP response, and deadline only when enumeration begins; resources are held until enumeration completes or is disposed (unenumerated streams acquire nothing). The inference deadline includes queue wait; caller cancellation keeps precedence. Early disposal releases the gate and emits one `early-exit` diagnostic; every stream emits exactly one terminal `chat-stream` diagnostic. `OllamaChatProvider` now disposes its owned disposal `CancellationTokenSource` in `DisposeResources` after the last admitted operation ends (superseding the earlier non-disposal note) while keeping disposal admission-safe/idempotent.
 - **Rationale:** Aligns streaming with S3/S3.1 lifecycle guarantees and prevents leaked resources.
 - **Impact:** Diagnostic outcome vocabulary adds `early-exit`; disposal behavior is stricter than S3.1.
 
 ## D-028 - S4.1 streaming and conversation integrity corrections
 - **Date:** 2026-12-09
-- **Status:** Implemented (pending external review)
+- **Status:** Externally accepted
 - **Decision:** Async iterators use `[EnumeratorCancellation]` so method-token and `GetAsyncEnumerator`/`WithCancellation` tokens combine, with caller cancellation retaining precedence. The conversation disposes the provider enumerator and classifies cleanup failures before finalizing state or publishing the terminal event; cleanup failure downgrades a successful outcome and prevents an assistant commit. Assistant commit is decided once under the conversation lock by checking turn version and cancellation; late `Reset()`/`Cancel()` converts would-be completion to `Cancelled` without committing. Add public `Cancel()` that cancels only the active turn, preserves history, and is safe/idempotent when idle. Provider disposal signals cancellation first and defers disposing the owned CTS/resources until cancellation signaling has completed, while remaining admission-safe/idempotent.
 - **Rationale:** Resolves S4 review findings R01-R06 without changing provider-neutral boundaries, non-streaming behavior, or S4 public streaming contracts.
 - **Impact:** Terminal publication occurs after provider cleanup and turn finalization, and commit decisions respect turn ownership at the boundary; explicit cancellation is available without clearing history; reasoning live coverage remains deferred (KI-004).
+
+## D-029 - S5 local SQLite persistence boundary
+- **Date:** 2026-12-09
+- **Status:** Implemented (pending external review)
+- **Decision:** Add storage-neutral persistence contracts to `LocalAI.Core` and implement them in `LocalAI.Storage` with EF Core SQLite 10.0.16. Default database path is `%LOCALAPPDATA%\LocalAI Toolkit\conversations.db`, with explicit path override. Use migrations (no destructive reset), persistent conversations and ordered turns, JSON option/metrics fields, cascade delete, sequence uniqueness, and a filtered unique active-turn index. Persist user input before inference; finalize turn evidence transactionally; return `PersistenceFailed` and do not promote assistant content when finalization fails. Recover unfinished turns as `Interrupted`. Persistent reset requires `ResetAsync()`; sync `Cancel()` remains valid. Keep storage local-only and unencrypted at rest in this slice; do not claim secure deletion, encryption, remote sync, or automatic replay.
+- **Rationale:** Provides durable local conversation history without leaking storage/provider/UI dependencies into Core, and preserves S4 truthfulness around partial, failed, and cancelled turns.
+- **Impact:** `LocalAI.Storage` and `LocalAI.Storage.Tests` added; database/WAL/SHM files remain gitignored; profiles and application-level storage UI remain future slices.

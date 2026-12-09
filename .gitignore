@@ -47,3 +47,11 @@ packages/
 # Benchmark outputs
 BenchmarkResults/
 
+# Local conversation persistence
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+

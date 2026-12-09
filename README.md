@@ -92,7 +92,42 @@ await foreach (var update in conversation.StreamAsync("Reply with exactly: Local
     }
 }
 ```
-Streaming uses `IStreamingChatProvider` (`IAsyncEnumerable`); non-streaming `IChatProvider` is unchanged. Provider streams hold the per-instance admission gate until enumeration ends or is disposed; method and enumerator cancellation tokens combine. Conversation history commits the user message at submission start and the assistant message only on completed generation after provider cleanup and a version/cancellation commit check; `Reset()` clears history, `Cancel()` cancels only the active turn without clearing history, and late resets/cancels invalidate completion. Overlapping submissions throw `InvalidOperationException`. Client metrics include total elapsed and time-to-first content/reasoning (fragment-level, not token-level). WPF chat UI and persistence remain future slices.
+Streaming uses `IStreamingChatProvider` (`IAsyncEnumerable`); non-streaming `IChatProvider` is unchanged. Provider streams hold the per-instance admission gate until enumeration ends or is disposed; method and enumerator cancellation tokens combine. Conversation history commits the user message at submission start and the assistant message only on completed generation after provider cleanup and a version/cancellation commit check; `Reset()` clears history, `Cancel()` cancels only the active turn without clearing history, and late resets/cancels invalidate completion. Overlapping submissions throw `InvalidOperationException`. Client metrics include total elapsed and time-to-first content/reasoning (fragment-level, not token-level). WPF chat UI remains a future slice.
+
+## S5 local SQLite persistence
+```csharp
+using LocalAI.Core.Conversation;
+using LocalAI.Core.Models;
+using LocalAI.Core.Persistence;
+using LocalAI.Providers.Ollama;
+using LocalAI.Storage;
+
+using var provider = new OllamaChatProvider(new OllamaOptions { DefaultModel = "qwen2.5:7b" });
+using var store = new SqliteConversationStore(new SqliteConversationStoreOptions
+{
+    // Optional; default is %LOCALAPPDATA%\LocalAI Toolkit\conversations.db
+    DatabasePath = @"C:\temp\localai-conversations.db"
+});
+
+var conversation = await ChatConversation.CreateAsync(provider, store, new CreateConversationRequest
+{
+    Title = "Work notes",
+    Model = "qwen2.5:7b",
+    SystemInstruction = "Be concise.",
+    RequestOptions = new ChatRequestOptions { Temperature = 0.1, ContextWindow = 4096 }
+});
+
+var result = await conversation.SendAsync("Summarize the latest entry.");
+var conversationId = conversation.ConversationId;
+conversation.Dispose();
+
+// Later/after restart: restore ordered committed history.
+using var restored = await ChatConversation.RestoreAsync(provider, store, conversationId!.Value);
+Console.WriteLine(restored.Title);
+Console.WriteLine(restored.History.Count);
+```
+
+Persistence is local-only SQLite (EF Core 10.0.16; migrations applied by `InitializeAsync`). User input is persisted before inference; assistant content is added to restored history only after successful finalization (`PersistenceFailed` otherwise). Failed/cancelled turns keep evidence but no committed assistant message. Unfinished turns are recovered as `Interrupted`. Persistent conversations use `ResetAsync()` (sync `Reset()` is rejected); `Cancel()` remains available. The database is not encrypted at rest by this slice, is not synchronized externally, and database/WAL/SHM files are gitignored. No automatic replay is performed.
 
 ## S2 benchmark harness (CLI)
 
@@ -127,4 +162,4 @@ S3 notes: provider config is validated before execution; inference/health deadli
 - [Changelog](docs/CHANGELOG.md)
 
 ## Status
-S0-S3.1 externally accepted baseline (S2.x benchmark evidence preserved). S4 conditionally accepted; S4.1 streaming/conversation integrity corrections implemented (pending external review): provider-independent `IAsyncEnumerable` streaming, admission lifecycle, deterministic commit/cancellation semantics, and conversation history/metrics. No functional chat UI, persistence, profiles, agents/tools, or production qualification yet.
+S0-S4.1 externally accepted baseline (S2.x benchmark evidence preserved). S5 local SQLite conversation persistence is implemented and pending external review: persistent create/list/restore/rename/delete, transactional turn evidence, interrupted-turn recovery, and S4 commit/cancellation semantics preservation. No functional chat UI, profiles, agents/tools, encryption at rest, remote synchronization, or production qualification yet.
