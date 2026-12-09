@@ -1,8 +1,8 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S6 - Configurable AI profiles
-- **Status:** Implemented (pending external review; S6 is not self-accepted)
+- **Slice:** S6.1 - Profile hardening and UI readiness
+- **Status:** Implemented (pending external review; S6.1 is not self-accepted)
 
 ## S0/S0.1/S1/S2 status
 - S0/S0.1: **Externally accepted** (2026-12-07). KI-002 resolved via user-confirmed desktop verification.
@@ -25,6 +25,7 @@
 - S5.1: Persistence integrity corrections add exclusive sidecar ownership, abandoned-turn-only recovery with timestamp/revision updates, transactional begin/finalize/reset boundaries, revision validation for stale restored instances, early-stream-abandonment finalization with partial evidence, active-turn protection for reset/delete, and deferred conversation/store disposal. SQLite busy/locked conflicts remain distinct from actual constraint/transaction failures. Deterministic coverage includes competing stores, stale instances, rollback, abandonment, reset/finalization races, disposal, isolation, deletion, metadata, and duplicate-finalization guards.
 - S5.2: Residual consistency corrections add per-conversation in-process turn ownership, serialized store mutations, authoritative post-commit finalization semantics, explicit `PersistenceFaulted`/`PersistenceError` state after dual abandonment failure, and lifecycle admission that publishes the active CTS under the disposal gate. Deterministic coverage includes restore-during-live-inference recovery rejection, post-commit reset behavior, dual persistence failure/recovery, and disposal after admission.
 - S6: Provider-independent `AiProfile` contracts and resolution, SQLite CRUD/duplication/default/import/export with revision checks and a filtered unique default index, non-destructive migration, generic built-in default profile, and persistent/in-memory conversation construction from immutable resolved profile snapshots. No UI or agent behavior is included.
+- S6.1: Profile validation rejects non-finite values and malformed imports, normalizes blank models, supports explicit host-supplied provider defaults for immutable persistent snapshots, atomic import-as-copy, normalized persisted import results, and default-timestamp updates. No functional UI is included.
 
 ## Baseline (recorded from external review; not production-qualified)
 - Provider/runtime: Ollama 0.40.21, default endpoint http://127.0.0.1:11434 (loopback-only enforced for provider/diagnostics).
@@ -50,7 +51,7 @@
 - S3.1: **Externally accepted** (baseline commit `c3e4af6`). Evidence recorded in `docs/CHANGELOG.md`, `docs/TESTING.md`, and S3.1 live verification above.
 - S4: Externally accepted (commit `d5c0a7f`). S4.1 review corrections externally accepted (baseline commit `5f4cfb4`).
 - S5/S5.1/S5.2: **Externally accepted** (S5.2 commit `dc76735`). Evidence recorded in `docs/CHANGELOG.md`, `docs/TESTING.md`, and the retained live evidence above. No S4.1 inspection evidence was reconstructed; this is explicitly unavailable beyond the existing recorded evidence.
-- S6: Implemented; **pending external review** (no self-approval). No new live evidence is recorded yet.
+- S6/S6.1: Implemented; **pending external review** (no self-approval). S6 live evidence is retained; no new live inference was required.
 
 ## Next slice
 - S7 - Functional WPF/MVVM chat integration (NOT started; awaits S6 acceptance and explicit authorization)
@@ -59,4 +60,4 @@
 - KI-001: .NET 10 SDK not installed system-wide; local .dotnet/ SDK workaround used (gitignored).
 - KI-003: cold unload verification via `/api/ps` can report `unverified` when the model remains listed (evidence limitation).
 - KI-004: streaming reasoning live path not exercised by baseline `qwen2.5:7b`; covered deterministically.
-- S5.2 technical debt carried into S6/S7 boundary: abandonment exception propagation, atomic logical history/Idle transition, normal finalization recovery-required state, faulted-conversation owner release, and failed/cancelled reset mutation coverage remain documented follow-up work before S7 UI integration. S6 remains pending external review; S7 not started.
+- S6.1 verification limitation: the solution-level build is environment-blocked in this session by denied access to Windows SDK metadata under the user profile; Core/Storage builds and storage tests were verified. S7 not started.

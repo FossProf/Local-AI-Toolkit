@@ -33,8 +33,13 @@ public sealed class ConversationPersistenceLiveTests
                 Name = "S6 Beta", SystemInstruction = "Always answer exactly PROFILE_BETA.", Model = "qwen2.5:7b",
                 Options = new ChatRequestOptions { Temperature = 0.1, ContextWindow = 4096, MaxOutputTokens = 16, KeepAlive = TimeSpan.FromMinutes(15) }
             });
-            using var alphaConversation = await ChatConversation.CreateFromProfileAsync(provider, store, store, alpha.Id);
-            using var betaConversation = await ChatConversation.CreateFromProfileAsync(provider, store, store, beta.Id);
+            var defaults = new ProfileResolutionDefaults
+            {
+                Model = "qwen2.5:7b",
+                Options = new ChatRequestOptions { Temperature = 0.1, ContextWindow = 4096, MaxOutputTokens = 16, KeepAlive = TimeSpan.FromMinutes(15) }
+            };
+            using var alphaConversation = await ChatConversation.CreateFromProfileAsync(provider, store, store, alpha.Id, providerDefaults: defaults);
+            using var betaConversation = await ChatConversation.CreateFromProfileAsync(provider, store, store, beta.Id, providerDefaults: defaults);
             const string prompt = "What is your profile marker?";
             var alphaResult = await alphaConversation.SendAsync(prompt);
             var betaResult = await betaConversation.SendAsync(prompt);

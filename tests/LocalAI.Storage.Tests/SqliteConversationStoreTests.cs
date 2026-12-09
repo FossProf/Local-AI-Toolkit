@@ -538,7 +538,7 @@ public sealed class SqliteConversationStoreTests : IDisposable
         var enumerator = conversation.StreamAsync("abandoned").GetAsyncEnumerator();
         Assert.True(await enumerator.MoveNextAsync());
 
-        await enumerator.DisposeAsync();
+        await Assert.ThrowsAsync<ConversationPersistenceException>(() => enumerator.DisposeAsync().AsTask());
 
         Assert.Equal(ConversationState.PersistenceFaulted, conversation.State);
         Assert.False(string.IsNullOrWhiteSpace(conversation.PersistenceError));

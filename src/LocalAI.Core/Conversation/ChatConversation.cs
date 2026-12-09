@@ -175,11 +175,17 @@ public sealed class ChatConversation : IDisposable
         Guid profileId,
         ProfileResolutionOverrides? overrides = null,
         string? title = null,
+        ProfileResolutionDefaults? providerDefaults = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(profileStore);
+        if (providerDefaults is null)
+        {
+            throw new InvalidOperationException(
+                "Persistent profile conversations require explicit host-supplied provider defaults so their snapshot is immutable.");
+        }
         var profile = await profileStore.GetProfileAsync(profileId, cancellationToken).ConfigureAwait(false);
-        var resolved = AiProfileResolver.Resolve(profile, overrides);
+        var resolved = AiProfileResolver.Resolve(profile, overrides, providerDefaults);
         return await CreateAsync(provider, store, new CreateConversationRequest
         {
             Title = title,
@@ -752,6 +758,11 @@ public sealed class ChatConversation : IDisposable
                     errorCategory = null;
                     errorMessage = $"Conversation persistence failed: {ex.Message}";
                     result = CreateResult(null);
+                    lock (_gate)
+                    {
+                        _persistenceError = errorMessage;
+                        _state = ConversationState.PersistenceFaulted;
+                    }
                 }
 
                 if (persistenceSucceeded)
@@ -813,12 +824,11 @@ public sealed class ChatConversation : IDisposable
                 }
 
                 FinalizeTurn(turnCts, turnDone);
+                if (abandonmentFailure is not null)
+                {
+                    throw abandonmentFailure;
+                }
             }
-        }
-
-        if (abandonmentFailure is not null)
-        {
-            throw abandonmentFailure;
         }
 
         ConversationTurnResult CreateResult(ChatMessage? committedAssistant)

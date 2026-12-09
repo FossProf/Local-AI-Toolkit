@@ -6,7 +6,7 @@ namespace LocalAI.Core.Profiles;
 
 public static class AiProfileResolver
 {
-    public static ResolvedAiProfile Resolve(AiProfile profile, ProfileResolutionOverrides? overrides = null)
+    public static ResolvedAiProfile Resolve(AiProfile profile, ProfileResolutionOverrides? overrides = null, ProfileResolutionDefaults? defaults = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
         Validate(profile.Name, profile.SystemInstruction, profile.Model, profile.Options);
@@ -21,13 +21,23 @@ public static class AiProfileResolver
             MaxOutputTokens = overrideOptions?.MaxOutputTokens ?? profileOptions.MaxOutputTokens,
             KeepAlive = overrideOptions?.KeepAlive ?? profileOptions.KeepAlive
         };
+        if (defaults is not null)
+        {
+            options = new ChatRequestOptions
+            {
+                Temperature = options.Temperature ?? defaults.Options.Temperature,
+                ContextWindow = options.ContextWindow ?? defaults.Options.ContextWindow,
+                MaxOutputTokens = options.MaxOutputTokens ?? defaults.Options.MaxOutputTokens,
+                KeepAlive = options.KeepAlive ?? defaults.Options.KeepAlive
+            };
+        }
         Validate(options);
         return new ResolvedAiProfile
         {
             ProfileId = profile.Id,
             ProfileRevision = profile.Revision,
-            SystemInstruction = overrides.SystemInstruction ?? profile.SystemInstruction,
-            Model = overrides.Model ?? profile.Model,
+            SystemInstruction = NormalizeInstruction(overrides.SystemInstruction ?? profile.SystemInstruction),
+            Model = NormalizeModel(overrides.Model ?? profile.Model),
             Options = options
         };
     }
@@ -39,8 +49,12 @@ public static class AiProfileResolver
             throw new ArgumentException("Profile name is required and cannot exceed 200 characters.", nameof(name));
         }
 
-        Validate(options ?? new ChatRequestOptions());
-        if (model is not null && model.Length > 200)
+        if (options is null)
+        {
+            throw new ArgumentException("Profile inference options are required.", nameof(options));
+        }
+        Validate(options);
+        if (model is not null && !string.IsNullOrWhiteSpace(model) && model.Trim().Length > 200)
         {
             throw new ArgumentException("Profile model cannot exceed 200 characters.", nameof(model));
         }
@@ -53,7 +67,7 @@ public static class AiProfileResolver
     public static void Validate(ChatRequestOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        if (options.Temperature is < 0 or > 2)
+        if (options.Temperature is { } temperature && (!double.IsFinite(temperature) || temperature is < 0 or > 2))
         {
             throw new ArgumentOutOfRangeException(nameof(options), "Temperature must be between 0 and 2.");
         }
@@ -70,6 +84,19 @@ public static class AiProfileResolver
             throw new ArgumentOutOfRangeException(nameof(options), "KeepAlive cannot be negative.");
         }
     }
+
+    public static string? NormalizeModel(string? model)
+    {
+        if (string.IsNullOrWhiteSpace(model)) return null;
+        var normalized = model.Trim();
+        if (normalized.Length > 200) throw new ArgumentException("Profile model cannot exceed 200 characters.", nameof(model));
+        return normalized;
+    }
+
+    public static string? NormalizeInstruction(string? instruction) =>
+        instruction is null ? null : instruction.Length > 100_000
+            ? throw new ArgumentException("Profile system instruction cannot exceed 100000 characters.", nameof(instruction))
+            : instruction;
 }
 
 public static class AiProfileJson
@@ -115,6 +142,13 @@ public static class AiProfileJson
         var ids = new HashSet<Guid>();
         foreach (var profile in document.Profiles)
         {
+            if (profile is null) throw new ArgumentException("Profile import contains a null entry.", nameof(json));
+            if (profile.Id == Guid.Empty) throw new ArgumentException("Profile import contains an empty ID.", nameof(json));
+            if (profile.Revision < 0 || profile.CreatedAtUtc == default || profile.UpdatedAtUtc == default
+                || profile.CreatedAtUtc.Offset != TimeSpan.Zero || profile.UpdatedAtUtc.Offset != TimeSpan.Zero
+                || profile.CreatedAtUtc > profile.UpdatedAtUtc)
+                throw new ArgumentException("Profile import contains invalid revision or timestamps.", nameof(json));
+            if (profile.Options is null) throw new ArgumentException("Profile import contains null options.", nameof(json));
             if (!ids.Add(profile.Id))
             {
                 throw new ArgumentException("Profile import contains duplicate IDs.", nameof(json));

@@ -10,7 +10,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 180s, health deadline 10s.
 
 ## Current authorized slice
-- **S6 - Configurable AI profiles.**
+- **S6.1 - Profile hardening and UI readiness.**
 - **Status:** Implemented; **pending external review** (no self-approval).
 - Scope: provider-independent reusable profiles, SQLite persistence/migration, resolution, JSON import/export, and immutable profile-backed conversation snapshots. No functional UI, agents, tools, structured output, or remote synchronization.
 
@@ -53,12 +53,12 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Local-only data. SQLite is not encrypted at rest by this slice; do not claim secure forensic deletion. DB artifacts are gitignored and no prompt/response content is added to diagnostics.
 
 ## S6 profile semantics snapshot
-- `AiProfile` is provider-independent configuration: stable ID, name/description, optional system instruction/model, nullable inference options, UTC timestamps, revision, and default designation. `AiProfileResolver` applies explicit overrides field-by-field over profile values; remaining nulls reach provider defaults.
+- `AiProfile` is provider-independent configuration: stable ID, name/description, optional system instruction/model, nullable inference options, UTC timestamps, revision, and default designation. Explicit overrides win over profile values; persistent construction additionally requires explicit host-supplied provider-neutral defaults and stores a fully resolved snapshot.
 - SQLite migration `20261209120000_AddAiProfiles` adds `AiProfiles`, a filtered unique default index, and nullable conversation profile provenance. Initialization creates one generic default assistant profile if none exists; the default cannot be deleted until another is selected. CRUD, duplication, default changes, import/export, and updates use the existing exclusive store owner and mutation gate; stale revisions conflict and imports never overwrite existing IDs.
-- Profile-backed conversations persist the resolved system/model/options plus profile ID/revision as an immutable snapshot. Editing or deleting a profile does not alter an existing conversation. `ChatConversation.FromProfile` preserves the in-memory path; `CreateFromProfileAsync` is the persistent path. Existing non-profile creation remains unchanged.
+- Profile-backed conversations persist the fully resolved system/model/options plus profile ID/revision as an immutable snapshot. Editing or deleting a profile does not alter an existing conversation. Imports validate atomically, reject overwrite/default changes unless opted in, and support import-as-copy. Existing non-profile creation remains unchanged.
 
 ## Outstanding findings / tech debt
-- S5.2 is externally accepted. S6 is implemented and pending external review (no self-approval).
+- S5.2 is externally accepted. S6.1 is implemented and pending external review (no self-approval).
 - S5.2 debt carried forward before S7: abandonment exception propagation, atomic logical history/Idle transition, normal finalization recovery-required state, faulted-conversation owner release, and failed/cancelled reset mutation coverage.
 - SQLite files are not encrypted at rest; local machine/account protection is the current boundary.
 - Streaming reasoning separation remains deterministic-only with baseline `qwen2.5:7b` (KI-004).
@@ -91,5 +91,5 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Functional MVVM chat (S7), standalone UX (S8), context injection (S9), higher-level headless API (S10), structured output (S11), sample integration (S12), tools/agents/permissions/audit (S13-S17), attachments/dictation (S18), hardening/packaging (S19-S21), FieldNote integration (S22).
 
 ## Next action / acceptance gate
-- External review of S6. Do not start S7 until S6 is accepted and the next slice is explicitly authorized.
+- External review of S6.1. Do not start S7 until S6.1 is accepted and the next slice is explicitly authorized.
 - If a fresh session must continue pre-acceptance work, read this file plus `docs/PROJECT_STATE.md`, `docs/ARCHITECTURE.md` (S5 section), and `docs/TESTING.md` (S5 section).

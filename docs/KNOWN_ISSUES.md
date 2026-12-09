@@ -33,3 +33,9 @@
 - **Description:** S5 stores conversations in a local SQLite database. The database and WAL/SHM files are protected by the local OS account/filesystem, not by application-level encryption.
 - **Impact:** Anyone with access to the database files may read persisted prompts and responses. Deleting rows or files does not guarantee secure forensic erasure on all storage media.
 - **Resolution/mitigation:** Keep database files outside Git/backups unless approved; restrict local filesystem access; document the limitation. Encryption-at-rest, key management, retention/erasure policy, and any synchronization are deferred to a future authorized slice.
+
+## KI-006 - Full solution build blocked by restricted Windows SDK metadata access (environment)
+- **Observed:** 2026-12-09 (S6.1)
+- **Description:** Core and Storage build, but solution builds that inspect Windows targeting metadata receive access denied for the user-profile Microsoft SDKs directory.
+- **Impact:** Solution-level Debug/Release verification is environment-blocked in this session; Storage deterministic verification remains available.
+- **Mitigation:** Restore access to the Windows SDK metadata directory or use the approved build environment.

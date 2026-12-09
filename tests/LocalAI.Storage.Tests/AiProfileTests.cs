@@ -86,7 +86,12 @@ public sealed class AiProfileTests
             Options = new ChatRequestOptions { ContextWindow = 1234 }
         });
         using var conversation = await ChatConversation.CreateFromProfileAsync(
-            new NoOpProvider(), fixture.Store, fixture.Store, profile.Id);
+            new NoOpProvider(), fixture.Store, fixture.Store, profile.Id,
+            providerDefaults: new ProfileResolutionDefaults
+            {
+                Model = "host-default-model",
+                Options = new ChatRequestOptions { Temperature = 0.1, ContextWindow = 4096, MaxOutputTokens = 128, KeepAlive = TimeSpan.FromMinutes(15) }
+            });
         var created = await fixture.Store.GetConversationAsync(conversation.ConversationId!.Value);
         Assert.Equal(profile.Id, created.ProfileId);
         Assert.Equal(profile.Revision, created.ProfileRevision);
