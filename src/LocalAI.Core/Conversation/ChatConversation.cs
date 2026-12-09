@@ -18,12 +18,14 @@ public sealed class ChatConversation : IDisposable
     private readonly IConversationStore? _store;
     private readonly SemaphoreSlim _persistenceGate = new(1, 1);
     private readonly Guid? _conversationId;
+    private readonly Guid _ownerId = Guid.NewGuid();
     private CancellationTokenSource? _activeTurnCts;
     private TaskCompletionSource? _activeTurnDone;
     private ConversationState _state = ConversationState.Idle;
     private long _turnVersion;
     private long _revision;
     private string _title = string.Empty;
+    private string? _persistenceError;
     private bool _resetInProgress;
     private int _activeOperations;
     private bool _disposeRequested;
@@ -92,6 +94,17 @@ public sealed class ChatConversation : IDisposable
     }
 
     public bool IsStreaming => State == ConversationState.Streaming;
+
+    public string? PersistenceError
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _persistenceError;
+            }
+        }
+    }
 
     public IReadOnlyList<ChatMessage> History
     {
@@ -187,6 +200,12 @@ public sealed class ChatConversation : IDisposable
         Task? activeTurnDone;
         lock (_gate)
         {
+            if (_state == ConversationState.PersistenceFaulted)
+            {
+                throw new InvalidOperationException(
+                    "The conversation has an unresolved persistence fault; call RecoverAsync first.");
+            }
+
             if (_resetInProgress)
             {
                 throw new InvalidOperationException("A conversation reset is already in progress.");
@@ -215,10 +234,11 @@ public sealed class ChatConversation : IDisposable
                     revision = _revision;
                 }
 
+                cancellationToken.ThrowIfCancellationRequested();
                 var conversation = await _store.ResetConversationAsync(
                     _conversationId.Value,
                     revision,
-                    cancellationToken).ConfigureAwait(false);
+                    CancellationToken.None).ConfigureAwait(false);
 
                 lock (_gate)
                 {
@@ -267,13 +287,16 @@ public sealed class ChatConversation : IDisposable
             var conversation = await _store.RecoverActiveTurnAsync(
                 _conversationId.Value,
                 revision,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                _ownerId).ConfigureAwait(false);
 
             lock (_gate)
             {
                 _revision = conversation.Revision;
                 _title = conversation.Title;
                 ReplaceHistory(conversation);
+                _persistenceError = null;
+                _state = ConversationState.Idle;
             }
         }
         finally
@@ -379,7 +402,7 @@ public sealed class ChatConversation : IDisposable
         var persistenceStarted = _store is null;
         Guid? persistenceTurnId = null;
         var outcome = ConversationTurnOutcome.ProviderError;
-        string? errorCategory = null;
+        AiProviderErrorCategory? errorCategory = null;
         string? errorMessage = null;
         ChatCompletionStatus? completionStatus = null;
         string? finishReason = null;
@@ -387,11 +410,15 @@ public sealed class ChatConversation : IDisposable
         TimingMetrics? timing = null;
         string? model = Model;
         var finalized = false;
+        Exception? abandonmentFailure = null;
         IAsyncEnumerator<ChatStreamEvent>? enumerator = null;
 
-        lock (_gate)
+        lock (_lifecycleGate)
         {
-            if (_state == ConversationState.Streaming || _resetInProgress)
+            ObjectDisposedException.ThrowIf(_disposeRequested, this);
+            lock (_gate)
+            {
+            if (_state != ConversationState.Idle || _resetInProgress)
             {
                 throw new InvalidOperationException("A conversation turn is already in progress.");
             }
@@ -409,6 +436,7 @@ public sealed class ChatConversation : IDisposable
             {
                 _history.Add(ChatMessage.User(userInput));
                 request = CreateRequest();
+            }
             }
         }
 
@@ -440,7 +468,8 @@ public sealed class ChatConversation : IDisposable
                                 _conversationId.Value,
                                 userInput,
                                 expectedRevision,
-                                turnCts.Token).ConfigureAwait(false);
+                                turnCts.Token,
+                                _ownerId).ConfigureAwait(false);
                             persistenceTurnId = turn.Id;
                         }
                         finally
@@ -467,14 +496,14 @@ public sealed class ChatConversation : IDisposable
                         else
                         {
                             outcome = ConversationTurnOutcome.Cancelled;
-                            errorCategory = AiProviderErrorCategory.Cancelled.ToString();
+                            errorCategory = AiProviderErrorCategory.Cancelled;
                             errorMessage = "Conversation turn was reset before inference.";
                         }
                     }
                     catch (OperationCanceledException) when (turnCts.IsCancellationRequested)
                     {
                         outcome = ConversationTurnOutcome.Cancelled;
-                        errorCategory = AiProviderErrorCategory.Cancelled.ToString();
+                        errorCategory = AiProviderErrorCategory.Cancelled;
                         errorMessage = "Conversation turn was cancelled before persistence.";
                     }
                     catch (Exception ex)
@@ -486,7 +515,7 @@ public sealed class ChatConversation : IDisposable
                 else
                 {
                     outcome = ConversationTurnOutcome.Cancelled;
-                    errorCategory = AiProviderErrorCategory.Cancelled.ToString();
+                    errorCategory = AiProviderErrorCategory.Cancelled;
                     errorMessage = "Conversation turn was reset before persistence.";
                 }
             }
@@ -508,7 +537,7 @@ public sealed class ChatConversation : IDisposable
                 catch (AiProviderException ex)
                 {
                     outcome = MapProviderError(ex);
-                    errorCategory = ex.Category.ToString();
+                    errorCategory = ex.Category;
                     errorMessage = ex.Message;
                 }
                 catch (Exception ex)
@@ -534,7 +563,7 @@ public sealed class ChatConversation : IDisposable
                         catch (AiProviderException ex)
                         {
                             outcome = MapProviderError(ex);
-                            errorCategory = ex.Category.ToString();
+                            errorCategory = ex.Category;
                             errorMessage = ex.Message;
                             break;
                         }
@@ -548,7 +577,7 @@ public sealed class ChatConversation : IDisposable
                         if (current is null)
                         {
                             outcome = ConversationTurnOutcome.ProviderError;
-                            errorCategory ??= AiProviderErrorCategory.MalformedResponse.ToString();
+                            errorCategory ??= AiProviderErrorCategory.MalformedResponse;
                             errorMessage ??= "Provider stream ended before a terminal result.";
                             break;
                         }
@@ -663,17 +692,14 @@ public sealed class ChatConversation : IDisposable
                             persistenceTurnId.Value,
                             finalizeRevision,
                             result,
-                            CancellationToken.None).ConfigureAwait(false);
+                            CancellationToken.None,
+                            _ownerId).ConfigureAwait(false);
                         persistenceSucceeded = true;
                     }
                     finally
                     {
                         _persistenceGate.Release();
                     }
-                }
-                catch (ConversationNotFoundException) when (version != _turnVersion)
-                {
-                    persistenceSucceeded = true;
                 }
                 catch (Exception ex)
                 {
@@ -689,19 +715,7 @@ public sealed class ChatConversation : IDisposable
                     lock (_gate)
                     {
                         _revision++;
-                        if (version != _turnVersion)
-                        {
-                            if (outcome is ConversationTurnOutcome.Completed
-                                or ConversationTurnOutcome.LengthLimited
-                                or ConversationTurnOutcome.FailedGeneration)
-                            {
-                                outcome = ConversationTurnOutcome.Cancelled;
-                            }
-
-                            candidateAssistant = null;
-                            result = CreateResult(null);
-                        }
-                        else if (candidateAssistant is not null
+                        if (candidateAssistant is not null
                             && outcome == ConversationTurnOutcome.Completed)
                         {
                             _history.Add(candidateAssistant);
@@ -732,22 +746,35 @@ public sealed class ChatConversation : IDisposable
 
             if (!finalized)
             {
-                await AbandonTurnAsync(
-                    userInput,
-                    content,
-                    reasoning,
-                    model,
-                    completionStatus,
-                    finishReason,
-                    usage,
-                    timing,
-                    firstContent,
-                    firstReasoning,
-                    stopwatch,
-                    persistenceTurnId,
-                    turnCts).ConfigureAwait(false);
+                try
+                {
+                    await AbandonTurnAsync(
+                        userInput,
+                        content,
+                        reasoning,
+                        model,
+                        completionStatus,
+                        finishReason,
+                        usage,
+                        timing,
+                        firstContent,
+                        firstReasoning,
+                        stopwatch,
+                        persistenceTurnId,
+                        turnCts).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    abandonmentFailure = ex;
+                }
+
                 FinalizeTurn(turnCts, turnDone);
             }
+        }
+
+        if (abandonmentFailure is not null)
+        {
+            throw abandonmentFailure;
         }
 
         ConversationTurnResult CreateResult(ChatMessage? committedAssistant)
@@ -770,7 +797,7 @@ public sealed class ChatConversation : IDisposable
                     TimeToFirstContent = firstContent,
                     TimeToFirstReasoning = firstReasoning
                 },
-                ErrorCategory = ParseErrorCategory(errorCategory),
+                ErrorCategory = errorCategory,
                 ErrorMessage = errorMessage
             };
         }
@@ -833,7 +860,8 @@ public sealed class ChatConversation : IDisposable
                     persistenceTurnId.Value,
                     revision,
                     result,
-                    CancellationToken.None).ConfigureAwait(false);
+                    CancellationToken.None,
+                    _ownerId).ConfigureAwait(false);
 
                 lock (_gate)
                 {
@@ -845,11 +873,9 @@ public sealed class ChatConversation : IDisposable
                 _persistenceGate.Release();
             }
         }
-        catch (ConversationNotFoundException)
+        catch (Exception finalizationFailure)
         {
-        }
-        catch
-        {
+            Exception? recoveryFailure = null;
             try
             {
                 long revision;
@@ -864,7 +890,8 @@ public sealed class ChatConversation : IDisposable
                     var conversation = await _store.RecoverActiveTurnAsync(
                         _conversationId.Value,
                         revision,
-                        CancellationToken.None).ConfigureAwait(false);
+                        CancellationToken.None,
+                        _ownerId).ConfigureAwait(false);
 
                     lock (_gate)
                     {
@@ -876,8 +903,23 @@ public sealed class ChatConversation : IDisposable
                     _persistenceGate.Release();
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                recoveryFailure = ex;
+            }
+
+            if (recoveryFailure is not null)
+            {
+                lock (_gate)
+                {
+                    _persistenceError = recoveryFailure.Message;
+                    _state = ConversationState.PersistenceFaulted;
+                }
+
+                throw new ConversationPersistenceException(
+                    "The abandoned conversation turn could not be finalized or recovered.",
+                    finalizationFailure,
+                    recoveryFailure);
             }
         }
     }
@@ -896,7 +938,10 @@ public sealed class ChatConversation : IDisposable
                 _activeTurnDone = null;
             }
 
-            _state = ConversationState.Idle;
+            if (_state != ConversationState.PersistenceFaulted)
+            {
+                _state = ConversationState.Idle;
+            }
         }
 
         DisposeSource(turnCts);
@@ -1003,23 +1048,23 @@ public sealed class ChatConversation : IDisposable
     private static void ApplyCleanupFailure(
         Exception cleanupError,
         ref ConversationTurnOutcome outcome,
-        ref string? errorCategory,
+        ref AiProviderErrorCategory? errorCategory,
         ref string? errorMessage)
     {
         ConversationTurnOutcome cleanupOutcome;
-        string? cleanupCategory;
+        AiProviderErrorCategory? cleanupCategory;
         string cleanupMessage;
 
         if (cleanupError is AiProviderException providerError)
         {
             cleanupOutcome = MapProviderError(providerError);
-            cleanupCategory = providerError.Category.ToString();
+            cleanupCategory = providerError.Category;
             cleanupMessage = providerError.Message;
         }
         else if (cleanupError is OperationCanceledException)
         {
             cleanupOutcome = ConversationTurnOutcome.Cancelled;
-            cleanupCategory = AiProviderErrorCategory.Cancelled.ToString();
+            cleanupCategory = AiProviderErrorCategory.Cancelled;
             cleanupMessage = "Provider stream cleanup was cancelled.";
         }
         else
@@ -1046,13 +1091,6 @@ public sealed class ChatConversation : IDisposable
             AiProviderErrorCategory.Cancelled => ConversationTurnOutcome.Cancelled,
             _ => ConversationTurnOutcome.ProviderError
         };
-    }
-
-    private static AiProviderErrorCategory? ParseErrorCategory(string? value)
-    {
-        return Enum.TryParse<AiProviderErrorCategory>(value, ignoreCase: true, out var parsed)
-            ? parsed
-            : null;
     }
 
     private readonly struct OperationLease : IDisposable

@@ -15,7 +15,9 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
 
     private readonly DbContextOptions<ConversationDbContext> _options;
     private readonly SemaphoreSlim _initializationGate = new(1, 1);
+    private readonly SemaphoreSlim _mutationGate = new(1, 1);
     private readonly object _lifecycleGate = new();
+    private readonly Dictionary<Guid, Guid> _turnOwners = [];
     private FileStream? _ownershipLock;
     private TaskCompletionSource? _operationsDrained;
     private TaskCompletionSource? _disposeCompletion;
@@ -188,6 +190,19 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
     {
         using var operation = EnterOperation();
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        await _mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await DeleteConversationCoreAsync(conversationId, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _mutationGate.Release();
+        }
+    }
+
+    private async Task DeleteConversationCoreAsync(Guid conversationId, CancellationToken cancellationToken)
+    {
 
         await using var context = CreateContext();
         var conversation = await context.Conversations
@@ -204,6 +219,7 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
         context.Conversations.Remove(conversation);
         await SaveChangesAsync(context, "The conversation could not be deleted.", cancellationToken)
             .ConfigureAwait(false);
+        _turnOwners.Remove(conversationId);
     }
 
     public async Task<ConversationRecord> ResetConversationAsync(
@@ -213,6 +229,23 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
     {
         using var operation = EnterOperation();
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        await _mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await ResetConversationCoreAsync(conversationId, expectedRevision, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            _mutationGate.Release();
+        }
+    }
+
+    private async Task<ConversationRecord> ResetConversationCoreAsync(
+        Guid conversationId,
+        long expectedRevision,
+        CancellationToken cancellationToken)
+    {
 
         await using var context = CreateContext();
         var conversation = await context.Conversations
@@ -233,16 +266,36 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
         conversation.Revision++;
         await SaveChangesAsync(context, "The conversation could not be reset.", cancellationToken)
             .ConfigureAwait(false);
+        _turnOwners.Remove(conversationId);
         return MapConversation(conversation);
     }
 
     public async Task<ConversationRecord> RecoverActiveTurnAsync(
         Guid conversationId,
         long expectedRevision,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Guid? ownerId = null)
     {
         using var operation = EnterOperation();
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        await _mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await RecoverActiveTurnCoreAsync(conversationId, expectedRevision, cancellationToken, ownerId)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            _mutationGate.Release();
+        }
+    }
+
+    private async Task<ConversationRecord> RecoverActiveTurnCoreAsync(
+        Guid conversationId,
+        long expectedRevision,
+        CancellationToken cancellationToken,
+        Guid? ownerId)
+    {
 
         await using var context = CreateContext();
         var conversation = await context.Conversations
@@ -259,6 +312,8 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
             return MapConversation(conversation);
         }
 
+        EnsureTurnOwner(conversationId, ownerId);
+
         var recoveredAt = DateTimeOffset.UtcNow;
         activeTurn.Outcome = nameof(ConversationTurnOutcome.Interrupted);
         activeTurn.CompletedAtUtc = recoveredAt;
@@ -269,6 +324,7 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
 
         await SaveChangesAsync(context, "The active conversation turn could not be recovered.", cancellationToken)
             .ConfigureAwait(false);
+        _turnOwners.Remove(conversationId);
         return MapConversation(conversation);
     }
 
@@ -276,11 +332,31 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
         Guid conversationId,
         string userMessage,
         long expectedRevision,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Guid? ownerId = null)
     {
         ArgumentNullException.ThrowIfNull(userMessage);
         using var operation = EnterOperation();
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        await _mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await BeginTurnCoreAsync(conversationId, userMessage, expectedRevision, cancellationToken, ownerId)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            _mutationGate.Release();
+        }
+    }
+
+    private async Task<ConversationTurnRecord> BeginTurnCoreAsync(
+        Guid conversationId,
+        string userMessage,
+        long expectedRevision,
+        CancellationToken cancellationToken,
+        Guid? ownerId)
+    {
 
         await using var context = CreateContext();
         await using var transaction = await context.Database
@@ -329,6 +405,7 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
             transaction,
             "The conversation turn could not be started.",
             cancellationToken).ConfigureAwait(false);
+        _turnOwners[conversationId] = ownerId ?? Guid.Empty;
         return MapTurn(entity);
     }
 
@@ -337,11 +414,32 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
         Guid turnId,
         long expectedRevision,
         ConversationTurnResult result,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Guid? ownerId = null)
     {
         ArgumentNullException.ThrowIfNull(result);
         using var operation = EnterOperation();
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        await _mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await FinalizeTurnCoreAsync(
+                conversationId, turnId, expectedRevision, result, cancellationToken, ownerId).ConfigureAwait(false);
+        }
+        finally
+        {
+            _mutationGate.Release();
+        }
+    }
+
+    private async Task<ConversationTurnRecord> FinalizeTurnCoreAsync(
+        Guid conversationId,
+        Guid turnId,
+        long expectedRevision,
+        ConversationTurnResult result,
+        CancellationToken cancellationToken,
+        Guid? ownerId)
+    {
 
         await using var context = CreateContext();
         await using var transaction = await context.Database
@@ -359,6 +457,8 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
         {
             throw new ConversationConflictException($"Turn '{turnId}' has already been finalized.");
         }
+
+        EnsureTurnOwner(conversationId, ownerId);
 
         ValidateFinalization(turn, result);
 
@@ -391,6 +491,7 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
             transaction,
             "The conversation turn could not be finalized.",
             cancellationToken).ConfigureAwait(false);
+        _turnOwners.Remove(conversationId);
         return MapTurn(turn);
     }
 
@@ -429,6 +530,7 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
 
         ReleaseOwnership();
         _initializationGate.Dispose();
+        _mutationGate.Dispose();
         _disposeCompletion!.TrySetResult();
     }
 
@@ -577,6 +679,16 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
         {
             throw new ConversationConflictException(
                 $"Conversation '{conversation.Id}' revision {conversation.Revision} does not match expected revision {expectedRevision}.");
+        }
+    }
+
+    private void EnsureTurnOwner(Guid conversationId, Guid? ownerId)
+    {
+        if (_turnOwners.TryGetValue(conversationId, out var currentOwner)
+            && currentOwner != (ownerId ?? Guid.Empty))
+        {
+            throw new ConversationConflictException(
+                $"Conversation '{conversationId}' has an active turn owned by another conversation instance.");
         }
     }
 

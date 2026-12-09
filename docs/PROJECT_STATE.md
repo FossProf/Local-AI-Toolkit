@@ -22,6 +22,7 @@
 - S4.1: Review corrections R01-R06. Async-iterator cancellation now honors method and enumerator tokens (`[EnumeratorCancellation]`); provider cleanup failures are classified and cannot yield a successful commit; provider enumeration resources are released before terminal publication/finalization; commit is decided once under the conversation lock against turn version and cancellation, so late Reset/Cancel invalidates completion without committing; public `Cancel()` cancels the active turn without clearing history and is idempotent when idle; provider disposal waits for cancellation signaling before disposing the owned CTS/resources. Deterministic coverage added for all corrections plus a lifecycle regression test.
 - S5: Local SQLite conversation persistence. Core persistence contracts (`IConversationStore`, conversation/turn records, summaries, typed exceptions) remain provider/UI/storage-independent. `LocalAI.Storage` uses EF Core SQLite 10.0.16 with migrations, default `%LOCALAPPDATA%\LocalAI Toolkit\conversations.db`, ordered turns, JSON option/metrics fields, cascade delete, sequence uniqueness, and a filtered single-active-turn index. Persistent `ChatConversation` creation/restore commits user input before inference, finalizes evidence transactionally, returns `PersistenceFailed` rather than promoting assistant content on DB failure, recovers unfinished turns as `Interrupted`, supports rename, and requires `ResetAsync()` for persistent reset while sync `Cancel()` remains available. No automatic replay/sync/telemetry; SQLite is not encrypted at rest.
 - S5.1: Persistence integrity corrections add exclusive sidecar ownership, abandoned-turn-only recovery with timestamp/revision updates, transactional begin/finalize/reset boundaries, revision validation for stale restored instances, early-stream-abandonment finalization with partial evidence, active-turn protection for reset/delete, and deferred conversation/store disposal. SQLite busy/locked conflicts remain distinct from actual constraint/transaction failures. Deterministic coverage includes competing stores, stale instances, rollback, abandonment, reset/finalization races, disposal, isolation, deletion, metadata, and duplicate-finalization guards.
+- S5.2: Residual consistency corrections add per-conversation in-process turn ownership, serialized store mutations, authoritative post-commit finalization semantics, explicit `PersistenceFaulted`/`PersistenceError` state after dual abandonment failure, and lifecycle admission that publishes the active CTS under the disposal gate. Deterministic coverage includes restore-during-live-inference recovery rejection, post-commit reset behavior, dual persistence failure/recovery, and disposal after admission.
 
 ## Baseline (recorded from external review; not production-qualified)
 - Provider/runtime: Ollama 0.40.21, default endpoint http://127.0.0.1:11434 (loopback-only enforced for provider/diagnostics).
@@ -45,7 +46,7 @@
 - S3: **Externally accepted**.
 - S3.1: **Externally accepted** (baseline commit `c3e4af6`). Evidence recorded in `docs/CHANGELOG.md`, `docs/TESTING.md`, and S3.1 live verification above.
 - S4: Externally accepted (commit `d5c0a7f`). S4.1 review corrections externally accepted (baseline commit `5f4cfb4`).
-- S5/S5.1: Implemented; **pending external review** (no self-approval). Evidence recorded in `docs/CHANGELOG.md`, `docs/TESTING.md`, and the S5 live verification above. No S4.1 inspection evidence was reconstructed; the existing recorded evidence remains the available record.
+- S5/S5.1/S5.2: Implemented; **pending external review** (no self-approval). Evidence recorded in `docs/CHANGELOG.md`, `docs/TESTING.md`, and the retained S5/S5.1 live evidence above. No S4.1 inspection evidence was reconstructed; this is explicitly unavailable beyond the existing recorded evidence.
 
 ## Next slice
 - S6 - Profiles (NOT started; awaits S5 acceptance and explicit authorization)
@@ -54,4 +55,4 @@
 - KI-001: .NET 10 SDK not installed system-wide; local .dotnet/ SDK workaround used (gitignored).
 - KI-003: cold unload verification via `/api/ps` can report `unverified` when the model remains listed (evidence limitation).
 - KI-004: streaming reasoning live path not exercised by baseline `qwen2.5:7b`; covered deterministically.
-- S5.1 remains pending external review (no self-approval); S6 not started.
+- S5.2 remains pending external review (no self-approval); S6 not started.

@@ -374,6 +374,47 @@ public sealed class SqliteConversationStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task RestoredConversation_CannotRecoverAnotherInstanceLiveTurn()
+    {
+        using var store = CreateStore();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var provider = new FakeStreamingProvider(streamEntered: entered, streamRelease: release);
+        using var owner = await ChatConversation.CreateAsync(provider, store);
+
+        var sendTask = owner.SendAsync("live turn");
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        using var restored = await ChatConversation.RestoreAsync(provider, store, owner.ConversationId!.Value);
+
+        await Assert.ThrowsAsync<ConversationConflictException>(() => restored.RecoverAsync());
+
+        release.TrySetResult();
+        var result = await sendTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(ConversationTurnOutcome.Completed, result.Outcome);
+    }
+
+    [Fact]
+    public async Task DisposalAfterAdmissionCancelsPublishedTurnAndRejectsNextOperation()
+    {
+        using var store = CreateStore();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var provider = new FakeStreamingProvider(streamEntered: entered, streamRelease: release);
+        var conversation = await ChatConversation.CreateAsync(provider, store);
+
+        var sendTask = conversation.SendAsync("dispose me");
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        conversation.Dispose();
+
+        var result = await sendTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(ConversationTurnOutcome.Cancelled, result.Outcome);
+        Assert.Throws<ObjectDisposedException>(() => conversation.StreamAsync("rejected"));
+
+        var persisted = Assert.Single((await store.GetConversationAsync(conversation.ConversationId!.Value)).Turns);
+        Assert.Equal(ConversationTurnOutcome.Cancelled, persisted.Outcome);
+    }
+
+    [Fact]
     public async Task PersistentConversation_SyncResetIsRejected()
     {
         using var store = CreateStore();
@@ -487,6 +528,29 @@ public sealed class SqliteConversationStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task EarlyAbandonment_DualPersistenceFailureExposesFaultAndAllowsRecovery()
+    {
+        using var store = CreateStore();
+        using var provider = new FakeStreamingProvider();
+        using var failingStore = new FailingFinalizeAndRecoverOnceStore(store);
+        using var conversation = await ChatConversation.CreateAsync(provider, failingStore);
+
+        var enumerator = conversation.StreamAsync("abandoned").GetAsyncEnumerator();
+        Assert.True(await enumerator.MoveNextAsync());
+
+        await enumerator.DisposeAsync();
+
+        Assert.Equal(ConversationState.PersistenceFaulted, conversation.State);
+        Assert.False(string.IsNullOrWhiteSpace(conversation.PersistenceError));
+        await conversation.RecoverAsync();
+        Assert.Equal(ConversationState.Idle, conversation.State);
+
+        var recovered = Assert.Single((await store.GetConversationAsync(conversation.ConversationId!.Value)).Turns);
+        Assert.Equal(ConversationTurnOutcome.Interrupted, recovered.Outcome);
+        Assert.Null(recovered.AssistantMessage);
+    }
+
+    [Fact]
     public async Task PersistentConversation_CancelDuringFinalization_KeepsCommittedTurnConsistent()
     {
         using var store = CreateStore();
@@ -514,7 +578,7 @@ public sealed class SqliteConversationStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task PersistentConversation_ResetDuringFinalization_DoesNotReportCommittedTurn()
+    public async Task PersistentConversation_ResetAfterFinalizationDoesNotDowngradeCommittedResult()
     {
         using var store = CreateStore();
         using var provider = new FakeStreamingProvider();
@@ -530,8 +594,8 @@ public sealed class SqliteConversationStoreTests : IDisposable
         var result = await sendTask.WaitAsync(TimeSpan.FromSeconds(5));
         await resetTask.WaitAsync(TimeSpan.FromSeconds(5));
 
-        Assert.Equal(ConversationTurnOutcome.Cancelled, result.Outcome);
-        Assert.False(result.IsCommitted);
+        Assert.Equal(ConversationTurnOutcome.Completed, result.Outcome);
+        Assert.True(result.IsCommitted);
         Assert.Empty(conversation.History);
         Assert.Empty((await store.GetConversationAsync(conversation.ConversationId!.Value)).Turns);
     }
@@ -801,23 +865,26 @@ public sealed class SqliteConversationStoreTests : IDisposable
         public virtual Task<ConversationRecord> RecoverActiveTurnAsync(
             Guid conversationId,
             long expectedRevision,
-            CancellationToken cancellationToken = default)
-            => Inner.RecoverActiveTurnAsync(conversationId, expectedRevision, cancellationToken);
+            CancellationToken cancellationToken = default,
+            Guid? ownerId = null)
+            => Inner.RecoverActiveTurnAsync(conversationId, expectedRevision, cancellationToken, ownerId);
 
         public virtual Task<ConversationTurnRecord> BeginTurnAsync(
             Guid conversationId,
             string userMessage,
             long expectedRevision,
-            CancellationToken cancellationToken = default)
-            => Inner.BeginTurnAsync(conversationId, userMessage, expectedRevision, cancellationToken);
+            CancellationToken cancellationToken = default,
+            Guid? ownerId = null)
+            => Inner.BeginTurnAsync(conversationId, userMessage, expectedRevision, cancellationToken, ownerId);
 
         public virtual Task<ConversationTurnRecord> FinalizeTurnAsync(
             Guid conversationId,
             Guid turnId,
             long expectedRevision,
             ConversationTurnResult result,
-            CancellationToken cancellationToken = default)
-            => Inner.FinalizeTurnAsync(conversationId, turnId, expectedRevision, result, cancellationToken);
+            CancellationToken cancellationToken = default,
+            Guid? ownerId = null)
+            => Inner.FinalizeTurnAsync(conversationId, turnId, expectedRevision, result, cancellationToken, ownerId);
 
         public void Dispose()
         {
@@ -835,7 +902,8 @@ public sealed class SqliteConversationStoreTests : IDisposable
             Guid conversationId,
             string userMessage,
             long expectedRevision,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            Guid? ownerId = null)
             => throw new ConversationStoreException("Injected begin failure.");
     }
 
@@ -853,14 +921,56 @@ public sealed class SqliteConversationStoreTests : IDisposable
             Guid turnId,
             long expectedRevision,
             ConversationTurnResult result,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            Guid? ownerId = null)
         {
             if (Interlocked.Exchange(ref _failuresRemaining, 0) == 1)
             {
                 throw new ConversationStoreException("Injected finalization failure.");
             }
 
-            return base.FinalizeTurnAsync(conversationId, turnId, expectedRevision, result, cancellationToken);
+            return base.FinalizeTurnAsync(conversationId, turnId, expectedRevision, result, cancellationToken, ownerId);
+        }
+    }
+
+    private sealed class FailingFinalizeAndRecoverOnceStore : DelegatingStore
+    {
+        private int _finalizeFailuresRemaining = 1;
+        private int _recoverFailuresRemaining = 1;
+
+        public FailingFinalizeAndRecoverOnceStore(IConversationStore inner)
+            : base(inner)
+        {
+        }
+
+        public override Task<ConversationTurnRecord> FinalizeTurnAsync(
+            Guid conversationId,
+            Guid turnId,
+            long expectedRevision,
+            ConversationTurnResult result,
+            CancellationToken cancellationToken = default,
+            Guid? ownerId = null)
+        {
+            if (Interlocked.Exchange(ref _finalizeFailuresRemaining, 0) == 1)
+            {
+                throw new ConversationStoreException("Injected abandonment finalization failure.");
+            }
+
+            return base.FinalizeTurnAsync(conversationId, turnId, expectedRevision, result, cancellationToken, ownerId);
+        }
+
+        public override Task<ConversationRecord> RecoverActiveTurnAsync(
+            Guid conversationId,
+            long expectedRevision,
+            CancellationToken cancellationToken = default,
+            Guid? ownerId = null)
+        {
+            if (Interlocked.Exchange(ref _recoverFailuresRemaining, 0) == 1)
+            {
+                throw new ConversationStoreException("Injected abandonment recovery failure.");
+            }
+
+            return base.RecoverActiveTurnAsync(conversationId, expectedRevision, cancellationToken, ownerId);
         }
     }
 
@@ -883,22 +993,30 @@ public sealed class SqliteConversationStoreTests : IDisposable
             Guid turnId,
             long expectedRevision,
             ConversationTurnResult result,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            Guid? ownerId = null)
         {
             _entered.TrySetResult();
             await _release.Task.WaitAsync(cancellationToken);
-            return await base.FinalizeTurnAsync(conversationId, turnId, expectedRevision, result, cancellationToken);
+            return await base.FinalizeTurnAsync(conversationId, turnId, expectedRevision, result, cancellationToken, ownerId);
         }
     }
 
     private sealed class FakeStreamingProvider : IStreamingChatProvider, IDisposable
     {
         private readonly bool _cancelled;
+        private readonly TaskCompletionSource? _streamEntered;
+        private readonly TaskCompletionSource? _streamRelease;
         private int _requestCount;
 
-        public FakeStreamingProvider(bool cancelled = false)
+        public FakeStreamingProvider(
+            bool cancelled = false,
+            TaskCompletionSource? streamEntered = null,
+            TaskCompletionSource? streamRelease = null)
         {
             _cancelled = cancelled;
+            _streamEntered = streamEntered;
+            _streamRelease = streamRelease;
         }
 
         public string ProviderId => "fake";
@@ -947,6 +1065,12 @@ public sealed class SqliteConversationStoreTests : IDisposable
             }
 
             yield return new ChatStreamDelta { Content = "answer" };
+            if (_streamEntered is not null && _streamRelease is not null)
+            {
+                _streamEntered.TrySetResult();
+                await _streamRelease.Task.WaitAsync(cancellationToken);
+            }
+
             yield return new ChatStreamCompleted
             {
                 Model = "fake-model",

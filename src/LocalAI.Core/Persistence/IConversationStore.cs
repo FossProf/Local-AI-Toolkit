@@ -34,18 +34,21 @@ public interface IConversationStore
     Task<ConversationRecord> RecoverActiveTurnAsync(
         Guid conversationId,
         long expectedRevision,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        Guid? ownerId = null);
 
     Task<ConversationTurnRecord> BeginTurnAsync(
         Guid conversationId,
         string userMessage,
         long expectedRevision,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        Guid? ownerId = null);
 
     Task<ConversationTurnRecord> FinalizeTurnAsync(
         Guid conversationId,
         Guid turnId,
         long expectedRevision,
         ConversationTurnResult result,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        Guid? ownerId = null);
 }

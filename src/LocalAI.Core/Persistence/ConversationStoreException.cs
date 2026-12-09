@@ -51,3 +51,16 @@ public sealed class ConversationOwnershipException : ConversationStoreException
     {
     }
 }
+
+public sealed class ConversationPersistenceException : ConversationStoreException
+{
+    public ConversationPersistenceException(string message, Exception finalizationFailure, Exception recoveryFailure)
+        : base(message, new AggregateException(finalizationFailure, recoveryFailure))
+    {
+        FinalizationFailure = finalizationFailure;
+        RecoveryFailure = recoveryFailure;
+    }
+
+    public Exception FinalizationFailure { get; }
+    public Exception RecoveryFailure { get; }
+}

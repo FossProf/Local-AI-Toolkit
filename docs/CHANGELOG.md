@@ -14,6 +14,18 @@
 - Live S5.1 isolation/deletion check (actual, 2026-12-09, `qwen2.5:7b`, temporary SQLite DB): A prompt `Reply with the marker ALPHA-ISOLATED and no other marker.` produced `ALPHA-ISOLATED` (Completed, qwen2.5:7b, usage 34/6/40 prompt/completion/total); B prompt `Reply with the marker BETA-ISOLATED and no other marker.` produced `BETA-ISOLATED` (Completed, qwen2.5:7b, usage 35/6/41). Persisted titles/model/system metadata round-tripped; histories did not cross-contaminate; deleting B left A and made B not found. Existing S5 live evidence remains retained. No new model/full benchmark/Ollama stop.
 - S5.1 remains pending external review; S6 was not started.
 
+### Fixed (S5.2 - Final persistence consistency corrections; pending external review)
+- Added per-conversation turn-owner admission so a restored instance sharing a store cannot recover or finalize another instance's live inference; owner release/restart remains the explicit abandonment boundary.
+- Serialized begin/finalize/reset/delete/recovery mutations within the exclusive store owner, making active-turn checks and mutations atomic.
+- Made successful database finalization authoritative: later reset/cancel cannot retroactively downgrade its result. Reset is a separate operation that waits for turn idle and then commits its own history clear.
+- Added explicit `PersistenceFaulted` state and `PersistenceError` after both abandonment finalization and recovery fail; preserved evidence remains recoverable through `RecoverAsync`.
+- Closed the disposal admission race by publishing the active CTS under the lifecycle admission lock; retained deferred resource disposal and post-dispose rejection.
+
+### Verification (S5.2)
+- Targeted storage regressions pass, including restore-during-live-inference ownership, authoritative reset/finalization, dual abandonment failure/recovery, disposal-after-admission, and serialized mutation behavior.
+- Full deterministic Release suite: PASS, 160 passed / 0 failed (Core 35, Ollama 82, Benchmarks 15, Storage 28). Debug and Release solution builds: PASS, 0 errors; analyzer/style warnings remain.
+- Existing S5/S5.1 live evidence retained; no new live inference, model installation, or benchmark rerun. S4.1 inspection evidence remains explicitly unavailable beyond the existing recorded entry.
+
 ### Added (S5 - Conversation persistence)
 - Core persistence contracts: `IConversationStore`, `CreateConversationRequest`, `ConversationSummary`, `ConversationRecord`, `ConversationTurnRecord`, `ConversationStoreException`, `ConversationNotFoundException`, `ConversationConflictException`.
 - `ConversationTurnOutcome.Interrupted` and `PersistenceFailed`.
