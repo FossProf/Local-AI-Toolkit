@@ -369,6 +369,7 @@ public sealed class ChatConversation : IDisposable
     public void Dispose()
     {
         CancellationTokenSource? active;
+        var releaseOwner = false;
         var disposePersistenceGate = false;
 
         lock (_lifecycleGate)
@@ -389,9 +390,15 @@ public sealed class ChatConversation : IDisposable
         lock (_gate)
         {
             active = _activeTurnCts;
+            releaseOwner = active is null && _state == ConversationState.PersistenceFaulted;
         }
 
         CancelSource(active);
+
+        if (releaseOwner && _store is IConversationOwnerRelease ownerRelease && _conversationId is Guid conversationId)
+        {
+            ownerRelease.ReleaseConversationOwner(conversationId, _ownerId);
+        }
 
         if (disposePersistenceGate)
         {

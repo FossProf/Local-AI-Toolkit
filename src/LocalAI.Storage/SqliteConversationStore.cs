@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace LocalAI.Storage;
 
-public sealed class SqliteConversationStore : IConversationStore, IAiProfileStore, IDisposable
+public sealed class SqliteConversationStore : IConversationStore, IAiProfileStore, IConversationOwnerRelease, IDisposable
 {
     private const string DefaultTitle = "New conversation";
     private const int MaxTitleLength = 200;
@@ -312,6 +312,7 @@ public sealed class SqliteConversationStore : IConversationStore, IAiProfileStor
         var activeTurn = conversation.Turns.SingleOrDefault(turn => turn.CompletedAtUtc is null);
         if (activeTurn is null)
         {
+            _turnOwners.Remove(conversationId);
             return MapConversation(conversation);
         }
 
@@ -932,6 +933,14 @@ public sealed class SqliteConversationStore : IConversationStore, IAiProfileStor
         {
             throw new ConversationConflictException(
                 $"Conversation '{conversationId}' has an active turn owned by another conversation instance.");
+        }
+    }
+
+    public void ReleaseConversationOwner(Guid conversationId, Guid ownerId)
+    {
+        if (_turnOwners.TryGetValue(conversationId, out var currentOwner) && currentOwner == ownerId)
+        {
+            _turnOwners.Remove(conversationId);
         }
     }
 

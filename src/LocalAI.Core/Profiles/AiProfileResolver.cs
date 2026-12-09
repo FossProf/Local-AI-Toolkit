@@ -14,6 +14,10 @@ public static class AiProfileResolver
         var profileOptions = profile.Options;
         var overrideOptions = overrides.Options;
 
+        var defaultOptions = defaults is null
+            ? null
+            : defaults.Options ?? throw new ArgumentException("Host profile resolution options are required.", nameof(defaults));
+
         var options = new ChatRequestOptions
         {
             Temperature = overrideOptions?.Temperature ?? profileOptions.Temperature,
@@ -25,14 +29,16 @@ public static class AiProfileResolver
         {
             options = new ChatRequestOptions
             {
-                Temperature = options.Temperature ?? defaults.Options.Temperature,
-                ContextWindow = options.ContextWindow ?? defaults.Options.ContextWindow,
-                MaxOutputTokens = options.MaxOutputTokens ?? defaults.Options.MaxOutputTokens,
-                KeepAlive = options.KeepAlive ?? defaults.Options.KeepAlive
+                Temperature = options.Temperature ?? defaultOptions!.Temperature,
+                ContextWindow = options.ContextWindow ?? defaultOptions.ContextWindow,
+                MaxOutputTokens = options.MaxOutputTokens ?? defaultOptions.MaxOutputTokens,
+                KeepAlive = options.KeepAlive ?? defaultOptions.KeepAlive
             };
         }
         Validate(options);
-        var model = NormalizeModel(overrides.Model ?? profile.Model ?? defaults?.Model);
+        var model = NormalizeModel(overrides.Model)
+            ?? NormalizeModel(profile.Model)
+            ?? NormalizeModel(defaults?.Model);
         if (defaults is not null
             && (model is null
                 || options.Temperature is null

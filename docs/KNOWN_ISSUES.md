@@ -39,3 +39,9 @@
 - **Resolved:** 2026-12-09 (S6.2)
 - **Description:** Un-elevated solution builds failed with `MSB4184` while `ToolLocationHelper.GetPlatformSDKDisplayName(Windows, 7.0)` accessed `C:\Users\AnthonyWintergerst\AppData\Local\Microsoft SDKs`.
 - **Resolution:** Approved elevated execution completed restore and Debug/Release solution builds successfully. No filesystem permissions, security controls, or SDK targets were changed.
+
+## KI-007 - WPF manual/live verification pending
+- **Observed:** 2026-12-09 (S7)
+- **Severity:** Medium (evidence limitation)
+- **Description:** Automated ViewModel coverage does not establish desktop rendering, Ollama availability, or end-to-end WPF behavior. The Release executable was attempted directly and through Computer Use, but no targetable WPF window appeared, so the interactive checks could not run.
+- **Impact:** S7 remains pending external review until developer and user manual checks are recorded. No GUI result is inferred from builds or unit tests.

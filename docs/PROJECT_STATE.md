@@ -1,8 +1,8 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S6.2 - Complete UI readiness gate
-- **Status:** Implemented (pending external review; S6.2 is not self-accepted)
+- **Slice:** S7 - Functional reusable WPF chat interface
+- **Status:** Implemented (pending external review; S7 is not self-accepted)
 
 ## S0/S0.1/S1/S2 status
 - S0/S0.1: **Externally accepted** (2026-12-07). KI-002 resolved via user-confirmed desktop verification.
@@ -27,6 +27,8 @@
 - S6: Provider-independent `AiProfile` contracts and resolution, SQLite CRUD/duplication/default/import/export with revision checks and a filtered unique default index, non-destructive migration, generic built-in default profile, and persistent/in-memory conversation construction from immutable resolved profile snapshots. No UI or agent behavior is included.
 - S6.1: Profile validation rejects non-finite values and malformed imports, normalizes blank models, supports explicit host-supplied provider defaults for immutable persistent snapshots, atomic import-as-copy, normalized persisted import results, and default-timestamp updates. No functional UI is included.
 - S6.2: Corrects model/default precedence and rejects incomplete persistent snapshots; verifies populated S5 migration preservation; completes persistence fault/recovery and mutation coverage; hardens import commit readback; and resolves KI-006 through approved execution. No functional UI is included.
+- S7 Phase A: normalized model fallback now follows override → profile → host default with explicit null host-option rejection; disposed idle faulted conversations release only their owner marker; focused resolver and existing persistence regressions remain green.
+- S7 Phase B: `LocalAI.Chat.Wpf.ChatControl` and `ChatViewModel` provide host-injected MVVM streaming chat with profile/model display, cancellation, overlap prevention, recovery state, persistent restoration, and lifecycle cleanup. Standalone and SampleHost compose the provider/store/control without UI-side HTTP or EF logic.
 
 ## Baseline (recorded from external review; not production-qualified)
 - Provider/runtime: Ollama 0.40.21, default endpoint http://127.0.0.1:11434 (loopback-only enforced for provider/diagnostics).

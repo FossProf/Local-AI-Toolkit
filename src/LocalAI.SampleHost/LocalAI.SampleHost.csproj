@@ -10,5 +10,6 @@
     <ProjectReference Include="..\LocalAI.Chat.Wpf\LocalAI.Chat.Wpf.csproj" />
     <ProjectReference Include="..\LocalAI.Core\LocalAI.Core.csproj" />
     <ProjectReference Include="..\LocalAI.Providers.Ollama\LocalAI.Providers.Ollama.csproj" />
+    <ProjectReference Include="..\LocalAI.Storage\LocalAI.Storage.csproj" />
   </ItemGroup>
 </Project>

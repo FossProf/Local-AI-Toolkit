@@ -1,14 +1,9 @@
 ﻿<Window x:Class="LocalAI.SampleHost.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:chat="clr-namespace:LocalAI.Chat.Wpf;assembly=LocalAI.Chat.Wpf"
         Title="LocalAI Toolkit — Sample Host"
         Height="450" Width="800"
         WindowStartupLocation="CenterScreen">
-  <Grid Margin="24">
-    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-      <TextBlock Text="LocalAI Toolkit" FontSize="24" FontWeight="SemiBold" HorizontalAlignment="Center" />
-      <TextBlock Text="Sample Host shell (S0 foundation). Independent consumer; no AI features implemented."
-                 Margin="0,12,0,0" TextWrapping="Wrap" HorizontalAlignment="Center" />
-    </StackPanel>
-  </Grid>
+  <Grid><chat:ChatControl x:Name="Chat"/></Grid>
 </Window>

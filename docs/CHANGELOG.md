@@ -320,3 +320,9 @@
 - Server-side Ollama cancellation not claimed beyond client/transport cancellation.
 - Cold unload verification remains best-effort (`/api/ps`) (KI-003).
 - Streaming UI, persistence (S5), profiles, structured output enforcement, tools/agents, remote inference, auto retries/routing, new model installs deferred.
+# S7 - Functional reusable WPF chat interface (pending external review)
+
+- Closed Phase A model-resolution and faulted-owner lifecycle corrections.
+- Replaced the placeholder WPF control with an embeddable MVVM streaming surface.
+- Added cancellation, recovery, profile selection, persistent restoration, state/error display, and host-owned provider/store composition.
+- Added deterministic WPF ViewModel coverage and retained prior persistence/profile regressions.

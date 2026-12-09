@@ -10,12 +10,12 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 180s, health deadline 10s.
 
 ## Current authorized slice
-- **S6.2 - Complete UI readiness gate.**
+- **S7 - Functional reusable WPF chat interface.**
 - **Status:** Implemented; **pending external review** (no self-approval).
-- Scope: provider-independent reusable profiles, SQLite persistence/migration, resolution, JSON import/export, and immutable profile-backed conversation snapshots. No functional UI, agents, tools, structured output, or remote synchronization.
+- Scope: Phase A persistence/model-resolution closure plus a reusable MVVM WPF streaming chat control and host composition. No S8 management UX, agents, tools, structured output, or remote synchronization.
 
 ## Immediate objectives
-1. External review of S6.2 profile/persistence readiness and migration evidence.
+1. External review of S7, including separate Phase A evidence and manual WPF evidence.
 2. Keep `LocalAI.Core` provider/UI/storage-independent; Storage may reference Core only.
 3. Preserve non-streaming `IChatProvider`/benchmark behavior and prior live baseline evidence.
 
@@ -58,8 +58,8 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Profile-backed conversations persist the fully resolved system/model/options plus profile ID/revision as an immutable snapshot. Editing or deleting a profile does not alter an existing conversation. Imports validate atomically, reject overwrite/default changes unless opted in, and support import-as-copy. Existing non-profile creation remains unchanged.
 
 ## Outstanding findings / tech debt
-- S5.2 is externally accepted. S6.2 is implemented and pending external review (no self-approval).
-- S5.2 carry-forward debt is resolved for the UI gate: authoritative finalization remains the commit boundary, history/Idle publication is coordinated, normal finalization faults remain `PersistenceFaulted` until explicit recovery, ownership is released by recovery, reset/finalization mutations are serialized, and abandonment exceptions propagate.
+- S5.2 and S6.2 are externally accepted; S7 is implemented and pending external review (no self-approval).
+- Phase A closes the remaining UI-gate corrections: normalized model fallback and explicit host validation, owner release for disposed idle faulted conversations, authoritative finalization preservation, and focused resolver/persistence regression coverage. Persistence faults remain explicit and require recovery; no persistence failure is suppressed.
 - SQLite files are not encrypted at rest; local machine/account protection is the current boundary.
 - Streaming reasoning separation remains deterministic-only with baseline `qwen2.5:7b` (KI-004).
 - Server-side Ollama cancellation is not claimed/verified beyond client/transport cancellation.
@@ -84,13 +84,16 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - S6 focused verification: profile/storage tests passed 33/33 in Debug.
 - S6 final verification: restore; Debug/Release builds passed with 0 errors; deterministic Release tests passed 165/165 (Core 35, Ollama 82, Benchmarks 15, Storage 33). Live qwen2.5:7b profile check passed: identical prompt produced PROFILE_ALPHA and PROFILE_BETA under distinct synthetic instructions; settings, usage, and restored snapshot metadata are recorded in `docs/TESTING.md`. No model installation or benchmark rerun.
 - S6.2 verification: approved elevated restore and Debug/Release builds passed with 0 errors/0 warnings; deterministic Release tests passed 170/170 (Core 35, Ollama 82, Benchmarks 15, Storage 38). KI-006 was resolved without changing permissions or SDK targets.
+- S7 Phase A verification: exact normalized model fallback and null host-option rejection are covered by 3 Core tests; existing persistence race/recovery tests remain part of the suite. A focused owner-release hook now removes only a disposed idle faulted conversation's in-process owner marker.
+- S7 WPF verification: standalone and SampleHost compose the reusable control and build successfully; dedicated ViewModel tests pass 2/2. Interactive WPF/Ollama verification remains a separately reported manual gate and is not inferred from these results.
+- S7 manual gate: attempted the Release standalone executable directly and through Computer Use on 2026-12-09; it exposed no targetable window. GUI behavior is therefore unavailable evidence, not a pass; KI-007 remains open.
 - S5.1 live isolation/deletion check (actual): `qwen2.5:7b` produced `ALPHA-ISOLATED` and `BETA-ISOLATED` for distinct prompts, with usage 34/6/40 and 35/6/41; metadata round-tripped, histories stayed isolated, deletion left the first conversation and made the second not found. No new model or benchmark rerun.
 - S5.2 targeted deterministic regressions now include live-turn restore/recovery ownership rejection, authoritative reset/finalization, dual abandonment failure/recovery, and disposal-after-admission. Existing S5/S5.1 live evidence is retained; no new live inference was required. S4.1 inspection evidence is explicitly unavailable beyond the existing recorded entry.
 - S5 live `qwen2.5:7b` (actual, 2026-12-09, temp DB/harness not committed): ready health `0.40.21`; two persisted turns completed (`stored`, `ORCHID`); rename persisted; a new store/provider restored the conversation with system + two completed exchanges; a third turn recalled `ORCHID`; an unfinalized turn was recovered as `Interrupted` (not committed); list reported one conversation with four turns. No model installs, no Ollama stop, no benchmark rerun.
 
 ## Deferred functionality
-- Functional MVVM chat (S7), standalone UX (S8), context injection (S9), higher-level headless API (S10), structured output (S11), sample integration (S12), tools/agents/permissions/audit (S13-S17), attachments/dictation (S18), hardening/packaging (S19-S21), FieldNote integration (S22).
+- S8 standalone management UX, context injection (S9), higher-level headless API (S10), structured output (S11), sample management integration (S12), tools/agents/permissions/audit (S13-S17), attachments/dictation (S18), hardening/packaging (S19-S21), FieldNote integration (S22).
 
 ## Next action / acceptance gate
-- External review of S6.2. Do not start S7 until S6.2 is accepted and the next slice is explicitly authorized.
+- External review of S7. Do not start S8 until S7 is accepted and the next slice is explicitly authorized.
 - If a fresh session must continue pre-acceptance work, read this file plus `docs/PROJECT_STATE.md`, `docs/ARCHITECTURE.md` (S5 section), and `docs/TESTING.md` (S5 section).

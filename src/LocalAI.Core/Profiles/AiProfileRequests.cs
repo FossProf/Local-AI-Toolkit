@@ -32,7 +32,7 @@ public sealed record ProfileResolutionOverrides
 public sealed record ProfileResolutionDefaults
 {
     public string? Model { get; init; }
-    public ChatRequestOptions Options { get; init; } = new();
+    public ChatRequestOptions? Options { get; init; } = new();
 }
 
 public sealed record AiProfileImportOptions

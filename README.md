@@ -4,7 +4,7 @@ Reusable, local-first AI toolkit for .NET/WPF applications.
 
 ## Purpose
 - Provide provider-independent core abstractions for local LLM access.
-- Provide an embeddable WPF chat control (future slices).
+- Provide an embeddable WPF chat control with streaming, cancellation, profiles, and persistence.
 - Provide a standalone assistant host and an independent sample host.
 
 ## Prerequisites
@@ -92,7 +92,7 @@ await foreach (var update in conversation.StreamAsync("Reply with exactly: Local
     }
 }
 ```
-Streaming uses `IStreamingChatProvider` (`IAsyncEnumerable`); non-streaming `IChatProvider` is unchanged. Provider streams hold the per-instance admission gate until enumeration ends or is disposed; method and enumerator cancellation tokens combine. Conversation history commits the user message at submission start and the assistant message only on completed generation after provider cleanup and a version/cancellation commit check; `Reset()` clears history, `Cancel()` cancels only the active turn without clearing history, and late resets/cancels invalidate completion. Overlapping submissions throw `InvalidOperationException`. Client metrics include total elapsed and time-to-first content/reasoning (fragment-level, not token-level). WPF chat UI remains a future slice.
+Streaming uses `IStreamingChatProvider` (`IAsyncEnumerable`); non-streaming `IChatProvider` is unchanged. The reusable `LocalAI.Chat.Wpf.ChatControl` is MVVM-based and host-composed: it displays history, streams assistant content, separates reasoning, supports cancellation/recovery/profile selection, and restores persistent conversations. Standalone and SampleHost use SQLite and Ollama at the host boundary. The development host supplies `qwen2.5:7b`, temperature 0.1, context 4096, keep-alive 15m, and an explicit 2048-token output default.
 
 ## S5 local SQLite persistence
 ```csharp

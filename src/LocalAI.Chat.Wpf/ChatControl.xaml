@@ -5,10 +5,36 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d"
              d:DesignHeight="200" d:DesignWidth="400">
-  <Border Padding="16">
-    <TextBlock Text="LocalAI Chat (not implemented)"
-               HorizontalAlignment="Center"
-               VerticalAlignment="Center"
-               FontSize="14" />
-  </Border>
+  <Grid Margin="12">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <DockPanel Grid.Row="0" Margin="0,0,0,8">
+      <TextBlock Text="Profile:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+      <ComboBox Width="180" ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile}" DisplayMemberPath="Name"/>
+      <TextBlock Text="  Model: " VerticalAlignment="Center"/>
+      <TextBlock Text="{Binding SelectedModel}" VerticalAlignment="Center"/>
+      <TextBlock Text="  ({Binding State})" VerticalAlignment="Center" Margin="8,0,0,0"/>
+    </DockPanel>
+    <ScrollViewer x:Name="HistoryScroller" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+      <ItemsControl ItemsSource="{Binding Messages}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <Border Padding="10" Margin="0,0,0,8" CornerRadius="6" Background="#EEF2F6">
+              <DockPanel>
+                <Button Content="Copy" DockPanel.Dock="Right" Click="CopyMessage" Margin="8,0,0,0"/>
+                <TextBox Text="{Binding Content}" IsReadOnly="True" BorderThickness="0" Background="Transparent" TextWrapping="Wrap" AcceptsReturn="True"/>
+              </DockPanel>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+    <TextBox Grid.Row="2" MinHeight="70" Margin="0,8,0,8" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Text="{Binding InputText, UpdateSourceTrigger=PropertyChanged}"/>
+    <DockPanel Grid.Row="3">
+      <Button Content="New" Click="NewConversation" Width="70" Margin="0,0,6,0"/>
+      <Button Content="Cancel" Command="{Binding CancelCommand}" Width="70" Margin="0,0,6,0"/>
+      <Button Content="Recover" Command="{Binding RecoverCommand}" Width="75" Margin="0,0,6,0"/>
+      <Button Content="Send" Command="{Binding SendCommand}" Width="70" HorizontalAlignment="Right"/>
+    </DockPanel>
+    <TextBlock Grid.Row="4" Text="{Binding ErrorMessage}" Foreground="DarkRed" TextWrapping="Wrap" Margin="0,8,0,0"/>
+  </Grid>
 </UserControl>
