@@ -2,6 +2,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -21,6 +22,7 @@ public sealed class OllamaChatProvider : IStreamingChatProvider
     private int _disposed;
     private int _activeOperations;
     private bool _resourcesDisposed;
+    private bool _cancellationCompleted;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
@@ -70,6 +72,8 @@ public sealed class OllamaChatProvider : IStreamingChatProvider
     public string ProviderId => "ollama";
 
     internal int ActiveOperationCount => Volatile.Read(ref _activeOperations);
+
+    internal CancellationToken DisposalToken => _disposeCts.Token;
 
     internal bool ResourcesDisposed
     {
@@ -213,7 +217,7 @@ public sealed class OllamaChatProvider : IStreamingChatProvider
         return StreamCoreAsync(request, model, cancellationToken);
     }
 
-    private async IAsyncEnumerable<ChatStreamEvent> StreamCoreAsync(ChatRequest request, string model, CancellationToken cancellationToken)
+    private async IAsyncEnumerable<ChatStreamEvent> StreamCoreAsync(ChatRequest request, string model, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var correlationId = Guid.NewGuid().ToString("N");
         const string operation = "chat-stream";
@@ -1253,7 +1257,7 @@ public sealed class OllamaChatProvider : IStreamingChatProvider
         lock (_lifecycleLock)
         {
             _activeOperations--;
-            if (_disposed == 1 && _activeOperations <= 0 && !_resourcesDisposed)
+            if (_disposed == 1 && _activeOperations <= 0 && _cancellationCompleted && !_resourcesDisposed)
             {
                 _resourcesDisposed = true;
                 disposeResources = true;
@@ -1365,20 +1369,27 @@ public sealed class OllamaChatProvider : IStreamingChatProvider
         catch (ObjectDisposedException)
         {
         }
-
-        bool disposeResources = false;
-        lock (_lifecycleLock)
+        catch (AggregateException)
         {
-            if (_activeOperations == 0 && !_resourcesDisposed)
-            {
-                _resourcesDisposed = true;
-                disposeResources = true;
-            }
+            // Cancellation callbacks must not prevent resource cleanup.
         }
-
-        if (disposeResources)
+        finally
         {
-            DisposeResources();
+            bool disposeResources = false;
+            lock (_lifecycleLock)
+            {
+                _cancellationCompleted = true;
+                if (_activeOperations <= 0 && !_resourcesDisposed)
+                {
+                    _resourcesDisposed = true;
+                    disposeResources = true;
+                }
+            }
+
+            if (disposeResources)
+            {
+                DisposeResources();
+            }
         }
     }
 

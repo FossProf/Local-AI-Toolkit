@@ -92,7 +92,7 @@ await foreach (var update in conversation.StreamAsync("Reply with exactly: Local
     }
 }
 ```
-Streaming uses `IStreamingChatProvider` (`IAsyncEnumerable`); non-streaming `IChatProvider` is unchanged. Provider streams hold the per-instance admission gate until enumeration ends or is disposed. Conversation history commits the user message at submission start and the assistant message only on completed generation; `Reset()` clears history and cancels an active turn. Overlapping submissions throw `InvalidOperationException`. Client metrics include total elapsed and time-to-first content/reasoning (fragment-level, not token-level). WPF chat UI and persistence remain future slices.
+Streaming uses `IStreamingChatProvider` (`IAsyncEnumerable`); non-streaming `IChatProvider` is unchanged. Provider streams hold the per-instance admission gate until enumeration ends or is disposed; method and enumerator cancellation tokens combine. Conversation history commits the user message at submission start and the assistant message only on completed generation after provider cleanup and a version/cancellation commit check; `Reset()` clears history, `Cancel()` cancels only the active turn without clearing history, and late resets/cancels invalidate completion. Overlapping submissions throw `InvalidOperationException`. Client metrics include total elapsed and time-to-first content/reasoning (fragment-level, not token-level). WPF chat UI and persistence remain future slices.
 
 ## S2 benchmark harness (CLI)
 
@@ -127,4 +127,4 @@ S3 notes: provider config is validated before execution; inference/health deadli
 - [Changelog](docs/CHANGELOG.md)
 
 ## Status
-S0-S3.1 externally accepted baseline (S2.x benchmark evidence preserved). S4 reusable headless streaming + in-memory conversation implemented (pending external review): provider-independent `IAsyncEnumerable` streaming, admission lifecycle, and conversation history/metrics. No functional chat UI, persistence, profiles, agents/tools, or production qualification yet.
+S0-S3.1 externally accepted baseline (S2.x benchmark evidence preserved). S4 conditionally accepted; S4.1 streaming/conversation integrity corrections implemented (pending external review): provider-independent `IAsyncEnumerable` streaming, admission lifecycle, deterministic commit/cancellation semantics, and conversation history/metrics. No functional chat UI, persistence, profiles, agents/tools, or production qualification yet.

@@ -210,8 +210,39 @@
 - Live baseline model (`qwen2.5:7b`) did not exercise the reasoning-delta path; covered by deterministic fake-provider tests (KI-004).
 
 ### Known issues / deferred
-- S4 pending external review (no self-approval); S5 not started.
+- S4 conditionally accepted; S4.1 review corrections implemented and pending external review (no self-approval); S5 not started.
 - Streaming reasoning live path unverified with baseline model (KI-004).
+- Server-side Ollama cancellation not claimed beyond client/transport cancellation.
+- Cold unload verification remains best-effort (`/api/ps`) (KI-003).
+- Streaming UI, persistence (S5), profiles, structured output enforcement, tools/agents, remote inference, auto retries/routing, new model installs deferred.
+
+## [Unreleased] - S4.1
+
+### Fixed (S4.1 - S4 review corrections R01-R06)
+- R01: Added `[EnumeratorCancellation]` to provider/conversation async iterators; method tokens and `GetAsyncEnumerator`/`WithCancellation` tokens combine, with caller cancellation precedence.
+- R02: Conversation disposes the provider enumerator and classifies cleanup failures before finalizing state; cleanup failure downgrades successful outcomes and prevents an assistant commit, restores idle state, and allows a subsequent turn.
+- R03: Provider enumeration resources are released and provider errors captured before conversation finalization and terminal publication; consumers stopping at the terminal do not trigger duplicate disposal/terminal results.
+- R04: Commit is decided once under the conversation lock using turn version and turn cancellation; late `Reset()`/`Cancel()` invalidates completion as `Cancelled` without committing.
+- R05: Added public `ChatConversation.Cancel()` (cancels only the active turn, preserves history, safe/idempotent when idle); no UI dependency.
+- Lifecycle regression: `OllamaChatProvider.Dispose()` now cancels owned work and waits for cancellation signaling to complete before disposing the owned CTS/resources; added deterministic regression coverage using the disposal token.
+
+### Added (S4.1)
+- Core conversation tests (`ConversationS41Tests`): R01 enumeration/combined cancellation, R02 cleanup-failure classification/recovery, R03 terminal ordering/early disposal, R04 reset/cancel boundary, R05 cancel semantics.
+- Ollama tests (`OllamaChatProviderS41Tests`): enumeration-token cancellation, combined tokens, pre-canceled caller precedence over deadline, and owned-CTS disposal regression.
+- Decision D-028.
+
+### Verification (S4.1)
+- Restore: PASS (`dotnet restore LocalAI.Toolkit.sln`, local .NET 10 SDK 10.0.100).
+- Build: PASS Debug/Release (`dotnet build -c Debug --no-restore`; `-c Release --no-restore`), 0 errors (pre-existing analyzer warnings remain).
+- Tests (deterministic, Release, `--filter "Category!=Live"`): PASS 132/0
+  - `LocalAI.Core.Tests`: 35 passed
+  - `LocalAI.Providers.Ollama.Tests`: 82 passed
+  - `LocalAI.Benchmarks.Tests`: 15 passed
+- Live `qwen2.5:7b` R06 inspection-summary (actual, 2026-12-09, local Ollama, temp harness not committed): health ready (version `0.40.21`, model available); streaming completed/committed (`finish=stop`; promptTokens=134, completionTokens=45; first-content 24393ms / total 35854ms; load 13041ms). Output included 3 bullets with Reason, Observations, Result, Breaker 12, and "Further electrical evaluation is needed before repair"; no dates or code-compliance claim observed. Manual review limitation remains for observation-vs-conclusion/completeness; reasoning not exercised (KI-004). No model installs, no Ollama stop, no full benchmark rerun.
+
+### Known issues / deferred (S4.1)
+- S4.1 pending external review (no self-approval); S5 not started.
+- Streaming reasoning live path still unverified with baseline model (KI-004).
 - Server-side Ollama cancellation not claimed beyond client/transport cancellation.
 - Cold unload verification remains best-effort (`/api/ps`) (KI-003).
 - Streaming UI, persistence (S5), profiles, structured output enforcement, tools/agents, remote inference, auto retries/routing, new model installs deferred.

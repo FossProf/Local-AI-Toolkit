@@ -21,8 +21,8 @@
 - **Resolution/mitigation:** Keep per-measured-run residency observation and observed-state-separated aggregates (S2.2). Do not claim verified-cold without explicit evidence.
 
 ## KI-004 - Streaming reasoning live path not exercised by baseline model (limitation)
-- **Observed:** 2026-12-08 (S4)
+- **Observed:** 2026-12-08 (S4); re-observed 2026-12-09 (S4.1)
 - **Severity:** Low (evidence limitation)
-- **Description:** S4 live verification used the baseline `qwen2.5:7b`, which did not emit reasoning/thinking stream fragments. The reasoning-delta path (`ChatStreamDelta.Reasoning` -> `ConversationDelta.Reasoning`, time-to-first reasoning) is covered by deterministic fake-provider/Ollama record tests but was not observed live.
+- **Description:** S4/S4.1 live verification used the baseline `qwen2.5:7b`, which did not emit reasoning/thinking stream fragments. The reasoning-delta path (`ChatStreamDelta.Reasoning` -> `ConversationDelta.Reasoning`, time-to-first reasoning) is covered by deterministic fake-provider/Ollama record tests but was not observed live.
 - **Impact:** Live evidence does not confirm reasoning separation with a reasoning-capable model.
 - **Resolution/mitigation:** Optionally verify with a reasoning-capable installed model in a later authorized slice; keep the deterministic coverage as the primary evidence. Server-side Ollama cancellation is likewise not claimed beyond client/transport cancellation.

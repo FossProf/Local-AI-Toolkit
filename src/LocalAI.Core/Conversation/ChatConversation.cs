@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using LocalAI.Core.Abstractions;
 using LocalAI.Core.Models;
@@ -70,13 +71,18 @@ public sealed class ChatConversation
             active = _activeTurnCts;
         }
 
-        try
+        CancelSource(active);
+    }
+
+    public void Cancel()
+    {
+        CancellationTokenSource? active;
+        lock (_gate)
         {
-            active?.Cancel();
+            active = _activeTurnCts;
         }
-        catch (ObjectDisposedException)
-        {
-        }
+
+        CancelSource(active);
     }
 
     public async Task<ConversationTurnResult> SendAsync(string userInput, CancellationToken cancellationToken = default)
@@ -99,7 +105,9 @@ public sealed class ChatConversation
         return StreamCoreAsync(userInput, cancellationToken);
     }
 
-    private async IAsyncEnumerable<ConversationStreamUpdate> StreamCoreAsync(string userInput, CancellationToken cancellationToken)
+    private async IAsyncEnumerable<ConversationStreamUpdate> StreamCoreAsync(
+        string userInput,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         CancellationTokenSource turnCts;
         long version;
@@ -140,6 +148,8 @@ public sealed class ChatConversation
         var outcome = ConversationTurnOutcome.ProviderError;
 
         IAsyncEnumerator<ChatStreamEvent>? enumerator = null;
+        var finalized = false;
+
         try
         {
             try
@@ -243,19 +253,50 @@ public sealed class ChatConversation
                 }
             }
 
-            var elapsed = sw.Elapsed;
-            ChatMessage? committed = null;
-            if (outcome == ConversationTurnOutcome.Completed && completionStatus == ChatCompletionStatus.Completed)
+            // Release provider enumeration resources before finalizing state and publishing the terminal result.
+            if (enumerator is not null)
             {
-                lock (_gate)
+                Exception? cleanupError = null;
+                try
                 {
-                    if (version == _turnVersion)
-                    {
-                        committed = ChatMessage.Assistant(content.ToString());
-                        _history.Add(committed);
-                    }
+                    await enumerator.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    cleanupError = ex;
+                }
+
+                enumerator = null;
+
+                if (cleanupError is not null)
+                {
+                    ApplyCleanupFailure(cleanupError, ref outcome, ref errorCategory, ref errorMessage);
                 }
             }
+
+            var elapsed = sw.Elapsed;
+
+            ChatMessage? committed = null;
+            lock (_gate)
+            {
+                if (version != _turnVersion || turnCts.IsCancellationRequested)
+                {
+                    if (outcome is ConversationTurnOutcome.Completed
+                        or ConversationTurnOutcome.LengthLimited
+                        or ConversationTurnOutcome.FailedGeneration)
+                    {
+                        outcome = ConversationTurnOutcome.Cancelled;
+                    }
+                }
+                else if (outcome == ConversationTurnOutcome.Completed && completionStatus == ChatCompletionStatus.Completed)
+                {
+                    committed = ChatMessage.Assistant(content.ToString());
+                    _history.Add(committed);
+                }
+            }
+
+            FinalizeTurn(turnCts);
+            finalized = true;
 
             var result = new ConversationTurnResult
             {
@@ -285,21 +326,97 @@ public sealed class ChatConversation
         {
             if (enumerator is not null)
             {
-                await enumerator.DisposeAsync().ConfigureAwait(false);
-            }
-
-            lock (_gate)
-            {
-                if (ReferenceEquals(_activeTurnCts, turnCts))
+                try
                 {
-                    _activeTurnCts = null;
+                    await enumerator.DisposeAsync().ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Best-effort cleanup when enumeration is abandoned before the terminal result.
                 }
 
-                _state = ConversationState.Idle;
+                enumerator = null;
             }
 
+            if (!finalized)
+            {
+                FinalizeTurn(turnCts);
+            }
+        }
+    }
+
+    private void FinalizeTurn(CancellationTokenSource turnCts)
+    {
+        lock (_gate)
+        {
+            if (ReferenceEquals(_activeTurnCts, turnCts))
+            {
+                _activeTurnCts = null;
+            }
+
+            _state = ConversationState.Idle;
+        }
+
+        try
+        {
             turnCts.Dispose();
         }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private static void CancelSource(CancellationTokenSource? source)
+    {
+        try
+        {
+            source?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (AggregateException)
+        {
+            // Cancellation callbacks must not break reset/cancel semantics.
+        }
+    }
+
+    private static void ApplyCleanupFailure(
+        Exception cleanupError,
+        ref ConversationTurnOutcome outcome,
+        ref AiProviderErrorCategory? errorCategory,
+        ref string? errorMessage)
+    {
+        ConversationTurnOutcome cleanupOutcome;
+        AiProviderErrorCategory? cleanupCategory;
+        string cleanupMessage;
+
+        if (cleanupError is AiProviderException providerError)
+        {
+            cleanupOutcome = MapProviderError(providerError);
+            cleanupCategory = providerError.Category;
+            cleanupMessage = providerError.Message;
+        }
+        else if (cleanupError is OperationCanceledException)
+        {
+            cleanupOutcome = ConversationTurnOutcome.Cancelled;
+            cleanupCategory = AiProviderErrorCategory.Cancelled;
+            cleanupMessage = "Provider stream cleanup was cancelled.";
+        }
+        else
+        {
+            cleanupOutcome = ConversationTurnOutcome.ProviderError;
+            cleanupCategory = null;
+            cleanupMessage = $"Provider stream cleanup failed: {cleanupError.Message}";
+        }
+
+        if (outcome is ConversationTurnOutcome.Completed or ConversationTurnOutcome.LengthLimited)
+        {
+            outcome = cleanupOutcome;
+        }
+
+        errorCategory ??= cleanupCategory;
+        errorMessage ??= cleanupMessage;
     }
 
     private static ConversationTurnOutcome MapProviderError(AiProviderException ex)
