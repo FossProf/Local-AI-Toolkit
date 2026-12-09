@@ -938,9 +938,24 @@ public sealed class SqliteConversationStore : IConversationStore, IAiProfileStor
 
     public void ReleaseConversationOwner(Guid conversationId, Guid ownerId)
     {
-        if (_turnOwners.TryGetValue(conversationId, out var currentOwner) && currentOwner == ownerId)
+        try
         {
-            _turnOwners.Remove(conversationId);
+            _mutationGate.Wait();
+            try
+            {
+                if (_turnOwners.TryGetValue(conversationId, out var currentOwner) && currentOwner == ownerId)
+                {
+                    _turnOwners.Remove(conversationId);
+                }
+            }
+            finally
+            {
+                _mutationGate.Release();
+            }
+        }
+        catch (ObjectDisposedException)
+        {
+            // A disposed store has already released its database ownership.
         }
     }
 

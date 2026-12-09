@@ -40,4 +40,17 @@ public partial class ChatControl : UserControl
             viewModel.NewConversationCommand.Execute(null);
         }
     }
+
+    private async void ProfileSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (e.AddedItems.Count == 0 || DataContext is not ChatViewModel viewModel || e.AddedItems[0] is not LocalAI.Core.Profiles.AiProfile profile || Equals(viewModel.SelectedProfile, profile)) return;
+        try
+        {
+            await viewModel.SelectProfileAsync(profile);
+        }
+        catch (Exception ex)
+        {
+            viewModel.ShowError($"Profile could not be applied: {ex.Message}");
+        }
+    }
 }

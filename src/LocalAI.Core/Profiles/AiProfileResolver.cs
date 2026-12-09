@@ -30,9 +30,9 @@ public static class AiProfileResolver
             options = new ChatRequestOptions
             {
                 Temperature = options.Temperature ?? defaultOptions!.Temperature,
-                ContextWindow = options.ContextWindow ?? defaultOptions.ContextWindow,
-                MaxOutputTokens = options.MaxOutputTokens ?? defaultOptions.MaxOutputTokens,
-                KeepAlive = options.KeepAlive ?? defaultOptions.KeepAlive
+                ContextWindow = options.ContextWindow ?? defaultOptions!.ContextWindow,
+                MaxOutputTokens = options.MaxOutputTokens ?? defaultOptions!.MaxOutputTokens,
+                KeepAlive = options.KeepAlive ?? defaultOptions!.KeepAlive
             };
         }
         Validate(options);

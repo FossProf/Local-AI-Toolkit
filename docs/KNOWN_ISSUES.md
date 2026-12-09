@@ -40,8 +40,18 @@
 - **Description:** Un-elevated solution builds failed with `MSB4184` while `ToolLocationHelper.GetPlatformSDKDisplayName(Windows, 7.0)` accessed `C:\Users\AnthonyWintergerst\AppData\Local\Microsoft SDKs`.
 - **Resolution:** Approved elevated execution completed restore and Debug/Release solution builds successfully. No filesystem permissions, security controls, or SDK targets were changed.
 
-## KI-007 - WPF manual/live verification pending
-- **Observed:** 2026-12-09 (S7)
-- **Severity:** Medium (evidence limitation)
-- **Description:** Automated ViewModel coverage does not establish desktop rendering, Ollama availability, or end-to-end WPF behavior. The Release executable was attempted directly and through Computer Use, but no targetable WPF window appeared, so the interactive checks could not run.
-- **Impact:** S7 remains pending external review until developer and user manual checks are recorded. No GUI result is inferred from builds or unit tests.
+## KI-007 - WPF manual/live verification (RESOLVED for developer gate)
+- **Observed:** 2026-12-09 (S7/S7.1)
+- **Resolved:** 2026-12-09 (S7.1 developer verification)
+- **Description:** The initial executable failure was an unhandled `XamlParseException` caused by copied Ollama defaults with zero timeout values. Both hosts now construct complete validated options and expose interactive windows.
+- **Evidence:** Standalone and SampleHost windows were observed. Standalone completed a streaming exact-response check, cancellation showed `Incomplete — cancelled`, and a subsequent request completed. User acceptance remains external review.
+
+## KI-008 - Profile management UI is deferred
+- **Observed:** 2026-12-09 (S7.1)
+- **Severity:** Low (scope)
+- **Description:** S7.1 exposes selection for host-supplied profiles, but profile CRUD/import/export management is outside the reusable control and deferred to S8.
+
+## KI-009 - Unavailable-runtime WPF check not automated
+- **Observed:** 2026-12-09 (S7.1)
+- **Severity:** Low (evidence limitation)
+- **Description:** Provider failure classification remains covered by deterministic tests. The desktop session did not stop the user's Ollama service to force an unavailable-runtime interaction; that check is reported as unavailable rather than passed.

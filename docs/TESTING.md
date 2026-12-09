@@ -31,6 +31,14 @@ Live tests are `[SkippableFact]` and skip when `LOCALAI_RUN_LIVE_TESTS!=1`; defa
 ## Manual runtime verification (S0)
 User-confirmed desktop launch verification completed for both shells (KI-002 resolved).
 
+## S7.1 WPF acceptance verification (2026-12-09)
+- Initial direct launches exited `-532462766` (`0xE0434352`). Startup diagnostics captured a `XamlParseException` wrapping `AiProviderException: InferenceTimeout must be greater than zero`; the host used an incomplete copied options record. Complete explicit Ollama options corrected the failure.
+- Release Standalone and SampleHost were launched in the approved desktop environment and both exposed interactive windows. No startup exception log was produced after correction.
+- Standalone used only `qwen2.5:7b`. Synthetic `Reply with exactly: S7_1_OK` completed with visible exact output; UI showed `Reachable / model Available`, `Completed`, 56 total tokens and 5.6598381s.
+- A synthetic long persistence prompt was cancelled; UI showed `Cancelled` and `Incomplete — cancelled` with partial content. A subsequent `Reply with exactly: S7_1_AFTER_CANCEL` completed with visible exact output, 99 total tokens and 5.7619703s.
+- The first close attempt exposed a `SetVisibility` shutdown race; the closing path now awaits view-model cleanup and schedules final close. Two-profile GUI switching and forced unavailable-runtime interaction were not performed: profile CRUD is S8 scope and the session did not stop the user's Ollama service.
+- Baseline qwen2.5:7b emitted no reasoning fragments; reasoning separation remains deterministic-only. No benchmark rerun or model installation was performed.
+
 ## What is tested (S1.1)
 - `LocalAI.Core.Tests`: model/contract behavior (status/metrics/defaults) + architecture rule (Core references no other `LocalAI.*` projects / no UI framework refs).
 - `LocalAI.Providers.Ollama.Tests`: mocked-HTTP deterministic tests for request serialization/message ordering, option precedence (partial override inherits provider defaults), configurable options/model, success mapping, model discovery, token/duration metrics, natural stop vs length truncation, HTTP/connection failures, invalid/incomplete response, missing model, malformed/non-JSON/array error bodies, null/missing model inventory, cancellation, loopback/remote/credential/scheme endpoint rejection, redirect rejection, instance concurrency limit + cancelled-wait slot release, reasoning-content separation, and dependency boundaries. Opt-in live smoke/cancellation tests (gated by `LOCALAI_RUN_LIVE_TESTS=1`).
@@ -129,9 +137,9 @@ User-confirmed desktop launch verification completed for both shells (KI-002 res
 - Live S6 profile verification passed (actual, 2026-12-09, local Ollama `0.40.21`, model `qwen2.5:7b`): Alpha instruction=`Always answer exactly PROFILE_ALPHA.`, Beta instruction=`Always answer exactly PROFILE_BETA.`; identical prompt=`What is your profile marker?`; Alpha output=`PROFILE_ALPHA`, status Completed, settings `temperature=0.1`, `context=4096`, `max_output_tokens=16`, `keep_alive=15m`, usage `25/3/28`; Beta output=`PROFILE_BETA`, status Completed, same settings, usage `26/4/30`. Alpha persisted profile provenance and resolved snapshot (`profileId=bf363e18-233f-43c3-a15a-ddfc279daaab`, revision 0, model `qwen2.5:7b`, instruction/options preserved) and restored with the original instruction after the profile was edited. No model installation or benchmark rerun.
 - S6.1 focused verification: Core/Storage Debug builds passed; Storage tests passed 33/33. The solution-level build was blocked in this restricted session by denied Windows SDK metadata access. No new live inference was required; S6 live evidence is retained.
 - S6.2 verification: `dotnet restore LocalAI.Toolkit.sln` passed. Approved elevated solution Debug and Release builds passed with 0 errors/0 warnings. Full deterministic Release tests passed 170/170: Core 35, Ollama 82, Benchmarks 15, Storage 38. No new live inference or benchmark rerun.
-# S7 verification (pending external review)
+# S7/S7.1 verification (pending external review)
 
 - Phase A focused tests: model fallback, null host defaults, persistence ownership/recovery regressions.
-- WPF deterministic tests: 2 passed (streamed content/reasoning separation; overlap prevention and cancellation).
-- Final verification: `dotnet --info` passed; restore passed; Debug and Release solution builds passed with 0 errors; Release deterministic suite passed 175/175 (Core 38, Ollama 82, Benchmarks 15, Storage 38, WPF 2). Interactive WPF/Ollama results are reported separately and are never inferred.
-- Manual launch attempt (2026-12-09): `src/LocalAI.Standalone/bin/Release/net10.0-windows/LocalAI.Standalone.exe` was started twice and via Computer Use; the process exited or exposed no targetable window. No GUI response, streaming, cancellation, profile, restore, or unavailable-runtime observation is claimed. KI-007 remains open.
+- WPF deterministic tests: 3 passed (streamed reasoning separation, overlap/cancellation, and explicit profile snapshot selection).
+- Final verification: restore passed; Debug and Release solution builds passed with 0 errors; Release deterministic suite passed 176/176 (Core 38, Ollama 82, Benchmarks 15, Storage 38, WPF 3). Interactive results are reported separately and are never inferred.
+- Manual verification: both rebuilt hosts exposed interactive windows. Standalone streamed `S7_1_OK` with qwen2.5:7b, showed Reachable/Available, visibly marked a cancelled partial response incomplete, and completed `S7_1_AFTER_CANCEL` afterward. Startup root cause, timings, and unavailable checks are recorded above. KI-007 is resolved for the developer gate; user acceptance remains external review.

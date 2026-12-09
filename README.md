@@ -40,6 +40,8 @@ dotnet run --project src/LocalAI.Standalone/LocalAI.Standalone.csproj
 dotnet run --project src/LocalAI.SampleHost/LocalAI.SampleHost.csproj
 ```
 
+Both hosts use loopback Ollama and `qwen2.5:7b` by default. The control reports provider/model readiness, streams responses, supports cancellation and reset, and restores the most recent persistent conversation. For a manual check, send an exact-response prompt, cancel a longer prompt, retry, then close and reopen the host.
+
 ## S1 headless usage (Ollama)
 ```csharp
 using LocalAI.Core.Models;

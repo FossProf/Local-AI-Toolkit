@@ -16,6 +16,8 @@ public enum ChatViewState
     Generating,
     Cancelling,
     Completed,
+    Cancelled,
+    Truncated,
     Failed,
     PersistenceFaulted
 }
@@ -23,6 +25,8 @@ public enum ChatViewState
 public sealed class ChatMessageItem : INotifyPropertyChanged
 {
     private string _content;
+    private bool _isIncomplete;
+    private string? _statusText;
 
     public ChatMessageItem(ChatRole role, string content, bool isReasoning = false)
     {
@@ -33,6 +37,26 @@ public sealed class ChatMessageItem : INotifyPropertyChanged
 
     public ChatRole Role { get; }
     public bool IsReasoning { get; }
+    public bool IsIncomplete
+    {
+        get => _isIncomplete;
+        set
+        {
+            if (_isIncomplete == value) return;
+            _isIncomplete = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsIncomplete)));
+        }
+    }
+    public string? StatusText
+    {
+        get => _statusText;
+        set
+        {
+            if (_statusText == value) return;
+            _statusText = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StatusText)));
+        }
+    }
     public string Content
     {
         get => _content;
@@ -63,6 +87,12 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     private string? _selectedModel;
     private AiProfile? _selectedProfile;
     private bool _disposed;
+    private readonly object _lifecycleGate = new();
+    private Task? _activeSendTask;
+    private string _providerStatus = "Not checked";
+    private string _modelAvailability = "Unknown";
+    private UsageMetrics? _lastUsage;
+    private TimingMetrics? _lastTiming;
 
     public ChatViewModel(
         IStreamingChatProvider provider,
@@ -76,10 +106,10 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         _hostDefaults = hostDefaults;
         _uiContext = SynchronizationContext.Current ?? new SynchronizationContext();
 
-        SendCommand = new AsyncCommand(SendAsync, () => CanSend);
-        CancelCommand = new RelayCommand(Cancel, () => IsGenerating);
-        NewConversationCommand = new AsyncCommand(() => NewConversationAsync(), () => !IsGenerating);
-        RecoverCommand = new AsyncCommand(RecoverAsync, () => State == ChatViewState.PersistenceFaulted);
+        SendCommand = new AsyncCommand(SendAsync, () => CanSend, ShowError);
+        CancelCommand = new RelayCommand(Cancel, () => IsGenerating && !_disposed);
+        NewConversationCommand = new AsyncCommand(() => NewConversationAsync(), () => !IsGenerating && !_disposed, ShowError);
+        RecoverCommand = new AsyncCommand(RecoverAsync, () => State == ChatViewState.PersistenceFaulted && !_disposed, ShowError);
     }
 
     public ObservableCollection<ChatMessageItem> Messages { get; } = new();
@@ -92,7 +122,13 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     public string InputText
     {
         get => _inputText;
-        set => Set(ref _inputText, value);
+        set
+        {
+            if (Set(ref _inputText, value))
+            {
+                (SendCommand as AsyncCommand)?.RaiseCanExecuteChanged();
+            }
+        }
     }
 
     public ChatViewState State
@@ -131,25 +167,51 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         private set => Set(ref _selectedModel, value);
     }
 
+    public string ProviderStatus
+    {
+        get => _providerStatus;
+        private set => Set(ref _providerStatus, value);
+    }
+
+    public string ModelAvailability
+    {
+        get => _modelAvailability;
+        private set => Set(ref _modelAvailability, value);
+    }
+
+    public UsageMetrics? LastUsage
+    {
+        get => _lastUsage;
+        private set => Set(ref _lastUsage, value);
+    }
+
+    public TimingMetrics? LastTiming
+    {
+        get => _lastTiming;
+        private set => Set(ref _lastTiming, value);
+    }
+
     public string ProfileLabel => SelectedProfile?.Name ?? "Default";
     public bool IsGenerating => State is ChatViewState.Generating or ChatViewState.Cancelling;
-    public bool CanSend => !IsGenerating && !string.IsNullOrWhiteSpace(InputText) && _conversation is not null;
+    public bool CanSend => !_disposed && !IsGenerating && !string.IsNullOrWhiteSpace(InputText) && _conversation is not null;
     public Guid? ConversationId => _conversation?.ConversationId;
 
     public async Task InitializeAsync(Guid? conversationId = null, CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
-        ErrorMessage = null;
+        await PublishAsync(() => ErrorMessage = null);
         if (_profileStore is not null)
         {
-            Profiles.Clear();
-            foreach (var profile in await _profileStore.ListProfilesAsync(cancellationToken))
+            var profiles = await _profileStore.ListProfilesAsync(cancellationToken);
+            await PublishAsync(() =>
             {
-                await PublishAsync(() => Profiles.Add(profile));
-            }
-
-            SelectedProfile = Profiles.FirstOrDefault(profile => profile.IsDefault) ?? Profiles.FirstOrDefault();
+                Profiles.Clear();
+                foreach (var profile in profiles) Profiles.Add(profile);
+                SelectedProfile = Profiles.FirstOrDefault(profile => profile.IsDefault) ?? Profiles.FirstOrDefault();
+            });
         }
+
+        await RefreshProviderStatusAsync(cancellationToken);
 
         if (conversationId.HasValue)
         {
@@ -188,11 +250,47 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         ArgumentNullException.ThrowIfNull(profile);
         ThrowIfDisposed();
         if (IsGenerating) throw new InvalidOperationException("Profiles can only change for a new conversation.");
-        SelectedProfile = profile;
-        await NewConversationAsync(cancellationToken);
+        var previousProfile = SelectedProfile;
+        var previousConversation = _conversation;
+        try
+        {
+            var replacement = await CreateConversationForProfileAsync(profile, cancellationToken);
+            _conversation = replacement;
+            await PublishAsync(() => SelectedProfile = profile);
+            previousConversation?.Dispose();
+            await PublishAsync(RefreshFromConversation);
+        }
+        catch
+        {
+            await PublishAsync(() => SelectedProfile = previousProfile);
+            throw;
+        }
     }
 
-    public async Task SendAsync()
+    public Task SendAsync()
+    {
+        ThrowIfDisposed();
+        lock (_lifecycleGate)
+        {
+            if (_activeSendTask is not null) return _activeSendTask;
+            _activeSendTask = SendCoreAsync();
+            return ObserveSendAsync(_activeSendTask);
+        }
+    }
+
+    private async Task ObserveSendAsync(Task task)
+    {
+        try { await task; }
+        finally
+        {
+            lock (_lifecycleGate)
+            {
+                if (ReferenceEquals(_activeSendTask, task)) _activeSendTask = null;
+            }
+        }
+    }
+
+    private async Task SendCoreAsync()
     {
         ThrowIfDisposed();
         var conversation = _conversation ?? throw new InvalidOperationException("The conversation is not initialized.");
@@ -200,10 +298,14 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         if (userText.Length == 0 || IsGenerating) return;
 
         InputText = string.Empty;
-        ErrorMessage = null;
-        State = ChatViewState.Generating;
+        await PublishAsync(() =>
+        {
+            ErrorMessage = null;
+            State = ChatViewState.Generating;
+        });
         _sendCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
         var assistant = new ChatMessageItem(ChatRole.Assistant, string.Empty);
+        ChatMessageItem? reasoning = null;
         await PublishAsync(() =>
         {
             Messages.Add(new ChatMessageItem(ChatRole.User, userText));
@@ -220,7 +322,15 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
                     {
                         await PublishAsync(() => assistant.Content += delta.Content);
                     }
-                    // Reasoning remains separate from assistant content and is intentionally not persisted/displayed as an answer.
+                    if (!string.IsNullOrEmpty(delta.Reasoning))
+                    {
+                        reasoning ??= new ChatMessageItem(ChatRole.Assistant, string.Empty, isReasoning: true) { StatusText = "Reasoning" };
+                        await PublishAsync(() =>
+                        {
+                            if (!Messages.Contains(reasoning)) Messages.Add(reasoning);
+                            reasoning.Content += delta.Reasoning;
+                        });
+                    }
                 }
                 else if (update is ConversationTurnCompleted completed)
                 {
@@ -228,22 +338,41 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
                     {
                         await PublishAsync(() =>
                         {
+                            LastUsage = completed.Result.Usage;
+                            LastTiming = completed.Result.Timing;
                             ErrorMessage = completed.Result.ErrorMessage ?? "The response did not complete successfully.";
-                            State = completed.Result.Outcome == ConversationTurnOutcome.PersistenceFailed
-                                ? ChatViewState.PersistenceFaulted
-                                : ChatViewState.Failed;
+                            assistant.IsIncomplete = true;
+                            assistant.StatusText = completed.Result.Outcome switch
+                            {
+                                ConversationTurnOutcome.Cancelled => "Incomplete — cancelled",
+                                ConversationTurnOutcome.LengthLimited => "Incomplete — truncated",
+                                ConversationTurnOutcome.PersistenceFailed => "Persistence fault — recovery required",
+                                _ => "Incomplete — failed"
+                            };
+                            State = completed.Result.Outcome switch
+                            {
+                                ConversationTurnOutcome.Cancelled => ChatViewState.Cancelled,
+                                ConversationTurnOutcome.LengthLimited => ChatViewState.Truncated,
+                                ConversationTurnOutcome.PersistenceFailed => ChatViewState.PersistenceFaulted,
+                                _ => ChatViewState.Failed
+                            };
                         });
                     }
                     else
                     {
-                        await PublishAsync(() => State = ChatViewState.Completed);
+                        await PublishAsync(() =>
+                        {
+                            LastUsage = completed.Result.Usage;
+                            LastTiming = completed.Result.Timing;
+                            State = ChatViewState.Completed;
+                        });
                     }
                 }
             }
         }
         catch (OperationCanceledException)
         {
-            await PublishAsync(() => State = ChatViewState.Ready);
+            await PublishAsync(() => State = ChatViewState.Cancelled);
         }
         catch (Exception ex)
         {
@@ -270,7 +399,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
 
     public void Cancel()
     {
-        if (!IsGenerating) return;
+        if (_disposed || !IsGenerating) return;
         State = ChatViewState.Cancelling;
         _sendCts?.Cancel();
     }
@@ -279,23 +408,25 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     {
         ThrowIfDisposed();
         if (IsGenerating) throw new InvalidOperationException("Wait for the active response to finish or cancel it first.");
+        var previous = _conversation;
+        _conversation = await CreateConversationForProfileAsync(SelectedProfile, cancellationToken);
+        previous?.Dispose();
+        await PublishAsync(RefreshFromConversation);
+    }
+
+    private async Task<ChatConversation> CreateConversationForProfileAsync(AiProfile? profile, CancellationToken cancellationToken)
+    {
         if (_store is not null)
         {
-            if (_profileStore is not null && SelectedProfile is not null)
+            if (_profileStore is not null && profile is not null)
             {
-                _conversation = await ChatConversation.CreateFromProfileAsync(
-                    _provider, _store, _profileStore, SelectedProfile.Id, providerDefaults: _hostDefaults, cancellationToken: cancellationToken);
+                return await ChatConversation.CreateFromProfileAsync(_provider, _store, _profileStore, profile.Id, providerDefaults: _hostDefaults, cancellationToken: cancellationToken);
             }
-            else
-            {
-                _conversation = await ChatConversation.CreateAsync(_provider, _store, cancellationToken: cancellationToken);
-            }
+
+            return await ChatConversation.CreateAsync(_provider, _store, cancellationToken: cancellationToken);
         }
-        else
-        {
-            _conversation = SelectedProfile is null ? new ChatConversation(_provider) : ChatConversation.FromProfile(_provider, SelectedProfile);
-        }
-        await PublishAsync(RefreshFromConversation);
+
+        return profile is null ? new ChatConversation(_provider) : ChatConversation.FromProfile(_provider, profile);
     }
 
     public async Task RecoverAsync()
@@ -310,13 +441,20 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (_disposed) return;
-        _disposed = true;
+        Task? active;
+        lock (_lifecycleGate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            active = _activeSendTask;
+        }
         _lifetimeCts.Cancel();
+        _sendCts?.Cancel();
+        if (active is not null) await active;
         _sendCts?.Dispose();
         _conversation?.Dispose();
         _lifetimeCts.Dispose();
-        await Task.CompletedTask;
+        RaiseCommandState();
     }
 
     private void RefreshFromConversation()
@@ -367,6 +505,26 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
 
     private void OnPropertyChanged([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);
+    public void ShowError(string message) => ErrorMessage = message;
+    private void ShowError(Exception exception) => ErrorMessage = exception.Message;
+
+    private async Task RefreshProviderStatusAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var health = await _provider.CheckHealthAsync(cancellationToken);
+            await PublishAsync(() =>
+            {
+                ProviderStatus = health.IsReachable ? "Reachable" : "Unavailable";
+                ModelAvailability = health.IsModelAvailable switch { true => "Available", false => "Unavailable", _ => "Unknown" };
+                if (!health.IsReady && !string.IsNullOrWhiteSpace(health.Message)) ErrorMessage = health.Message;
+            });
+        }
+        catch (Exception ex)
+        {
+            await PublishAsync(() => { ProviderStatus = "Unavailable"; ModelAvailability = "Unknown"; ErrorMessage = ex.Message; });
+        }
+    }
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public sealed class RelayCommand : ICommand
@@ -384,14 +542,16 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     {
         private readonly Func<Task> _execute;
         private readonly Func<bool>? _canExecute;
+        private readonly Action<Exception>? _onError;
         private bool _running;
-        public AsyncCommand(Func<Task> execute, Func<bool>? canExecute = null) { _execute = execute; _canExecute = canExecute; }
+        public AsyncCommand(Func<Task> execute, Func<bool>? canExecute = null, Action<Exception>? onError = null) { _execute = execute; _canExecute = canExecute; _onError = onError; }
         public bool CanExecute(object? parameter) => !_running && (_canExecute?.Invoke() ?? true);
         public async void Execute(object? parameter)
         {
             if (!CanExecute(parameter)) return;
             _running = true; RaiseCanExecuteChanged();
             try { await _execute().ConfigureAwait(true); }
+            catch (Exception ex) { _onError?.Invoke(ex); }
             finally { _running = false; RaiseCanExecuteChanged(); }
         }
         public event EventHandler? CanExecuteChanged;

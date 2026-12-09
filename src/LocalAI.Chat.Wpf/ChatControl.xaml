@@ -9,10 +9,14 @@
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <DockPanel Grid.Row="0" Margin="0,0,0,8">
       <TextBlock Text="Profile:" VerticalAlignment="Center" Margin="0,0,6,0"/>
-      <ComboBox Width="180" ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile}" DisplayMemberPath="Name"/>
+      <ComboBox Width="180" ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile, Mode=OneWay}" DisplayMemberPath="Name" SelectionChanged="ProfileSelectionChanged"/>
       <TextBlock Text="  Model: " VerticalAlignment="Center"/>
       <TextBlock Text="{Binding SelectedModel}" VerticalAlignment="Center"/>
-      <TextBlock Text="  ({Binding State})" VerticalAlignment="Center" Margin="8,0,0,0"/>
+      <TextBlock Text="{Binding State, StringFormat=({0})}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+      <TextBlock Text="  Provider: " VerticalAlignment="Center" Margin="8,0,0,0"/>
+      <TextBlock Text="{Binding ProviderStatus}" VerticalAlignment="Center"/>
+      <TextBlock Text=" / model " VerticalAlignment="Center"/>
+      <TextBlock Text="{Binding ModelAvailability}" VerticalAlignment="Center"/>
     </DockPanel>
     <ScrollViewer x:Name="HistoryScroller" Grid.Row="1" VerticalScrollBarVisibility="Auto">
       <ItemsControl ItemsSource="{Binding Messages}">
@@ -21,7 +25,10 @@
             <Border Padding="10" Margin="0,0,0,8" CornerRadius="6" Background="#EEF2F6">
               <DockPanel>
                 <Button Content="Copy" DockPanel.Dock="Right" Click="CopyMessage" Margin="8,0,0,0"/>
-                <TextBox Text="{Binding Content}" IsReadOnly="True" BorderThickness="0" Background="Transparent" TextWrapping="Wrap" AcceptsReturn="True"/>
+                <StackPanel>
+                  <TextBox Text="{Binding Content}" IsReadOnly="True" BorderThickness="0" Background="Transparent" TextWrapping="Wrap" AcceptsReturn="True"/>
+                  <TextBlock Text="{Binding StatusText}" Foreground="DarkOrange" FontStyle="Italic"/>
+                </StackPanel>
               </DockPanel>
             </Border>
           </DataTemplate>
@@ -35,6 +42,12 @@
       <Button Content="Recover" Command="{Binding RecoverCommand}" Width="75" Margin="0,0,6,0"/>
       <Button Content="Send" Command="{Binding SendCommand}" Width="70" HorizontalAlignment="Right"/>
     </DockPanel>
-    <TextBlock Grid.Row="4" Text="{Binding ErrorMessage}" Foreground="DarkRed" TextWrapping="Wrap" Margin="0,8,0,0"/>
+    <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="0,8,0,0">
+      <TextBlock Text="{Binding ErrorMessage}" Foreground="DarkRed" TextWrapping="Wrap"/>
+      <TextBlock Text="  Tokens: " Margin="12,0,0,0"/>
+      <TextBlock Text="{Binding LastUsage.TotalTokenCount}"/>
+      <TextBlock Text="  Time: " Margin="12,0,0,0"/>
+      <TextBlock Text="{Binding LastTiming.TotalDuration}"/>
+    </StackPanel>
   </Grid>
 </UserControl>

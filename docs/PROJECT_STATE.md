@@ -1,8 +1,8 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S7 - Functional reusable WPF chat interface
-- **Status:** Implemented (pending external review; S7 is not self-accepted)
+- **Slice:** S7.1 - Functional WPF acceptance corrections
+- **Status:** Implemented (pending external review; S7.1 is not self-accepted)
 
 ## S0/S0.1/S1/S2 status
 - S0/S0.1: **Externally accepted** (2026-12-07). KI-002 resolved via user-confirmed desktop verification.
@@ -29,6 +29,7 @@
 - S6.2: Corrects model/default precedence and rejects incomplete persistent snapshots; verifies populated S5 migration preservation; completes persistence fault/recovery and mutation coverage; hardens import commit readback; and resolves KI-006 through approved execution. No functional UI is included.
 - S7 Phase A: normalized model fallback now follows override → profile → host default with explicit null host-option rejection; disposed idle faulted conversations release only their owner marker; focused resolver and existing persistence regressions remain green.
 - S7 Phase B: `LocalAI.Chat.Wpf.ChatControl` and `ChatViewModel` provide host-injected MVVM streaming chat with profile/model display, cancellation, overlap prevention, recovery state, persistent restoration, and lifecycle cleanup. Standalone and SampleHost compose the provider/store/control without UI-side HTTP or EF logic.
+- S7.1: Corrected incomplete host Ollama defaults that caused startup `XamlParseException`; both hosts now launch interactive windows. Profile changes create replacement conversations asynchronously, shutdown awaits active work before deferred disposal, partial cancellation is visibly marked incomplete, and provider/model/usage/timing status is displayed. Owner release is serialized with store mutations.
 
 ## Baseline (recorded from external review; not production-qualified)
 - Provider/runtime: Ollama 0.40.21, default endpoint http://127.0.0.1:11434 (loopback-only enforced for provider/diagnostics).
@@ -54,13 +55,14 @@
 - S3.1: **Externally accepted** (baseline commit `c3e4af6`). Evidence recorded in `docs/CHANGELOG.md`, `docs/TESTING.md`, and S3.1 live verification above.
 - S4: Externally accepted (commit `d5c0a7f`). S4.1 review corrections externally accepted (baseline commit `5f4cfb4`).
 - S5/S5.1/S5.2: **Externally accepted** (S5.2 commit `dc76735`). Evidence recorded in `docs/CHANGELOG.md`, `docs/TESTING.md`, and the retained live evidence above. No S4.1 inspection evidence was reconstructed; this is explicitly unavailable beyond the existing recorded evidence.
-- S6/S6.1/S6.2: Implemented; **pending external review** (no self-approval). S6 live evidence is retained; no new live inference was required.
+- S6/S6.1/S6.2: **Externally accepted**. S6 live evidence is retained.
+- S7/S7.1: Implemented; **pending external review** (no self-approval). S7.1 desktop evidence is recorded in `docs/TESTING.md`.
 
 ## Next slice
-- S7 - Functional WPF/MVVM chat integration (NOT started; awaits S6 acceptance and explicit authorization)
+- S8 - Full standalone management UX (NOT started; awaits S7.1 acceptance and explicit authorization)
 
 ## Blockers / pending
 - KI-001: .NET 10 SDK not installed system-wide; local .dotnet/ SDK workaround used (gitignored).
 - KI-003: cold unload verification via `/api/ps` can report `unverified` when the model remains listed (evidence limitation).
 - KI-004: streaming reasoning live path not exercised by baseline `qwen2.5:7b`; covered deterministically.
-- No S6.2 verification blocker remains. The prior Windows SDK metadata issue was resolved by approved elevated execution; no permissions or SDK targets were changed. S7 not started.
+- No S7.1 build-environment blocker remains. The Windows SDK metadata issue was reproduced and approved elevated execution was used; no permissions or SDK targets were changed. Profile management UI and live reasoning remain outside this slice.

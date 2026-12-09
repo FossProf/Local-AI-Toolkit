@@ -326,3 +326,8 @@
 - Replaced the placeholder WPF control with an embeddable MVVM streaming surface.
 - Added cancellation, recovery, profile selection, persistent restoration, state/error display, and host-owned provider/store composition.
 - Added deterministic WPF ViewModel coverage and retained prior persistence/profile regressions.
+# S7.1 - Functional WPF acceptance corrections (pending external review)
+
+- Corrected WPF host startup by supplying complete validated Ollama options.
+- Added asynchronous profile replacement, lifecycle admission/disposal coordination, cancellation/incomplete-response feedback, provider/model readiness, and usage/timing display.
+- Added deterministic profile snapshot coverage; actual desktop evidence is recorded in `docs/TESTING.md`.
