@@ -1,8 +1,8 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S6.1 - Profile hardening and UI readiness
-- **Status:** Implemented (pending external review; S6.1 is not self-accepted)
+- **Slice:** S6.2 - Complete UI readiness gate
+- **Status:** Implemented (pending external review; S6.2 is not self-accepted)
 
 ## S0/S0.1/S1/S2 status
 - S0/S0.1: **Externally accepted** (2026-12-07). KI-002 resolved via user-confirmed desktop verification.
@@ -26,6 +26,7 @@
 - S5.2: Residual consistency corrections add per-conversation in-process turn ownership, serialized store mutations, authoritative post-commit finalization semantics, explicit `PersistenceFaulted`/`PersistenceError` state after dual abandonment failure, and lifecycle admission that publishes the active CTS under the disposal gate. Deterministic coverage includes restore-during-live-inference recovery rejection, post-commit reset behavior, dual persistence failure/recovery, and disposal after admission.
 - S6: Provider-independent `AiProfile` contracts and resolution, SQLite CRUD/duplication/default/import/export with revision checks and a filtered unique default index, non-destructive migration, generic built-in default profile, and persistent/in-memory conversation construction from immutable resolved profile snapshots. No UI or agent behavior is included.
 - S6.1: Profile validation rejects non-finite values and malformed imports, normalizes blank models, supports explicit host-supplied provider defaults for immutable persistent snapshots, atomic import-as-copy, normalized persisted import results, and default-timestamp updates. No functional UI is included.
+- S6.2: Corrects model/default precedence and rejects incomplete persistent snapshots; verifies populated S5 migration preservation; completes persistence fault/recovery and mutation coverage; hardens import commit readback; and resolves KI-006 through approved execution. No functional UI is included.
 
 ## Baseline (recorded from external review; not production-qualified)
 - Provider/runtime: Ollama 0.40.21, default endpoint http://127.0.0.1:11434 (loopback-only enforced for provider/diagnostics).
@@ -51,7 +52,7 @@
 - S3.1: **Externally accepted** (baseline commit `c3e4af6`). Evidence recorded in `docs/CHANGELOG.md`, `docs/TESTING.md`, and S3.1 live verification above.
 - S4: Externally accepted (commit `d5c0a7f`). S4.1 review corrections externally accepted (baseline commit `5f4cfb4`).
 - S5/S5.1/S5.2: **Externally accepted** (S5.2 commit `dc76735`). Evidence recorded in `docs/CHANGELOG.md`, `docs/TESTING.md`, and the retained live evidence above. No S4.1 inspection evidence was reconstructed; this is explicitly unavailable beyond the existing recorded evidence.
-- S6/S6.1: Implemented; **pending external review** (no self-approval). S6 live evidence is retained; no new live inference was required.
+- S6/S6.1/S6.2: Implemented; **pending external review** (no self-approval). S6 live evidence is retained; no new live inference was required.
 
 ## Next slice
 - S7 - Functional WPF/MVVM chat integration (NOT started; awaits S6 acceptance and explicit authorization)
@@ -60,4 +61,4 @@
 - KI-001: .NET 10 SDK not installed system-wide; local .dotnet/ SDK workaround used (gitignored).
 - KI-003: cold unload verification via `/api/ps` can report `unverified` when the model remains listed (evidence limitation).
 - KI-004: streaming reasoning live path not exercised by baseline `qwen2.5:7b`; covered deterministically.
-- S6.1 verification limitation: the solution-level build is environment-blocked in this session by denied access to Windows SDK metadata under the user profile; Core/Storage builds and storage tests were verified. S7 not started.
+- No S6.2 verification blocker remains. The prior Windows SDK metadata issue was resolved by approved elevated execution; no permissions or SDK targets were changed. S7 not started.

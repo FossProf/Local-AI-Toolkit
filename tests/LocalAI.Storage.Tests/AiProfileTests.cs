@@ -4,6 +4,7 @@ using LocalAI.Core.Models;
 using LocalAI.Core.Persistence;
 using LocalAI.Core.Profiles;
 using LocalAI.Storage;
+using Microsoft.Data.Sqlite;
 using Xunit;
 
 namespace LocalAI.Storage.Tests;
@@ -135,6 +136,120 @@ public sealed class AiProfileTests
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => fixture.Store.ListProfilesAsync(cancellation.Token));
+    }
+
+    [Fact]
+    public async Task PopulatedS5Database_MigratesWithoutLosingConversationData()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "localai-s5-migration-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "s5.db");
+        try
+        {
+            ConversationRecord seeded;
+            using (var seedStore = new SqliteConversationStore(path))
+            {
+                await seedStore.InitializeAsync();
+                seeded = await seedStore.CreateConversationAsync(new CreateConversationRequest
+                {
+                    Title = "Migrated S5", Model = "legacy-model", SystemInstruction = "legacy instruction",
+                    RequestOptions = new ChatRequestOptions { Temperature = 0.25 }
+                });
+                var legacyTurn = await seedStore.BeginTurnAsync(seeded.Id, "legacy question", seeded.Revision);
+                await seedStore.FinalizeTurnAsync(seeded.Id, legacyTurn.Id, seeded.Revision + 1, new ConversationTurnResult
+                {
+                    UserMessage = "legacy question", Outcome = ConversationTurnOutcome.Completed,
+                    CommittedAssistantMessage = ChatMessage.Assistant("legacy answer"),
+                    CompletionStatus = ChatCompletionStatus.Completed, Model = "legacy-model"
+                });
+                seeded = await seedStore.GetConversationAsync(seeded.Id);
+            }
+
+            await using (var connection = new SqliteConnection($"Data Source={path}"))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = "DROP TABLE AiProfiles; ALTER TABLE Conversations DROP COLUMN ProfileId; ALTER TABLE Conversations DROP COLUMN ProfileRevision; DELETE FROM __EFMigrationsHistory WHERE MigrationId = '20261209120000_AddAiProfiles';";
+                await command.ExecuteNonQueryAsync();
+            }
+
+            using var store = new SqliteConversationStore(path);
+            await store.InitializeAsync();
+            var migrated = await store.GetConversationAsync(seeded.Id);
+            Assert.Equal(seeded.Id, migrated.Id);
+            Assert.Equal(seeded.Revision, migrated.Revision);
+            Assert.Equal("Migrated S5", migrated.Title);
+            Assert.Equal("legacy-model", migrated.Model);
+            Assert.Equal("legacy instruction", migrated.SystemInstruction);
+            var turn = Assert.Single(migrated.Turns);
+            Assert.Equal(seeded.Turns.Single().Id, turn.Id);
+            Assert.Equal("legacy question", turn.UserMessage);
+            Assert.Equal("legacy answer", turn.AssistantMessage);
+            Assert.Equal(seeded.CreatedAtUtc, migrated.CreatedAtUtc);
+            Assert.Equal(seeded.UpdatedAtUtc, migrated.UpdatedAtUtc);
+            var generic = await store.GetDefaultProfileAsync();
+            Assert.Equal(AiProfileDefaults.GenericAssistantId, generic.Id);
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void PersistentProfileResolution_UsesModelPrecedenceAndRejectsIncompleteDefaults()
+    {
+        var profile = new AiProfile
+        {
+            Id = Guid.NewGuid(), Name = "Generic", Revision = 0,
+            CreatedAtUtc = DateTimeOffset.UtcNow, UpdatedAtUtc = DateTimeOffset.UtcNow,
+            Options = new ChatRequestOptions { Temperature = 0.2 }, Model = null
+        };
+        var defaults = new ProfileResolutionDefaults
+        {
+            Model = "host-model",
+            Options = new ChatRequestOptions { Temperature = 0.1, ContextWindow = 4096, MaxOutputTokens = 64, KeepAlive = TimeSpan.FromMinutes(15) }
+        };
+        var resolved = AiProfileResolver.Resolve(profile, new ProfileResolutionOverrides { Model = " override-model " }, defaults);
+        Assert.Equal("override-model", resolved.Model);
+        Assert.Equal(4096, resolved.Options.ContextWindow);
+        Assert.Throws<ArgumentException>(() => AiProfileResolver.Resolve(profile, defaults: defaults with { Model = null }));
+        Assert.Throws<ArgumentException>(() => AiProfileResolver.Resolve(profile, defaults: defaults with
+        {
+            Options = new ChatRequestOptions { Temperature = 0.1 }
+        }));
+    }
+
+    [Fact]
+    public async Task ImportAsCopy_WorksBetweenInitializedStoresAndInvalidMetadataIsAtomic()
+    {
+        using var source = new ProfileFixture();
+        using var destination = new ProfileFixture();
+        await source.Store.InitializeAsync();
+        await destination.Store.InitializeAsync();
+        var profile = await source.Store.CreateProfileAsync(new CreateAiProfileRequest { Name = "Portable", Model = "model" });
+        var json = await source.Store.ExportProfilesAsync();
+        var imported = await destination.Store.ImportProfilesAsync(json, new AiProfileImportOptions { ImportAsCopy = true });
+        Assert.Contains(imported, item => item.Name == "Portable");
+        Assert.DoesNotContain(imported, item => item.Id == profile.Id);
+
+        var invalid = AiProfileJson.Export([profile with { Revision = -1 }]);
+        await Assert.ThrowsAsync<ArgumentException>(() => destination.Store.ImportProfilesAsync(invalid));
+        Assert.DoesNotContain((await destination.Store.ListProfilesAsync()), item => item.Revision == -1);
+    }
+
+    [Fact]
+    public async Task DefaultChangeCancellation_RollsBackDesignation()
+    {
+        using var fixture = new ProfileFixture();
+        await fixture.Store.InitializeAsync();
+        var original = await fixture.Store.GetDefaultProfileAsync();
+        var replacement = await fixture.Store.CreateProfileAsync(new CreateAiProfileRequest { Name = "Replacement" });
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => fixture.Store.SetDefaultProfileAsync(
+            replacement.Id, replacement.Revision, cancellation.Token));
+        Assert.Equal(original.Id, (await fixture.Store.GetDefaultProfileAsync()).Id);
     }
 
     private sealed class ProfileFixture : IDisposable

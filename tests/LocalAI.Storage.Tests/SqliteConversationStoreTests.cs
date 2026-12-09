@@ -528,6 +528,24 @@ public sealed class SqliteConversationStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task NormalFinalizationFailure_RetainsFaultUntilExplicitRecovery()
+    {
+        using var store = CreateStore();
+        using var provider = new FakeStreamingProvider();
+        using var failingStore = new FailingFinalizeOnceStore(store);
+        using var conversation = await ChatConversation.CreateAsync(provider, failingStore);
+
+        var result = await conversation.SendAsync("faulted turn");
+
+        Assert.Equal(ConversationTurnOutcome.PersistenceFailed, result.Outcome);
+        Assert.Equal(ConversationState.PersistenceFaulted, conversation.State);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => conversation.SendAsync("blocked until recovery"));
+        await conversation.RecoverAsync();
+        Assert.Equal(ConversationState.Idle, conversation.State);
+        Assert.Equal(ConversationTurnOutcome.Completed, (await conversation.SendAsync("after recovery")).Outcome);
+    }
+
+    [Fact]
     public async Task EarlyAbandonment_DualPersistenceFailureExposesFaultAndAllowsRecovery()
     {
         using var store = CreateStore();

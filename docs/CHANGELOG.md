@@ -14,6 +14,11 @@
 ### Hardened (S6.1 - pending external review)
 - Hardened profile validation, provider-neutral snapshot resolution, atomic import validation, import-as-copy, normalized persisted records, and default metadata timestamps.
 - Core/Storage builds passed and Storage deterministic tests passed 33/33. Full solution build was environment-blocked by denied Windows SDK metadata access; retained S6 live evidence and did not run new inference.
+
+### Completed (S6.2 - pending external review)
+- Corrected normalized model precedence and required complete effective settings for persistent profile snapshots.
+- Added populated S5 migration preservation, import commit-boundary, copy-import/metadata/default rollback, and explicit finalization-fault recovery coverage.
+- Approved elevated verification resolved KI-006: restore and Debug/Release solution builds passed; deterministic Release tests passed 170/170. No new live inference or benchmark rerun.
 - S5/S5.1/S5.2 are externally accepted. S5.2 technical debt is carried forward explicitly in `PROJECT_STATE.md`/`HANDOFF.md`; S7 was not started.
 
 ### Fixed (S5.1 - Persistence integrity corrections; pending external review)

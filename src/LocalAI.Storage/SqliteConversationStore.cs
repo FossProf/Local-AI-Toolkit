@@ -627,9 +627,17 @@ public sealed class SqliteConversationStore : IConversationStore, IAiProfileStor
             }
             await SaveAndCommitAsync(context, transaction, "The AI profile import could not be committed.", cancellationToken).ConfigureAwait(false);
             var importedIds = profiles.Select(profile => profile.Id).ToArray();
-            var persisted = await context.Set<AiProfileEntity>().AsNoTracking()
-                .Where(profile => importedIds.Contains(profile.Id)).ToListAsync(cancellationToken).ConfigureAwait(false);
-            return persisted.Select(MapProfile).ToArray();
+            try
+            {
+                var persisted = await context.Set<AiProfileEntity>().AsNoTracking()
+                    .Where(profile => importedIds.Contains(profile.Id)).ToListAsync(CancellationToken.None).ConfigureAwait(false);
+                return persisted.Select(MapProfile).ToArray();
+            }
+            catch (Exception ex) when (ex is not ConversationStoreException)
+            {
+                throw new ConversationStoreException(
+                    "The AI profile import was committed, but the normalized records could not be read back.", ex);
+            }
         }
         finally { _mutationGate.Release(); }
     }

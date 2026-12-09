@@ -34,8 +34,8 @@
 - **Impact:** Anyone with access to the database files may read persisted prompts and responses. Deleting rows or files does not guarantee secure forensic erasure on all storage media.
 - **Resolution/mitigation:** Keep database files outside Git/backups unless approved; restrict local filesystem access; document the limitation. Encryption-at-rest, key management, retention/erasure policy, and any synchronization are deferred to a future authorized slice.
 
-## KI-006 - Full solution build blocked by restricted Windows SDK metadata access (environment)
+## KI-006 - Full solution build blocked by restricted Windows SDK metadata access (RESOLVED)
 - **Observed:** 2026-12-09 (S6.1)
-- **Description:** Core and Storage build, but solution builds that inspect Windows targeting metadata receive access denied for the user-profile Microsoft SDKs directory.
-- **Impact:** Solution-level Debug/Release verification is environment-blocked in this session; Storage deterministic verification remains available.
-- **Mitigation:** Restore access to the Windows SDK metadata directory or use the approved build environment.
+- **Resolved:** 2026-12-09 (S6.2)
+- **Description:** Un-elevated solution builds failed with `MSB4184` while `ToolLocationHelper.GetPlatformSDKDisplayName(Windows, 7.0)` accessed `C:\Users\AnthonyWintergerst\AppData\Local\Microsoft SDKs`.
+- **Resolution:** Approved elevated execution completed restore and Debug/Release solution builds successfully. No filesystem permissions, security controls, or SDK targets were changed.

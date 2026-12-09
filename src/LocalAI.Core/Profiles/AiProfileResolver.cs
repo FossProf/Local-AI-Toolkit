@@ -32,12 +32,23 @@ public static class AiProfileResolver
             };
         }
         Validate(options);
+        var model = NormalizeModel(overrides.Model ?? profile.Model ?? defaults?.Model);
+        if (defaults is not null
+            && (model is null
+                || options.Temperature is null
+                || options.ContextWindow is null
+                || options.MaxOutputTokens is null
+                || options.KeepAlive is null))
+        {
+            throw new ArgumentException("Persistent profile resolution requires complete host defaults for model and inference options.", nameof(defaults));
+        }
+
         return new ResolvedAiProfile
         {
             ProfileId = profile.Id,
             ProfileRevision = profile.Revision,
             SystemInstruction = NormalizeInstruction(overrides.SystemInstruction ?? profile.SystemInstruction),
-            Model = NormalizeModel(overrides.Model ?? profile.Model),
+            Model = model,
             Options = options
         };
     }
