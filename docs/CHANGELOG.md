@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added (S6 - Configurable AI profiles; pending external review)
+- Added provider-independent profile contracts with stable identity, descriptive/system configuration, optional model, inference settings, UTC metadata, revisions, default designation, field-by-field resolution, and version-1 JSON import/export validation.
+- Added SQLite `AiProfiles` persistence with non-destructive migration, revision-checked CRUD/duplication, transactional default changes, one-default uniqueness, generic built-in assistant profile, cancellation-aware operations, and overwrite-rejecting imports.
+- Added profile-backed in-memory and persistent conversation construction. Persistent conversations store profile provenance plus the resolved model/system/options snapshot; later profile edits or deletion do not change restored conversations. Existing non-profile paths remain supported.
+
+### Verification (S6)
+- Profile/storage deterministic suite: PASS, 33/33 in Debug; full Release deterministic suite: PASS, 165/165 (Core 35, Ollama 82, Benchmarks 15, Storage 33). Restore and Debug/Release builds passed with 0 errors.
+- Targeted live profile check passed with `qwen2.5:7b`: identical prompt `What is your profile marker?` produced `PROFILE_ALPHA` under `Always answer exactly PROFILE_ALPHA.` and `PROFILE_BETA` under `Always answer exactly PROFILE_BETA.`; settings were temperature 0.1, context 4096, max output 16, keep-alive 15m; usage was 25/3/28 and 26/4/30 prompt/completion/total. Persistent restoration retained Alpha's original instruction after profile editing. No model installation or benchmark rerun.
+- S5/S5.1/S5.2 are externally accepted. S5.2 technical debt is carried forward explicitly in `PROJECT_STATE.md`/`HANDOFF.md`; S7 was not started.
+
 ### Fixed (S5.1 - Persistence integrity corrections; pending external review)
 - Added exclusive sidecar ownership for SQLite stores so initialization cannot recover a legitimately active turn owned by another live store; abandoned-turn recovery updates completion and conversation timestamps/revisions.
 - Defined transactional begin/finalize/reset boundaries with revision validation, stale-instance rejection, active-turn protection, persistent configuration fidelity, and explicit recovery after persistence failure.

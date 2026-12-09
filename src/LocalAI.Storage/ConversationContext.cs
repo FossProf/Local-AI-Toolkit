@@ -25,11 +25,26 @@ public sealed class ConversationDbContext : DbContext
             entity.Property(item => item.CreatedAtUtc).IsRequired();
             entity.Property(item => item.UpdatedAtUtc).IsRequired();
             entity.Property(item => item.Revision).IsRequired();
+            entity.Property(item => item.ProfileId);
+            entity.Property(item => item.ProfileRevision);
             entity
                 .HasMany(item => item.Turns)
                 .WithOne(item => item.Conversation)
                 .HasForeignKey(item => item.ConversationId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<AiProfileEntity>(entity =>
+        {
+            entity.ToTable("AiProfiles");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Name).IsRequired();
+            entity.Property(item => item.OptionsJson).IsRequired();
+            entity.Property(item => item.CreatedAtUtc).IsRequired();
+            entity.Property(item => item.UpdatedAtUtc).IsRequired();
+            entity.Property(item => item.Revision).IsRequired();
+            entity.Property(item => item.IsDefault).IsRequired();
+            entity.HasIndex(item => item.IsDefault).IsUnique().HasFilter("\"IsDefault\" = 1");
         });
 
         modelBuilder.Entity<ConversationTurnEntity>(entity =>
@@ -72,7 +87,23 @@ internal sealed class ConversationEntity
     public DateTimeOffset CreatedAtUtc { get; set; }
     public DateTimeOffset UpdatedAtUtc { get; set; }
     public long Revision { get; set; }
+    public Guid? ProfileId { get; set; }
+    public long? ProfileRevision { get; set; }
     public List<ConversationTurnEntity> Turns { get; set; } = [];
+}
+
+internal sealed class AiProfileEntity
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public string? SystemInstruction { get; set; }
+    public string? Model { get; set; }
+    public string OptionsJson { get; set; } = "{}";
+    public DateTimeOffset CreatedAtUtc { get; set; }
+    public DateTimeOffset UpdatedAtUtc { get; set; }
+    public long Revision { get; set; }
+    public bool IsDefault { get; set; }
 }
 
 internal sealed class ConversationTurnEntity

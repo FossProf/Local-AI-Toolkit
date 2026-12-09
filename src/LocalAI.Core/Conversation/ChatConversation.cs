@@ -4,6 +4,7 @@ using System.Text;
 using LocalAI.Core.Abstractions;
 using LocalAI.Core.Models;
 using LocalAI.Core.Persistence;
+using LocalAI.Core.Profiles;
 
 namespace LocalAI.Core.Conversation;
 
@@ -18,6 +19,8 @@ public sealed class ChatConversation : IDisposable
     private readonly IConversationStore? _store;
     private readonly SemaphoreSlim _persistenceGate = new(1, 1);
     private readonly Guid? _conversationId;
+    private readonly Guid? _profileId;
+    private readonly long? _profileRevision;
     private readonly Guid _ownerId = Guid.NewGuid();
     private CancellationTokenSource? _activeTurnCts;
     private TaskCompletionSource? _activeTurnDone;
@@ -44,6 +47,20 @@ public sealed class ChatConversation : IDisposable
         }
     }
 
+    public static ChatConversation FromProfile(
+        IStreamingChatProvider provider,
+        AiProfile profile,
+        ProfileResolutionOverrides? overrides = null)
+    {
+        var resolved = AiProfileResolver.Resolve(profile, overrides);
+        return new ChatConversation(provider, new ConversationOptions
+        {
+            SystemInstruction = resolved.SystemInstruction,
+            Model = resolved.Model,
+            Options = resolved.Options
+        });
+    }
+
     public ChatConversation(
         IStreamingChatProvider provider,
         IConversationStore store,
@@ -55,6 +72,8 @@ public sealed class ChatConversation : IDisposable
 
         _store = store;
         _conversationId = conversation.Id;
+        _profileId = conversation.ProfileId;
+        _profileRevision = conversation.ProfileRevision;
         _title = conversation.Title;
         _revision = conversation.Revision;
         Model = conversation.Model;
@@ -69,6 +88,8 @@ public sealed class ChatConversation : IDisposable
     public string? Model { get; }
     public ChatRequestOptions? RequestOptions { get; }
     public Guid? ConversationId => _conversationId;
+    public Guid? ProfileId => _profileId;
+    public long? ProfileRevision => _profileRevision;
     public bool IsPersistent => _store is not null;
 
     public string Title
@@ -145,6 +166,29 @@ public sealed class ChatConversation : IDisposable
         await store.InitializeAsync(cancellationToken).ConfigureAwait(false);
         var conversation = await store.GetConversationAsync(conversationId, cancellationToken).ConfigureAwait(false);
         return new ChatConversation(provider, store, conversation);
+    }
+
+    public static async Task<ChatConversation> CreateFromProfileAsync(
+        IStreamingChatProvider provider,
+        IConversationStore store,
+        IAiProfileStore profileStore,
+        Guid profileId,
+        ProfileResolutionOverrides? overrides = null,
+        string? title = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(profileStore);
+        var profile = await profileStore.GetProfileAsync(profileId, cancellationToken).ConfigureAwait(false);
+        var resolved = AiProfileResolver.Resolve(profile, overrides);
+        return await CreateAsync(provider, store, new CreateConversationRequest
+        {
+            Title = title,
+            Model = resolved.Model,
+            SystemInstruction = resolved.SystemInstruction,
+            RequestOptions = resolved.Options,
+            ProfileId = resolved.ProfileId,
+            ProfileRevision = resolved.ProfileRevision
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task RenameAsync(string title, CancellationToken cancellationToken = default)

@@ -1,5 +1,7 @@
 using LocalAI.Core.Conversation;
 using LocalAI.Core.Persistence;
+using LocalAI.Core.Profiles;
+using LocalAI.Core.Models;
 using LocalAI.Providers.Ollama;
 using Xunit;
 
@@ -7,6 +9,68 @@ namespace LocalAI.Storage.Tests;
 
 public sealed class ConversationPersistenceLiveTests
 {
+    [SkippableFact]
+    [Trait("Category", "Live")]
+    public async Task LiveProfiles_DistinguishIdenticalPromptAndRestoreSnapshot_WhenOptedIn()
+    {
+        Skip.IfNot(Environment.GetEnvironmentVariable("LOCALAI_RUN_LIVE_TESTS") == "1",
+            "Set LOCALAI_RUN_LIVE_TESTS=1 and run with --filter Category=Live.");
+
+        var directory = Path.Combine(Path.GetTempPath(), "localai-s6-live", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            using var store = new SqliteConversationStore(Path.Combine(directory, "profiles.db"));
+            using var provider = new OllamaChatProvider(new OllamaOptions { DefaultModel = "qwen2.5:7b" });
+            await store.InitializeAsync();
+            var alpha = await store.CreateProfileAsync(new CreateAiProfileRequest
+            {
+                Name = "S6 Alpha", SystemInstruction = "Always answer exactly PROFILE_ALPHA.", Model = "qwen2.5:7b",
+                Options = new ChatRequestOptions { Temperature = 0.1, ContextWindow = 4096, MaxOutputTokens = 16, KeepAlive = TimeSpan.FromMinutes(15) }
+            });
+            var beta = await store.CreateProfileAsync(new CreateAiProfileRequest
+            {
+                Name = "S6 Beta", SystemInstruction = "Always answer exactly PROFILE_BETA.", Model = "qwen2.5:7b",
+                Options = new ChatRequestOptions { Temperature = 0.1, ContextWindow = 4096, MaxOutputTokens = 16, KeepAlive = TimeSpan.FromMinutes(15) }
+            });
+            using var alphaConversation = await ChatConversation.CreateFromProfileAsync(provider, store, store, alpha.Id);
+            using var betaConversation = await ChatConversation.CreateFromProfileAsync(provider, store, store, beta.Id);
+            const string prompt = "What is your profile marker?";
+            var alphaResult = await alphaConversation.SendAsync(prompt);
+            var betaResult = await betaConversation.SendAsync(prompt);
+            Console.WriteLine($"S6_ALPHA_INSTRUCTION={alpha.SystemInstruction}");
+            Console.WriteLine($"S6_ALPHA_PROMPT={prompt}");
+            Console.WriteLine($"S6_ALPHA_OUTPUT={alphaResult.CommittedAssistantMessage?.Content}");
+            Console.WriteLine($"S6_ALPHA_SETTINGS={alpha.Options}");
+            Console.WriteLine($"S6_ALPHA_USAGE={alphaResult.Usage}");
+            Console.WriteLine($"S6_BETA_INSTRUCTION={beta.SystemInstruction}");
+            Console.WriteLine($"S6_BETA_PROMPT={prompt}");
+            Console.WriteLine($"S6_BETA_OUTPUT={betaResult.CommittedAssistantMessage?.Content}");
+            Console.WriteLine($"S6_BETA_SETTINGS={beta.Options}");
+            Console.WriteLine($"S6_BETA_USAGE={betaResult.Usage}");
+            Assert.Equal(ConversationTurnOutcome.Completed, alphaResult.Outcome);
+            Assert.Equal(ConversationTurnOutcome.Completed, betaResult.Outcome);
+            Assert.Contains("PROFILE_ALPHA", alphaResult.CommittedAssistantMessage?.Content, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("PROFILE_BETA", betaResult.CommittedAssistantMessage?.Content, StringComparison.OrdinalIgnoreCase);
+
+            var alphaRecord = await store.GetConversationAsync(alphaConversation.ConversationId!.Value);
+            await store.UpdateProfileAsync(alpha.Id, alpha.Revision, new UpdateAiProfileRequest
+            {
+                Name = "S6 Alpha Edited", SystemInstruction = "Changed later.", Model = "qwen2.5:7b", Options = alpha.Options
+            });
+            using var restored = await ChatConversation.RestoreAsync(provider, store, alphaRecord.Id);
+            Assert.Equal(alpha.SystemInstruction, restored.History.First().Content);
+            Assert.Equal(alphaRecord.ProfileId, restored.ProfileId);
+            Console.WriteLine($"S6_RESTORED_METADATA={alphaRecord.ProfileId}|{alphaRecord.ProfileRevision}|{alphaRecord.Model}|{alphaRecord.SystemInstruction}|{alphaRecord.RequestOptions}");
+        }
+        finally
+        {
+            try { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
     [SkippableFact]
     [Trait("Category", "Live")]
     public async Task LiveConversationIsolationAndDeletion_WhenOptedIn()

@@ -2,12 +2,13 @@ using System.Text.Json;
 using LocalAI.Core.Conversation;
 using LocalAI.Core.Models;
 using LocalAI.Core.Persistence;
+using LocalAI.Core.Profiles;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace LocalAI.Storage;
 
-public sealed class SqliteConversationStore : IConversationStore, IDisposable
+public sealed class SqliteConversationStore : IConversationStore, IAiProfileStore, IDisposable
 {
     private const string DefaultTitle = "New conversation";
     private const int MaxTitleLength = 200;
@@ -83,6 +84,8 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
             Model = request.Model,
             SystemInstruction = request.SystemInstruction,
             RequestOptionsJson = Serialize(request.RequestOptions),
+            ProfileId = request.ProfileId,
+            ProfileRevision = request.ProfileRevision,
             CreatedAtUtc = now,
             UpdatedAtUtc = now,
             Revision = 0
@@ -495,6 +498,196 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
         return MapTurn(turn);
     }
 
+    public async Task<IReadOnlyList<AiProfile>> ListProfilesAsync(CancellationToken cancellationToken = default)
+    {
+        using var operation = EnterOperation();
+        await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        await using var context = CreateContext();
+        var profiles = await context.Set<AiProfileEntity>().AsNoTracking()
+            .OrderByDescending(item => item.IsDefault).ThenBy(item => item.Name).ThenBy(item => item.Id)
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        return profiles.Select(MapProfile).ToArray();
+    }
+
+    public async Task<AiProfile> GetProfileAsync(Guid profileId, CancellationToken cancellationToken = default)
+    {
+        using var operation = EnterOperation();
+        await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        await using var context = CreateContext();
+        var profile = await context.Set<AiProfileEntity>().AsNoTracking()
+            .SingleOrDefaultAsync(item => item.Id == profileId, cancellationToken).ConfigureAwait(false)
+            ?? throw new ConversationNotFoundException($"Profile '{profileId}' was not found.");
+        return MapProfile(profile);
+    }
+
+    public async Task<AiProfile> GetDefaultProfileAsync(CancellationToken cancellationToken = default)
+    {
+        using var operation = EnterOperation();
+        await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        await using var context = CreateContext();
+        var profile = await context.Set<AiProfileEntity>().AsNoTracking()
+            .SingleOrDefaultAsync(item => item.IsDefault, cancellationToken).ConfigureAwait(false)
+            ?? throw new ConversationStoreException("No default AI profile is configured.");
+        return MapProfile(profile);
+    }
+
+    public async Task<AiProfile> CreateProfileAsync(CreateAiProfileRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        AiProfileResolver.Validate(request.Name, request.SystemInstruction, request.Model, request.Options ?? new ChatRequestOptions());
+        using var operation = EnterOperation();
+        await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        await _mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var context = CreateContext();
+            await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            if (request.IsDefault)
+            {
+                await context.Set<AiProfileEntity>().Where(item => item.IsDefault)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.IsDefault, false)
+                        .SetProperty(item => item.Revision, item => item.Revision + 1), cancellationToken).ConfigureAwait(false);
+            }
+            var now = DateTimeOffset.UtcNow;
+            var entity = new AiProfileEntity
+            {
+                Id = Guid.NewGuid(), Name = request.Name.Trim(), Description = request.Description,
+                SystemInstruction = request.SystemInstruction, Model = request.Model,
+                OptionsJson = Serialize(request.Options ?? new ChatRequestOptions())!,
+                CreatedAtUtc = now, UpdatedAtUtc = now, IsDefault = request.IsDefault
+            };
+            context.Set<AiProfileEntity>().Add(entity);
+            await SaveAndCommitAsync(context, transaction, "The AI profile could not be created.", cancellationToken).ConfigureAwait(false);
+            return MapProfile(entity);
+        }
+        finally { _mutationGate.Release(); }
+    }
+
+    public async Task<AiProfile> DuplicateProfileAsync(Guid profileId, string name, CancellationToken cancellationToken = default)
+    {
+        var source = await GetProfileAsync(profileId, cancellationToken).ConfigureAwait(false);
+        return await CreateProfileAsync(new CreateAiProfileRequest
+        {
+            Name = name,
+            Description = source.Description,
+            SystemInstruction = source.SystemInstruction,
+            Model = source.Model,
+            Options = source.Options,
+            IsDefault = false
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<string> ExportProfilesAsync(CancellationToken cancellationToken = default)
+    {
+        return AiProfileJson.Export(await ListProfilesAsync(cancellationToken).ConfigureAwait(false));
+    }
+
+    public async Task<IReadOnlyList<AiProfile>> ImportProfilesAsync(string json, CancellationToken cancellationToken = default)
+    {
+        var profiles = AiProfileJson.Import(json);
+        using var operation = EnterOperation();
+        await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        await _mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var context = CreateContext();
+            await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            var ids = profiles.Select(profile => profile.Id).ToArray();
+            if (await context.Set<AiProfileEntity>().AnyAsync(profile => ids.Contains(profile.Id), cancellationToken).ConfigureAwait(false))
+            {
+                throw new ConversationConflictException("Profile import would overwrite an existing profile.");
+            }
+            if (profiles.Any(profile => profile.IsDefault))
+            {
+                await context.Set<AiProfileEntity>().Where(item => item.IsDefault)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.IsDefault, false)
+                        .SetProperty(item => item.Revision, item => item.Revision + 1), cancellationToken).ConfigureAwait(false);
+            }
+            foreach (var profile in profiles)
+            {
+                context.Set<AiProfileEntity>().Add(new AiProfileEntity
+                {
+                    Id = profile.Id, Name = profile.Name.Trim(), Description = profile.Description,
+                    SystemInstruction = profile.SystemInstruction, Model = profile.Model,
+                    OptionsJson = Serialize(profile.Options)!, CreatedAtUtc = profile.CreatedAtUtc,
+                    UpdatedAtUtc = profile.UpdatedAtUtc, Revision = profile.Revision, IsDefault = profile.IsDefault
+                });
+            }
+            await SaveAndCommitAsync(context, transaction, "The AI profile import could not be committed.", cancellationToken).ConfigureAwait(false);
+            return profiles;
+        }
+        finally { _mutationGate.Release(); }
+    }
+
+    public async Task<AiProfile> UpdateProfileAsync(Guid profileId, long expectedRevision, UpdateAiProfileRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        AiProfileResolver.Validate(request.Name, request.SystemInstruction, request.Model, request.Options ?? new ChatRequestOptions());
+        using var operation = EnterOperation();
+        await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        await _mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var context = CreateContext();
+            await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            var entity = await context.Set<AiProfileEntity>().SingleOrDefaultAsync(item => item.Id == profileId, cancellationToken).ConfigureAwait(false)
+                ?? throw new ConversationNotFoundException($"Profile '{profileId}' was not found.");
+            if (entity.Revision != expectedRevision) throw new ConversationConflictException($"Profile '{profileId}' revision is stale.");
+            if (entity.IsDefault && !request.IsDefault) throw new ConversationConflictException("The default profile must be replaced before it can be unset.");
+            if (request.IsDefault)
+            {
+                await context.Set<AiProfileEntity>().Where(item => item.IsDefault && item.Id != profileId)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.IsDefault, false)
+                        .SetProperty(item => item.Revision, item => item.Revision + 1), cancellationToken).ConfigureAwait(false);
+            }
+            entity.Name = request.Name.Trim(); entity.Description = request.Description; entity.SystemInstruction = request.SystemInstruction;
+            entity.Model = request.Model; entity.OptionsJson = Serialize(request.Options ?? new ChatRequestOptions())!;
+            entity.IsDefault = request.IsDefault; entity.UpdatedAtUtc = DateTimeOffset.UtcNow; entity.Revision++;
+            await SaveAndCommitAsync(context, transaction, "The AI profile could not be updated.", cancellationToken).ConfigureAwait(false);
+            return MapProfile(entity);
+        }
+        finally { _mutationGate.Release(); }
+    }
+
+    public async Task SetDefaultProfileAsync(Guid profileId, long expectedRevision, CancellationToken cancellationToken = default)
+    {
+        using var operation = EnterOperation();
+        await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        await _mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var context = CreateContext();
+            await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            var target = await context.Set<AiProfileEntity>().SingleOrDefaultAsync(item => item.Id == profileId, cancellationToken).ConfigureAwait(false)
+                ?? throw new ConversationNotFoundException($"Profile '{profileId}' was not found.");
+            if (target.Revision != expectedRevision) throw new ConversationConflictException($"Profile '{profileId}' revision is stale.");
+            await context.Set<AiProfileEntity>().Where(item => item.IsDefault && item.Id != profileId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.IsDefault, false)
+                    .SetProperty(item => item.Revision, item => item.Revision + 1), cancellationToken).ConfigureAwait(false);
+            target.IsDefault = true; target.Revision++; target.UpdatedAtUtc = DateTimeOffset.UtcNow;
+            await SaveAndCommitAsync(context, transaction, "The default AI profile could not be changed.", cancellationToken).ConfigureAwait(false);
+        }
+        finally { _mutationGate.Release(); }
+    }
+
+    public async Task DeleteProfileAsync(Guid profileId, long expectedRevision, CancellationToken cancellationToken = default)
+    {
+        using var operation = EnterOperation();
+        await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        await _mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var context = CreateContext();
+            var entity = await context.Set<AiProfileEntity>().SingleOrDefaultAsync(item => item.Id == profileId, cancellationToken).ConfigureAwait(false)
+                ?? throw new ConversationNotFoundException($"Profile '{profileId}' was not found.");
+            if (entity.Revision != expectedRevision) throw new ConversationConflictException($"Profile '{profileId}' revision is stale.");
+            if (entity.IsDefault) throw new ConversationConflictException("The default profile cannot be deleted; select another default first.");
+            context.Set<AiProfileEntity>().Remove(entity);
+            await SaveChangesAsync(context, "The AI profile could not be deleted.", cancellationToken).ConfigureAwait(false);
+        }
+        finally { _mutationGate.Release(); }
+    }
+
     public void Dispose()
     {
         Task? drainTask = null;
@@ -562,6 +755,7 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
 
             await using var context = CreateContext();
             await context.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
+            await EnsureGenericProfileAsync(context, cancellationToken).ConfigureAwait(false);
             await RecoverAbandonedTurnsAsync(context, cancellationToken).ConfigureAwait(false);
             _initialized = true;
             initialized = true;
@@ -669,6 +863,27 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
             .ConfigureAwait(false);
 
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task EnsureGenericProfileAsync(ConversationDbContext context, CancellationToken cancellationToken)
+    {
+        var profiles = context.Set<AiProfileEntity>();
+        if (await profiles.AnyAsync(cancellationToken).ConfigureAwait(false)) return;
+        var request = AiProfileDefaults.GenericAssistantRequest;
+        var now = DateTimeOffset.UtcNow;
+        profiles.Add(new AiProfileEntity
+        {
+            Id = AiProfileDefaults.GenericAssistantId,
+            Name = request.Name,
+            Description = request.Description,
+            SystemInstruction = request.SystemInstruction,
+            Model = request.Model,
+            OptionsJson = Serialize(request.Options ?? new ChatRequestOptions())!,
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now,
+            IsDefault = true
+        });
+        await SaveChangesAsync(context, "The generic AI profile could not be initialized.", cancellationToken).ConfigureAwait(false);
     }
 
     private ConversationDbContext CreateContext() => new(_options);
@@ -824,6 +1039,8 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
             Model = conversation.Model,
             SystemInstruction = conversation.SystemInstruction,
             RequestOptions = Deserialize<ChatRequestOptions>(conversation.RequestOptionsJson),
+            ProfileId = conversation.ProfileId,
+            ProfileRevision = conversation.ProfileRevision,
             CreatedAtUtc = conversation.CreatedAtUtc,
             UpdatedAtUtc = conversation.UpdatedAtUtc,
             Revision = conversation.Revision,
@@ -831,6 +1048,23 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
                 .OrderBy(turn => turn.Sequence)
                 .Select(MapTurn)
                 .ToArray()
+        };
+    }
+
+    private static AiProfile MapProfile(AiProfileEntity profile)
+    {
+        return new AiProfile
+        {
+            Id = profile.Id,
+            Name = profile.Name,
+            Description = profile.Description,
+            SystemInstruction = profile.SystemInstruction,
+            Model = profile.Model,
+            Options = Deserialize<ChatRequestOptions>(profile.OptionsJson) ?? new ChatRequestOptions(),
+            CreatedAtUtc = profile.CreatedAtUtc,
+            UpdatedAtUtc = profile.UpdatedAtUtc,
+            Revision = profile.Revision,
+            IsDefault = profile.IsDefault
         };
     }
 

@@ -9,6 +9,8 @@ public sealed record ConversationRecord
     public string? Model { get; init; }
     public string? SystemInstruction { get; init; }
     public ChatRequestOptions? RequestOptions { get; init; }
+    public Guid? ProfileId { get; init; }
+    public long? ProfileRevision { get; init; }
     public required DateTimeOffset CreatedAtUtc { get; init; }
     public required DateTimeOffset UpdatedAtUtc { get; init; }
     public required long Revision { get; init; }

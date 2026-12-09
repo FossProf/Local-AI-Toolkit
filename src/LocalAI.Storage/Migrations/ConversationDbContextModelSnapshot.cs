@@ -29,6 +29,12 @@ namespace LocalAI.Storage.Migrations
                     b.Property<string>("Model")
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("ProfileId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("ProfileRevision")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("RequestOptionsJson")
                         .HasColumnType("TEXT");
 
@@ -48,6 +54,23 @@ namespace LocalAI.Storage.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("Conversations", (string)null);
+                });
+
+            modelBuilder.Entity("LocalAI.Storage.AiProfileEntity", b =>
+                {
+                    b.Property<Guid>("Id").HasColumnType("TEXT");
+                    b.Property<DateTimeOffset>("CreatedAtUtc").HasColumnType("TEXT");
+                    b.Property<string>("Description").HasColumnType("TEXT");
+                    b.Property<bool>("IsDefault").HasColumnType("INTEGER");
+                    b.Property<string>("Model").HasColumnType("TEXT");
+                    b.Property<string>("Name").IsRequired().HasColumnType("TEXT");
+                    b.Property<string>("OptionsJson").IsRequired().HasColumnType("TEXT");
+                    b.Property<long>("Revision").HasColumnType("INTEGER");
+                    b.Property<string>("SystemInstruction").HasColumnType("TEXT");
+                    b.Property<DateTimeOffset>("UpdatedAtUtc").HasColumnType("TEXT");
+                    b.HasKey("Id");
+                    b.HasIndex("IsDefault").IsUnique().HasFilter("\"IsDefault\" = 1");
+                    b.ToTable("AiProfiles", (string)null);
                 });
 
             modelBuilder.Entity("LocalAI.Storage.ConversationTurnEntity", b =>

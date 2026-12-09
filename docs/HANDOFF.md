@@ -5,13 +5,14 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 ## Latest accepted baseline
 - S0/S0.1/S1/S1.1/S2/S2.1/S2.2/S3/S3.1: **externally accepted** (S3.1 baseline commit `c3e4af6`, `fix: resolve S3 provider reliability review findings`).
 - S4/S4.1: **externally accepted** (S4.1 baseline commit `5f4cfb4`, `fix: resolve S4 streaming lifecycle review findings`).
+- S5/S5.1/S5.2: **externally accepted** (S5.2 baseline commit `dc76735`, `fix: resolve remaining persistence consistency races`).
 - S4.1 deterministic tests: 132 passed / 0 failed (Core 35, Ollama 82 `Category!=Live`, Benchmarks 15).
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 180s, health deadline 10s.
 
 ## Current authorized slice
-- **S5.2 - Final persistence consistency corrections.**
+- **S6 - Configurable AI profiles.**
 - **Status:** Implemented; **pending external review** (no self-approval).
-- Scope: local SQLite-backed create/list/restore/rename/delete, persistent turn begin/finalize, interrupted-turn recovery, and integration with S4 conversation commit/cancellation semantics. No profiles, functional UI, agents, tools, structured output, or remote synchronization.
+- Scope: provider-independent reusable profiles, SQLite persistence/migration, resolution, JSON import/export, and immutable profile-backed conversation snapshots. No functional UI, agents, tools, structured output, or remote synchronization.
 
 ## Immediate objectives
 1. External review of S5 persistence/API/schema/transaction boundaries, storage privacy posture, and S4 semantic preservation.
@@ -51,8 +52,14 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Each persistent conversation has a turn-owner identity; restore/recovery cannot interrupt another live instance's turn when sharing a store. Store begin/finalize/reset/delete/recovery mutations are serialized. Successful DB finalization is authoritative; later reset is separate and cannot downgrade its returned result. Dual abandonment persistence failure enters `PersistenceFaulted` with `PersistenceError` and requires explicit recovery. CTS publication is coordinated with disposal admission.
 - Local-only data. SQLite is not encrypted at rest by this slice; do not claim secure forensic deletion. DB artifacts are gitignored and no prompt/response content is added to diagnostics.
 
+## S6 profile semantics snapshot
+- `AiProfile` is provider-independent configuration: stable ID, name/description, optional system instruction/model, nullable inference options, UTC timestamps, revision, and default designation. `AiProfileResolver` applies explicit overrides field-by-field over profile values; remaining nulls reach provider defaults.
+- SQLite migration `20261209120000_AddAiProfiles` adds `AiProfiles`, a filtered unique default index, and nullable conversation profile provenance. Initialization creates one generic default assistant profile if none exists; the default cannot be deleted until another is selected. CRUD, duplication, default changes, import/export, and updates use the existing exclusive store owner and mutation gate; stale revisions conflict and imports never overwrite existing IDs.
+- Profile-backed conversations persist the resolved system/model/options plus profile ID/revision as an immutable snapshot. Editing or deleting a profile does not alter an existing conversation. `ChatConversation.FromProfile` preserves the in-memory path; `CreateFromProfileAsync` is the persistent path. Existing non-profile creation remains unchanged.
+
 ## Outstanding findings / tech debt
-- S5.2 pending external review (no self-approval); S6 not started.
+- S5.2 is externally accepted. S6 is implemented and pending external review (no self-approval).
+- S5.2 debt carried forward before S7: abandonment exception propagation, atomic logical history/Idle transition, normal finalization recovery-required state, faulted-conversation owner release, and failed/cancelled reset mutation coverage.
 - SQLite files are not encrypted at rest; local machine/account protection is the current boundary.
 - Streaming reasoning separation remains deterministic-only with baseline `qwen2.5:7b` (KI-004).
 - Server-side Ollama cancellation is not claimed/verified beyond client/transport cancellation.
@@ -74,13 +81,15 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - S5 baseline verified: Debug/Release builds pass (0 errors; pre-existing Release warnings remain); deterministic tests 146 passed / 0 failed (Core 35, Ollama 82 `Category!=Live`, Benchmarks 15, Storage 14).
 - S5.1 continuation: restore passed; Debug and Release solution builds passed (0 errors; existing analyzer warnings remain in Debug); deterministic tests passed 157/157 (Core 35, Ollama 82, Benchmarks 15, Storage 25). Existing S4.1 inspection evidence was not reconstructed.
 - S5.2 verification: restore passed; Debug and Release solution builds passed (0 errors; analyzer/style warnings remain); full deterministic Release tests passed 160/160 (Core 35, Ollama 82, Benchmarks 15, Storage 28). Targeted persistence race regressions passed. Existing S5/S5.1 live evidence was retained; no new live inference was required.
+- S6 focused verification: profile/storage tests passed 33/33 in Debug.
+- S6 final verification: restore; Debug/Release builds passed with 0 errors; deterministic Release tests passed 165/165 (Core 35, Ollama 82, Benchmarks 15, Storage 33). Live qwen2.5:7b profile check passed: identical prompt produced PROFILE_ALPHA and PROFILE_BETA under distinct synthetic instructions; settings, usage, and restored snapshot metadata are recorded in `docs/TESTING.md`. No model installation or benchmark rerun.
 - S5.1 live isolation/deletion check (actual): `qwen2.5:7b` produced `ALPHA-ISOLATED` and `BETA-ISOLATED` for distinct prompts, with usage 34/6/40 and 35/6/41; metadata round-tripped, histories stayed isolated, deletion left the first conversation and made the second not found. No new model or benchmark rerun.
 - S5.2 targeted deterministic regressions now include live-turn restore/recovery ownership rejection, authoritative reset/finalization, dual abandonment failure/recovery, and disposal-after-admission. Existing S5/S5.1 live evidence is retained; no new live inference was required. S4.1 inspection evidence is explicitly unavailable beyond the existing recorded entry.
 - S5 live `qwen2.5:7b` (actual, 2026-12-09, temp DB/harness not committed): ready health `0.40.21`; two persisted turns completed (`stored`, `ORCHID`); rename persisted; a new store/provider restored the conversation with system + two completed exchanges; a third turn recalled `ORCHID`; an unfinalized turn was recovered as `Interrupted` (not committed); list reported one conversation with four turns. No model installs, no Ollama stop, no benchmark rerun.
 
 ## Deferred functionality
-- Profiles (S6), functional MVVM chat (S7), standalone UX (S8), context injection (S9), higher-level headless API (S10), structured output (S11), sample integration (S12), tools/agents/permissions/audit (S13-S17), attachments/dictation (S18), hardening/packaging (S19-S21), FieldNote integration (S22).
+- Functional MVVM chat (S7), standalone UX (S8), context injection (S9), higher-level headless API (S10), structured output (S11), sample integration (S12), tools/agents/permissions/audit (S13-S17), attachments/dictation (S18), hardening/packaging (S19-S21), FieldNote integration (S22).
 
 ## Next action / acceptance gate
-- External review of S5.2. Do not start S6 until S5.2 is accepted and the next slice is explicitly authorized.
+- External review of S6. Do not start S7 until S6 is accepted and the next slice is explicitly authorized.
 - If a fresh session must continue pre-acceptance work, read this file plus `docs/PROJECT_STATE.md`, `docs/ARCHITECTURE.md` (S5 section), and `docs/TESTING.md` (S5 section).
