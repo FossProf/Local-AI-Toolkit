@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Windows.Input;
 using LocalAI.Core.Abstractions;
@@ -88,7 +89,10 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     private AiProfile? _selectedProfile;
     private bool _disposed;
     private readonly object _lifecycleGate = new();
+    private readonly SemaphoreSlim _operationGate = new(1, 1);
     private Task? _activeSendTask;
+    private Task? _shutdownTask;
+    private bool _initializing;
     private string _providerStatus = "Not checked";
     private string _modelAvailability = "Unknown";
     private UsageMetrics? _lastUsage;
@@ -192,73 +196,91 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     }
 
     public string ProfileLabel => SelectedProfile?.Name ?? "Default";
+    public string? RestoredProfileProvenance { get; private set; }
+    public bool IsInitializing => _initializing;
     public bool IsGenerating => State is ChatViewState.Generating or ChatViewState.Cancelling;
-    public bool CanSend => !_disposed && !IsGenerating && !string.IsNullOrWhiteSpace(InputText) && _conversation is not null;
+    public bool CanSend => !_disposed && State != ChatViewState.PersistenceFaulted && !IsGenerating && !string.IsNullOrWhiteSpace(InputText) && _conversation is not null;
     public Guid? ConversationId => _conversation?.ConversationId;
 
     public async Task InitializeAsync(Guid? conversationId = null, CancellationToken cancellationToken = default)
     {
-        ThrowIfDisposed();
-        await PublishAsync(() => ErrorMessage = null);
-        if (_profileStore is not null)
+        using var operation = await EnterOperationAsync(cancellationToken);
+        _initializing = true;
+        try
         {
-            var profiles = await _profileStore.ListProfilesAsync(cancellationToken);
-            await PublishAsync(() =>
+            await PublishAsync(() => ErrorMessage = null);
+            if (_profileStore is not null)
             {
-                Profiles.Clear();
-                foreach (var profile in profiles) Profiles.Add(profile);
-                SelectedProfile = Profiles.FirstOrDefault(profile => profile.IsDefault) ?? Profiles.FirstOrDefault();
-            });
-        }
-
-        await RefreshProviderStatusAsync(cancellationToken);
-
-        if (conversationId.HasValue)
-        {
-            if (_store is null) throw new InvalidOperationException("A conversation store is required for restoration.");
-            _conversation = await ChatConversation.RestoreAsync(_provider, _store, conversationId.Value, cancellationToken);
-        }
-        else if (_store is not null)
-        {
-            var existing = await _store.ListConversationsAsync(cancellationToken);
-            if (existing.Count > 0)
-            {
-                _conversation = await ChatConversation.RestoreAsync(_provider, _store, existing[0].Id, cancellationToken);
+                var profiles = await _profileStore.ListProfilesAsync(operation.Token);
+                await PublishAsync(() =>
+                {
+                    Profiles.Clear();
+                    foreach (var profile in profiles) Profiles.Add(profile);
+                    SelectedProfile = Profiles.FirstOrDefault(profile => profile.IsDefault) ?? Profiles.FirstOrDefault();
+                });
             }
-            else if (_profileStore is not null && SelectedProfile is not null)
+
+            ChatConversation conversation;
+            if (conversationId.HasValue)
             {
-                _conversation = await ChatConversation.CreateFromProfileAsync(
-                    _provider, _store, _profileStore, SelectedProfile.Id, providerDefaults: _hostDefaults, cancellationToken: cancellationToken);
+                if (_store is null) throw new InvalidOperationException("A conversation store is required for restoration.");
+                conversation = await ChatConversation.RestoreAsync(_provider, _store, conversationId.Value, operation.Token);
+            }
+            else if (_store is not null)
+            {
+                var existing = await _store.ListConversationsAsync(operation.Token);
+                if (existing.Count > 0)
+                {
+                    conversation = await ChatConversation.RestoreAsync(_provider, _store, existing[0].Id, operation.Token);
+                }
+                else if (_profileStore is not null && SelectedProfile is not null)
+                {
+                    conversation = await ChatConversation.CreateFromProfileAsync(
+                        _provider, _store, _profileStore, SelectedProfile.Id, providerDefaults: _hostDefaults, cancellationToken: operation.Token);
+                }
+                else
+                {
+                    conversation = await ChatConversation.CreateAsync(_provider, _store, cancellationToken: operation.Token);
+                }
             }
             else
             {
-                _conversation = await ChatConversation.CreateAsync(_provider, _store, cancellationToken: cancellationToken);
+                conversation = SelectedProfile is null
+                    ? new ChatConversation(_provider)
+                    : ChatConversation.FromProfile(_provider, SelectedProfile);
             }
-        }
-        else
-        {
-            _conversation = SelectedProfile is null
-                ? new ChatConversation(_provider)
-                : ChatConversation.FromProfile(_provider, SelectedProfile);
-        }
 
-        await PublishAsync(RefreshFromConversation);
+            _conversation = conversation;
+            await PublishAsync(() => ApplyRestoredProfileProvenance(conversation));
+            await PublishAsync(RefreshFromConversation);
+            await RefreshProviderStatusAsync(operation.Token);
+        }
+        finally
+        {
+            _initializing = false;
+        }
     }
 
     public async Task SelectProfileAsync(AiProfile profile, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        ThrowIfDisposed();
+        using var operation = await EnterOperationAsync(cancellationToken);
         if (IsGenerating) throw new InvalidOperationException("Profiles can only change for a new conversation.");
         var previousProfile = SelectedProfile;
         var previousConversation = _conversation;
         try
         {
-            var replacement = await CreateConversationForProfileAsync(profile, cancellationToken);
+            var replacement = await CreateConversationForProfileAsync(profile, operation.Token);
             _conversation = replacement;
-            await PublishAsync(() => SelectedProfile = profile);
+            await PublishAsync(() =>
+            {
+                SelectedProfile = profile;
+                RestoredProfileProvenance = null;
+                OnPropertyChanged(nameof(RestoredProfileProvenance));
+            });
             previousConversation?.Dispose();
             await PublishAsync(RefreshFromConversation);
+            await RefreshProviderStatusAsync(operation.Token);
         }
         catch
         {
@@ -293,6 +315,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     private async Task SendCoreAsync()
     {
         ThrowIfDisposed();
+        using var operation = await EnterOperationAsync(_lifetimeCts.Token);
         var conversation = _conversation ?? throw new InvalidOperationException("The conversation is not initialized.");
         var userText = InputText.Trim();
         if (userText.Length == 0 || IsGenerating) return;
@@ -303,7 +326,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
             ErrorMessage = null;
             State = ChatViewState.Generating;
         });
-        _sendCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+        _sendCts = CancellationTokenSource.CreateLinkedTokenSource(operation.Token);
         var assistant = new ChatMessageItem(ChatRole.Assistant, string.Empty);
         ChatMessageItem? reasoning = null;
         await PublishAsync(() =>
@@ -372,13 +395,22 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         }
         catch (OperationCanceledException)
         {
-            await PublishAsync(() => State = ChatViewState.Cancelled);
+            await PublishAsync(() =>
+            {
+                assistant.IsIncomplete = true;
+                assistant.StatusText = "Incomplete — cancelled";
+                State = ChatViewState.Cancelled;
+            });
         }
         catch (Exception ex)
         {
             await PublishAsync(() =>
             {
                 ErrorMessage = ex.Message;
+                assistant.IsIncomplete = true;
+                assistant.StatusText = conversation.State == ConversationState.PersistenceFaulted
+                    ? "Persistence fault — recovery required"
+                    : "Incomplete — failed";
                 State = conversation.State == ConversationState.PersistenceFaulted
                     ? ChatViewState.PersistenceFaulted
                     : ChatViewState.Failed;
@@ -406,12 +438,15 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
 
     public async Task NewConversationAsync(CancellationToken cancellationToken = default)
     {
-        ThrowIfDisposed();
+        using var operation = await EnterOperationAsync(cancellationToken);
         if (IsGenerating) throw new InvalidOperationException("Wait for the active response to finish or cancel it first.");
         var previous = _conversation;
-        _conversation = await CreateConversationForProfileAsync(SelectedProfile, cancellationToken);
+        var replacement = await CreateConversationForProfileAsync(SelectedProfile, operation.Token);
+        _conversation = replacement;
         previous?.Dispose();
+        RestoredProfileProvenance = null;
         await PublishAsync(RefreshFromConversation);
+        await RefreshProviderStatusAsync(operation.Token);
     }
 
     private async Task<ChatConversation> CreateConversationForProfileAsync(AiProfile? profile, CancellationToken cancellationToken)
@@ -431,30 +466,50 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
 
     public async Task RecoverAsync()
     {
-        ThrowIfDisposed();
+        using var operation = await EnterOperationAsync(_lifetimeCts.Token);
         if (_conversation is null) return;
-        await _conversation.RecoverAsync(_lifetimeCts.Token);
+        await _conversation.RecoverAsync(operation.Token);
         await PublishAsync(RefreshFromConversation);
         State = ChatViewState.Ready;
         ErrorMessage = null;
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        Task? active;
+        Task shutdownTask;
         lock (_lifecycleGate)
         {
-            if (_disposed) return;
+            if (_shutdownTask is not null)
+            {
+                return new ValueTask(_shutdownTask);
+            }
             _disposed = true;
-            active = _activeSendTask;
+            _shutdownTask = ShutdownCoreAsync();
+            shutdownTask = _shutdownTask;
         }
+        return new ValueTask(shutdownTask);
+    }
+
+    private async Task ShutdownCoreAsync()
+    {
         _lifetimeCts.Cancel();
         _sendCts?.Cancel();
-        if (active is not null) await active;
-        _sendCts?.Dispose();
-        _conversation?.Dispose();
-        _lifetimeCts.Dispose();
-        RaiseCommandState();
+        Task? active;
+        lock (_lifecycleGate) active = _activeSendTask;
+        if (active is not null) await active.ConfigureAwait(false);
+        await _operationGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            _sendCts?.Dispose();
+            _conversation?.Dispose();
+            RaiseCommandState();
+        }
+        finally
+        {
+            _operationGate.Release();
+            _operationGate.Dispose();
+            _lifetimeCts.Dispose();
+        }
     }
 
     private void RefreshFromConversation()
@@ -513,17 +568,66 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         try
         {
             var health = await _provider.CheckHealthAsync(cancellationToken);
+            bool? selectedModelAvailable = health.IsModelAvailable;
+            if (!string.IsNullOrWhiteSpace(SelectedModel))
+            {
+                selectedModelAvailable = await _provider.IsModelAvailableAsync(SelectedModel, cancellationToken);
+            }
             await PublishAsync(() =>
             {
                 ProviderStatus = health.IsReachable ? "Reachable" : "Unavailable";
-                ModelAvailability = health.IsModelAvailable switch { true => "Available", false => "Unavailable", _ => "Unknown" };
+                ModelAvailability = selectedModelAvailable switch { true => "Available", false => "Unavailable", _ => "Unknown" };
                 if (!health.IsReady && !string.IsNullOrWhiteSpace(health.Message)) ErrorMessage = health.Message;
             });
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
             await PublishAsync(() => { ProviderStatus = "Unavailable"; ModelAvailability = "Unknown"; ErrorMessage = ex.Message; });
         }
+    }
+
+    private async Task<OperationAdmission> EnterOperationAsync(CancellationToken cancellationToken)
+    {
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetimeCts.Token);
+        var acquired = false;
+        try
+        {
+            await _operationGate.WaitAsync(linked.Token).ConfigureAwait(false);
+            acquired = true;
+            ThrowIfDisposed();
+            return new OperationAdmission(_operationGate, linked);
+        }
+        catch
+        {
+            linked.Dispose();
+            if (acquired) _operationGate.Release();
+            throw;
+        }
+    }
+
+    private void ApplyRestoredProfileProvenance(ChatConversation conversation)
+    {
+        RestoredProfileProvenance = conversation.ProfileId is Guid id
+            ? $"Saved profile {id} revision {conversation.ProfileRevision?.ToString(CultureInfo.InvariantCulture) ?? "unknown"}"
+            : null;
+        OnPropertyChanged(nameof(RestoredProfileProvenance));
+        if (conversation.ProfileId is Guid profileId)
+        {
+            SelectedProfile = Profiles.FirstOrDefault(profile => profile.Id == profileId);
+        }
+    }
+
+    private sealed class OperationAdmission : IDisposable
+    {
+        private readonly SemaphoreSlim _gate;
+        private readonly CancellationTokenSource _linked;
+        public OperationAdmission(SemaphoreSlim gate, CancellationTokenSource linked) { _gate = gate; _linked = linked; Token = linked.Token; }
+        public CancellationToken Token { get; }
+        public void Dispose() { _linked.Dispose(); _gate.Release(); }
     }
     public event PropertyChangedEventHandler? PropertyChanged;
 

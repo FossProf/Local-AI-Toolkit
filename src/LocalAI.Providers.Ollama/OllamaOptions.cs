@@ -2,8 +2,8 @@
 
 public sealed record OllamaOptions
 {
-    public static readonly OllamaOptions Default = new();
-    public static readonly TimeSpan DefaultInferenceTimeout = TimeSpan.FromSeconds(180);
+    public static OllamaOptions Default => new();
+    public static readonly TimeSpan DefaultInferenceTimeout = TimeSpan.FromSeconds(600);
     public static readonly TimeSpan DefaultHealthTimeout = TimeSpan.FromSeconds(10);
 
     public Uri Endpoint { get; init; } = new("http://127.0.0.1:11434");
@@ -17,7 +17,7 @@ public sealed record OllamaOptions
     {
         public double? Temperature { get; init; } = 0.1;
         public int? ContextWindow { get; init; } = 4096;
-        public int? MaxOutputTokens { get; init; }
+        public int? MaxOutputTokens { get; init; } = 2048;
         public TimeSpan? KeepAlive { get; init; } = TimeSpan.FromMinutes(15);
     }
 }

@@ -55,3 +55,7 @@
 - **Observed:** 2026-12-09 (S7.1)
 - **Severity:** Low (evidence limitation)
 - **Description:** Provider failure classification remains covered by deterministic tests. The desktop session did not stop the user's Ollama service to force an unavailable-runtime interaction; that check is reported as unavailable rather than passed.
+- **KI-010: Persistent history restoration remains unverified in S7.2 user acceptance**
+  - **Observed:** 2026-12-09 (S7.2)
+  - **Status:** Open evidence limitation
+  - **Description:** The user acceptance run passed 10/11 items with no failed items, but persistent history restoration was not verified. This is a verification gap, not a claim that restoration is broken. Saved conversation browsing remains S8 scope.

@@ -9,6 +9,21 @@ namespace LocalAI.Providers.Ollama.Tests;
 public class OllamaChatProviderS3Tests
 {
     [Fact]
+    public void DefaultOptions_ExposeDevelopmentDefaultsAndRevisedDeadline()
+    {
+        var options = OllamaOptions.Default;
+        Assert.Equal(new Uri("http://127.0.0.1:11434"), options.Endpoint);
+        Assert.Equal("qwen2.5:7b", options.DefaultModel);
+        Assert.Equal(1, options.MaxConcurrency);
+        Assert.Equal(TimeSpan.FromSeconds(600), options.InferenceTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(10), options.HealthTimeout);
+        Assert.Equal(0.1, options.Defaults.Temperature);
+        Assert.Equal(4096, options.Defaults.ContextWindow);
+        Assert.Equal(2048, options.Defaults.MaxOutputTokens);
+        Assert.Equal(TimeSpan.FromMinutes(15), options.Defaults.KeepAlive);
+    }
+
+    [Fact]
     public void Constructor_RejectsInvalidConfiguration()
     {
         var h = new StubHttpMessageHandler((r, ct) => Task.FromResult(StubHttpMessageHandler.JsonResponse(new { })));

@@ -149,7 +149,7 @@ Exit codes: `0` benchmark executed (including model-quality failures), `1` infra
 
 S2.2 integrity notes: residency is observed immediately before each measured inference request; cold prep/verify runs per measured cold repetition; warmup success does not establish measured-run residency; unsupported cases do not trigger model load/unload/inference; performance aggregates separate observed residency states; artifact writes use atomic no-overwrite creation.
 
-S3 notes: provider config is validated before execution; inference/health deadlines are bounded (defaults 180s/10s) and include queue wait; provider errors are classified (timeout/cancelled/disposed/unavailable/model-unavailable/etc.) with readable string serialization; health checks do not load models and report tri-state model availability plus reachability-preserving degraded states; disposal is admission-aware, deferred, and idempotent; chat diagnostics distinguish completion/length-limited/failed/error.
+S3 notes: provider config is validated before execution; inference/health deadlines are bounded (defaults 600s/10s) and include queue wait; provider errors are classified (timeout/cancelled/disposed/unavailable/model-unavailable/etc.) with readable string serialization; health checks do not load models and report tri-state model availability plus reachability-preserving degraded states; disposal is admission-aware, deferred, and idempotent; chat diagnostics distinguish completion/length-limited/failed/error.
 
 ## Documentation
 - [Handoff](docs/HANDOFF.md)

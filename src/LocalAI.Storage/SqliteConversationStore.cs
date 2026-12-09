@@ -940,6 +940,7 @@ public sealed class SqliteConversationStore : IConversationStore, IAiProfileStor
     {
         try
         {
+            using var operation = EnterOperation();
             _mutationGate.Wait();
             try
             {

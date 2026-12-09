@@ -331,3 +331,9 @@
 - Corrected WPF host startup by supplying complete validated Ollama options.
 - Added asynchronous profile replacement, lifecycle admission/disposal coordination, cancellation/incomplete-response feedback, provider/model readiness, and usage/timing display.
 - Added deterministic profile snapshot coverage; actual desktop evidence is recorded in `docs/TESTING.md`.
+# S7.2 - Final WPF lifecycle corrections (pending external review)
+
+- Coordinated initialization, send, profile replacement, recovery, reset, and shutdown through shared operation admission; repeated disposal now awaits one shutdown completion and does not admit work after disposal.
+- Preserved restored profile provenance, checked availability for the actual selected model, marked failed/cancelled output incomplete, and synchronized persistent owner release with store mutations.
+- Corrected source Ollama defaults, including max output 2048 and the configurable default inference deadline of 600 seconds; explicit timeout overrides and timeout/cancellation classification remain intact.
+- Added focused lifecycle/default regression coverage. No S8 functionality was started.

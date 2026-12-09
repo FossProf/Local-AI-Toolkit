@@ -16,12 +16,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        var options = new OllamaOptions
-        {
-            Endpoint = new Uri("http://127.0.0.1:11434"), DefaultModel = "qwen2.5:7b", MaxConcurrency = 1,
-            InferenceTimeout = OllamaOptions.DefaultInferenceTimeout, HealthTimeout = OllamaOptions.DefaultHealthTimeout,
-            Defaults = new OllamaOptions.ChatRequestDefaults { Temperature = 0.1, ContextWindow = 4096, MaxOutputTokens = 2048, KeepAlive = TimeSpan.FromMinutes(15) }
-        };
+        var options = OllamaOptions.Default;
         _provider = new OllamaChatProvider(options);
         _store = new SqliteConversationStore();
         _viewModel = new ChatViewModel(_provider, _store, _store, new LocalAI.Core.Profiles.ProfileResolutionDefaults

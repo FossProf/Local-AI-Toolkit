@@ -1,8 +1,8 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S7.1 - Functional WPF acceptance corrections
-- **Status:** Implemented (pending external review; S7.1 is not self-accepted)
+- **Slice:** S7.2 - Final WPF lifecycle corrections
+- **Status:** Implemented (pending external review; S7.2 is not self-accepted)
 
 ## S0/S0.1/S1/S2 status
 - S0/S0.1: **Externally accepted** (2026-12-07). KI-002 resolved via user-confirmed desktop verification.
@@ -30,11 +30,12 @@
 - S7 Phase A: normalized model fallback now follows override → profile → host default with explicit null host-option rejection; disposed idle faulted conversations release only their owner marker; focused resolver and existing persistence regressions remain green.
 - S7 Phase B: `LocalAI.Chat.Wpf.ChatControl` and `ChatViewModel` provide host-injected MVVM streaming chat with profile/model display, cancellation, overlap prevention, recovery state, persistent restoration, and lifecycle cleanup. Standalone and SampleHost compose the provider/store/control without UI-side HTTP or EF logic.
 - S7.1: Corrected incomplete host Ollama defaults that caused startup `XamlParseException`; both hosts now launch interactive windows. Profile changes create replacement conversations asynchronously, shutdown awaits active work before deferred disposal, partial cancellation is visibly marked incomplete, and provider/model/usage/timing status is displayed. Owner release is serialized with store mutations.
+- S7.2: Coordinates all WPF operations through shared lifecycle admission, preserves restored profile provenance, makes shutdown idempotent and cancellation-safe, checks the selected model, marks failed/cancelled output incomplete, synchronizes owner release, and corrects provider defaults and the inference deadline to 600 seconds.
 
 ## Baseline (recorded from external review; not production-qualified)
 - Provider/runtime: Ollama 0.40.21, default endpoint http://127.0.0.1:11434 (loopback-only enforced for provider/diagnostics).
 - Default development model: qwen2.5:7b (configurable).
-- Defaults: num_ctx=4096, temperature=0.1, keep_alive=15m, concurrency=1 (instance-level), inference timeout 180s, health/discovery timeout 10s, streaming implemented in S4 (non-streaming preserved).
+- Defaults: num_ctx=4096, temperature=0.1, keep_alive=15m, concurrency=1 (instance-level), inference timeout 600s, health/discovery timeout 10s, streaming implemented in S4 (non-streaming preserved).
 - Target hardware: i3-1215U, 16 GB RAM, CPU inference.
 - Measured (pre-S1 manual baseline, recorded): 5.1 GB model allocation; cold 49.33s / 3.27 tok/s; warm 14.40s / 5.92 tok/s; 84 tokens; natural stop; identical output; minor factual fidelity issue observed. Keep-alive during that historical measurement was 5m (corrected record); current development default is 15m. Not production-qualified.
 - S2.1 compact live benchmark (actual, 2026-12-08, local Ollama, qwen2.5:7b, warm, 1 warmup + 2 measured reps, timeout 120s, temp 0.1, ctx 4096, keep_alive 15m, suite core-quality-v1): 16 total run records (1 warmup + 15 measured). Measured-only: transport success 14/15; generation completed 12/15; task pass/fail 10/2 (eligible denominator 12); manual review required 2; unsupported 1 (streaming-ttft, not executed); unevaluated 0; infra failures 0; cancelled 0; timed out 0. Category task pass rates (eligible only): classification 1.0, constraint 0.0, extraction 1.0, inspection n/a (manual-review only), instruction 1.0, json 1.0, reliability 1.0, streaming n/a (unsupported). Observed failures: forbidden-content (2/2, model included "cloud"); inspection-summary manual review required (2/2 automated checks passed, not final semantic pass). Median successful wall ms / tok/s: classification 3168.8/4.92, constraint 5420.3/3.95, extraction 1863.8/8.38, inspection 17255.5/3.92, instruction 1412.7/4.54, json 6043.7/4.11, truncation 6135.6/4.12. **Residency evidence note:** historical/pre-S2.2 method where noted.
@@ -56,10 +57,11 @@
 - S4: Externally accepted (commit `d5c0a7f`). S4.1 review corrections externally accepted (baseline commit `5f4cfb4`).
 - S5/S5.1/S5.2: **Externally accepted** (S5.2 commit `dc76735`). Evidence recorded in `docs/CHANGELOG.md`, `docs/TESTING.md`, and the retained live evidence above. No S4.1 inspection evidence was reconstructed; this is explicitly unavailable beyond the existing recorded evidence.
 - S6/S6.1/S6.2: **Externally accepted**. S6 live evidence is retained.
-- S7/S7.1: Implemented; **pending external review** (no self-approval). S7.1 desktop evidence is recorded in `docs/TESTING.md`.
+- S7/S7.1/S7.2: Implemented; **pending external review** (no self-approval). S7.1 acceptance evidence and S7.2 verification are recorded in `docs/TESTING.md`. User acceptance was 10/11 with no failed items; persistent history restoration remains unverified.
+- S7.2 desktop verification: both Release hosts opened and closed cleanly; Standalone restored a persisted conversation and displayed saved profile provenance. A synthetic qwen2.5:7b inspection request completed in 00:02:54.7456812 with 413 total tokens under the revised 600-second deadline. Multi-profile switching and unavailable-runtime GUI checks remain unverified.
 
 ## Next slice
-- S8 - Full standalone management UX (NOT started; awaits S7.1 acceptance and explicit authorization)
+- S8 - Full standalone management UX (NOT started; awaits S7.2 acceptance and explicit authorization)
 
 ## Blockers / pending
 - KI-001: .NET 10 SDK not installed system-wide; local .dotnet/ SDK workaround used (gitignored).

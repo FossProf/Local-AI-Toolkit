@@ -60,6 +60,66 @@ public sealed class ChatViewModelTests
         Assert.Equal("second-system", provider.LastRequest.Messages[0].Content);
     }
 
+    [Fact]
+    public async Task FailedSendMarksAssistantIncompleteAndDisablesPersistenceFaultedSend()
+    {
+        using var provider = new FakeProvider(fail: true);
+        await using var viewModel = new ChatViewModel(provider);
+        await viewModel.InitializeAsync();
+        viewModel.InputText = "hello";
+
+        await viewModel.SendAsync();
+
+        Assert.Equal(ChatViewState.Failed, viewModel.State);
+        Assert.Contains(viewModel.Messages, item => item.IsIncomplete && item.StatusText == "Incomplete — failed");
+        viewModel.InputText = "retry";
+        Assert.True(viewModel.CanSend);
+    }
+
+    [Fact]
+    public async Task RepeatedDisposeAwaitsSameShutdownAndRejectsNewSend()
+    {
+        using var provider = new FakeProvider(block: true);
+        var viewModel = new ChatViewModel(provider);
+        await viewModel.InitializeAsync();
+        viewModel.InputText = "one";
+        var send = viewModel.SendAsync();
+        await provider.Started.Task;
+
+        var first = viewModel.DisposeAsync().AsTask();
+        var second = viewModel.DisposeAsync().AsTask();
+        await Task.WhenAll(first, second, send);
+
+        Action invokeSend = () => { viewModel.SendAsync(); };
+        Assert.Throws<ObjectDisposedException>(invokeSend);
+    }
+
+    [Fact]
+    public async Task DisposeDuringInitializationCancelsAndAwaitsInitialization()
+    {
+        using var provider = new FakeProvider(blockHealth: true);
+        var viewModel = new ChatViewModel(provider);
+        var initialize = viewModel.InitializeAsync();
+        await provider.HealthStarted.Task;
+
+        await viewModel.DisposeAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => initialize);
+    }
+
+    [Fact]
+    public async Task ReadinessChecksTheSelectedConversationModel()
+    {
+        using var provider = new FakeProvider(modelAvailable: false);
+        var profile = Profile("Selected", "system", "selected-model");
+        await using var viewModel = new ChatViewModel(provider, profileStore: new FakeProfileStore(profile));
+
+        await viewModel.InitializeAsync();
+
+        Assert.Equal("selected-model", viewModel.SelectedModel);
+        Assert.Equal("Unavailable", viewModel.ModelAvailability);
+    }
+
     private static AiProfile Profile(string name, string instruction, string model) => new()
     {
         Id = Guid.NewGuid(), Name = name, SystemInstruction = instruction, Model = model,
@@ -69,18 +129,31 @@ public sealed class ChatViewModelTests
     private sealed class FakeProvider : IStreamingChatProvider
     {
         private readonly bool _block;
-        public FakeProvider(bool block = false) => _block = block;
+        private readonly bool _fail;
+        private readonly bool _blockHealth;
+        private readonly bool _modelAvailable;
+        public FakeProvider(bool block = false, bool fail = false, bool blockHealth = false, bool modelAvailable = true) { _block = block; _fail = fail; _blockHealth = blockHealth; _modelAvailable = modelAvailable; }
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource HealthStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ChatRequest? LastRequest { get; private set; }
         public string ProviderId => "fake";
         public Task<ChatResponse> SendChatAsync(ChatRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<IReadOnlyList<ModelInfo>> ListModelsAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<ModelInfo>>([]);
-        public Task<bool> IsModelAvailableAsync(string modelName, CancellationToken cancellationToken = default) => Task.FromResult(true);
-        public Task<ProviderHealthStatus> CheckHealthAsync(CancellationToken cancellationToken = default) => Task.FromResult(new ProviderHealthStatus { ProviderId = ProviderId, IsReachable = true, IsReady = true });
+        public Task<bool> IsModelAvailableAsync(string modelName, CancellationToken cancellationToken = default) => Task.FromResult(_modelAvailable);
+        public async Task<ProviderHealthStatus> CheckHealthAsync(CancellationToken cancellationToken = default)
+        {
+            if (_blockHealth)
+            {
+                HealthStarted.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
+            return new ProviderHealthStatus { ProviderId = ProviderId, IsReachable = true, IsReady = true };
+        }
         public async IAsyncEnumerable<ChatStreamEvent> StreamChatAsync(ChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             LastRequest = request;
             Started.TrySetResult();
+            if (_fail) throw new InvalidOperationException("synthetic provider failure");
             if (_block) await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             yield return new ChatStreamDelta { Reasoning = "private reasoning" };
             yield return new ChatStreamDelta { Content = "world" };

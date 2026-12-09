@@ -143,7 +143,7 @@ public class OllamaChatProviderTests
         Assert.Equal("15m", root.GetProperty("keep_alive").GetString());
         Assert.Equal(0.1, root.GetProperty("options").GetProperty("temperature").GetDouble(), 3);
         Assert.Equal(4096, root.GetProperty("options").GetProperty("num_ctx").GetInt32());
-        Assert.Equal(JsonValueKind.Null, root.GetProperty("options").GetProperty("num_predict").ValueKind);
+        Assert.Equal(2048, root.GetProperty("options").GetProperty("num_predict").GetInt32());
     }
 
     [Fact]
