@@ -1,8 +1,8 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S5 - Conversation persistence
-- **Status:** Implemented (pending external review)
+- **Slice:** S5.1 - Persistence integrity corrections
+- **Status:** Implemented (pending external review; S5.1 is not self-accepted)
 
 ## S0/S0.1/S1/S2 status
 - S0/S0.1: **Externally accepted** (2026-12-07). KI-002 resolved via user-confirmed desktop verification.
@@ -21,6 +21,7 @@
 - S4: Provider-independent streaming (`IStreamingChatProvider : IChatProvider`, `ChatStreamEvent` = delta/completed) with lazy admission, gate/deadline spanning queue+stream, incremental NDJSON parsing (content/reasoning separate), classified error/cancel/EOF/disposal handling, early-dispose `early-exit` diagnostics, and exactly one terminal diagnostic per stream. Reusable in-memory `ChatConversation` with system instruction, ordered history, commit-on-completion version guard, partial-content exposure, reset/cancel, overlap rejection, and client metrics (elapsed, time-to-first content/reasoning). Non-streaming `IChatProvider` and S2 benchmark behavior unchanged. S4 conditionally accepted; review corrections delivered in S4.1.
 - S4.1: Review corrections R01-R06. Async-iterator cancellation now honors method and enumerator tokens (`[EnumeratorCancellation]`); provider cleanup failures are classified and cannot yield a successful commit; provider enumeration resources are released before terminal publication/finalization; commit is decided once under the conversation lock against turn version and cancellation, so late Reset/Cancel invalidates completion without committing; public `Cancel()` cancels the active turn without clearing history and is idempotent when idle; provider disposal waits for cancellation signaling before disposing the owned CTS/resources. Deterministic coverage added for all corrections plus a lifecycle regression test.
 - S5: Local SQLite conversation persistence. Core persistence contracts (`IConversationStore`, conversation/turn records, summaries, typed exceptions) remain provider/UI/storage-independent. `LocalAI.Storage` uses EF Core SQLite 10.0.16 with migrations, default `%LOCALAPPDATA%\LocalAI Toolkit\conversations.db`, ordered turns, JSON option/metrics fields, cascade delete, sequence uniqueness, and a filtered single-active-turn index. Persistent `ChatConversation` creation/restore commits user input before inference, finalizes evidence transactionally, returns `PersistenceFailed` rather than promoting assistant content on DB failure, recovers unfinished turns as `Interrupted`, supports rename, and requires `ResetAsync()` for persistent reset while sync `Cancel()` remains available. No automatic replay/sync/telemetry; SQLite is not encrypted at rest.
+- S5.1: Persistence integrity corrections add exclusive sidecar ownership, abandoned-turn-only recovery with timestamp/revision updates, transactional begin/finalize/reset boundaries, revision validation for stale restored instances, early-stream-abandonment finalization with partial evidence, active-turn protection for reset/delete, and deferred conversation/store disposal. SQLite busy/locked conflicts remain distinct from actual constraint/transaction failures. Deterministic coverage includes competing stores, stale instances, rollback, abandonment, reset/finalization races, disposal, isolation, deletion, metadata, and duplicate-finalization guards.
 
 ## Baseline (recorded from external review; not production-qualified)
 - Provider/runtime: Ollama 0.40.21, default endpoint http://127.0.0.1:11434 (loopback-only enforced for provider/diagnostics).
@@ -37,13 +38,14 @@
 - S4 live verification (actual, 2026-12-08, local Ollama, qwen2.5:7b, temp harness not committed): ready health; streamed exact-echo completed (`Local AI operational.`, finish=stop, 5 completion tokens; first-content 15753ms / total 16794ms on first turn); follow-up turn recalled the phrase via committed history (`promptTokens=77`, 4111ms); caller cancellation after first streamed content produced conversation outcome `Cancelled` with user message retained and assistant not committed (provider diagnostic `chat-stream` outcome `cancelled`, errorCategory `Cancelled`); a subsequent conversation completed (`recovered`) confirming gate recovery. Live baseline model did not emit reasoning (reasoning separation verified deterministically). No model installs, no Ollama stop, no full benchmark rerun; server-side cancellation not claimed.
 - S4.1 live verification (actual, 2026-12-09, local Ollama qwen2.5:7b, temp harness not committed): ready health (version `0.40.21`, model available); streamed fixture `inspection-summary` completed and committed (`finish=stop`, promptTokens=134, completionTokens=45; first-content 24393ms / total 35854ms; load 13041ms). Output preserved Reason/Observations/Result, Breaker 12, and "Further electrical evaluation is needed before repair"; no dates or code-compliance claim observed. Manual review still confirms observation-vs-conclusion and completeness; reasoning path not exercised (KI-004). No model installs, no Ollama stop, no full benchmark rerun.
 - S5 live verification (actual, 2026-12-09, local Ollama qwen2.5:7b, temporary SQLite DB and temp harness not committed): ready health (version `0.40.21`, model available); two turns completed and persisted (`stored`; follow-up `ORCHID`, promptTokens=60/completionTokens=4); rename persisted; a new store/provider restored the conversation with system instruction plus two exchanges and a third turn recalled `ORCHID` (promptTokens=85/completionTokens=4); an unfinalized active turn was recovered as `Interrupted` with no assistant commit; list reported one conversation with four turns. No model installs, no Ollama stop, no full benchmark rerun.
+- S5.1 live isolation/deletion verification (actual, 2026-12-09, local Ollama `0.40.21`, `qwen2.5:7b`, temporary SQLite DB): A prompt `Reply with the marker ALPHA-ISOLATED and no other marker.` produced `ALPHA-ISOLATED` (Completed; usage 34/6/40 prompt/completion/total tokens); B prompt `Reply with the marker BETA-ISOLATED and no other marker.` produced `BETA-ISOLATED` (Completed; usage 35/6/41). Metadata round-tripped; histories had no cross-marker leakage; deleting B left A and made B not found. Existing S5 live evidence remains retained; no model install, Ollama stop, or full benchmark rerun.
 
 ## Acceptance status
 - S2.2: **Externally accepted** (R01-R05 evidence preserved; no re-verification of accepted baseline).
 - S3: **Externally accepted**.
 - S3.1: **Externally accepted** (baseline commit `c3e4af6`). Evidence recorded in `docs/CHANGELOG.md`, `docs/TESTING.md`, and S3.1 live verification above.
 - S4: Externally accepted (commit `d5c0a7f`). S4.1 review corrections externally accepted (baseline commit `5f4cfb4`).
-- S5: Implemented; **pending external review** (no self-approval). Evidence recorded in `docs/CHANGELOG.md`, `docs/TESTING.md`, and S5 live verification above.
+- S5/S5.1: Implemented; **pending external review** (no self-approval). Evidence recorded in `docs/CHANGELOG.md`, `docs/TESTING.md`, and the S5 live verification above. No S4.1 inspection evidence was reconstructed; the existing recorded evidence remains the available record.
 
 ## Next slice
 - S6 - Profiles (NOT started; awaits S5 acceptance and explicit authorization)
@@ -52,4 +54,4 @@
 - KI-001: .NET 10 SDK not installed system-wide; local .dotnet/ SDK workaround used (gitignored).
 - KI-003: cold unload verification via `/api/ps` can report `unverified` when the model remains listed (evidence limitation).
 - KI-004: streaming reasoning live path not exercised by baseline `qwen2.5:7b`; covered deterministically.
-- S5 remains pending external review (no self-approval); S6 not started.
+- S5.1 remains pending external review (no self-approval); S6 not started.

@@ -15,8 +15,13 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
 
     private readonly DbContextOptions<ConversationDbContext> _options;
     private readonly SemaphoreSlim _initializationGate = new(1, 1);
+    private readonly object _lifecycleGate = new();
+    private FileStream? _ownershipLock;
+    private TaskCompletionSource? _operationsDrained;
+    private TaskCompletionSource? _disposeCompletion;
+    private int _activeOperations;
     private bool _initialized;
-    private bool _disposed;
+    private bool _disposeRequested;
 
     public SqliteConversationStore()
         : this(new SqliteConversationStoreOptions())
@@ -52,55 +57,12 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
 
     public string DatabasePath { get; }
 
+    private string OwnershipLockPath => DatabasePath + ".lock";
+
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
-        ThrowIfDisposed();
-        if (_initialized)
-        {
-            return;
-        }
-
-        await _initializationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            if (_initialized)
-            {
-                return;
-            }
-
-            var directory = Path.GetDirectoryName(DatabasePath);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
-            await using var context = CreateContext();
-            await context.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
-
-            var recoveredAt = DateTimeOffset.UtcNow;
-            await context.Turns
-                .Where(turn => turn.CompletedAtUtc == null)
-                .ExecuteUpdateAsync(
-                    setters => setters
-                        .SetProperty(turn => turn.Outcome, nameof(ConversationTurnOutcome.Interrupted))
-                        .SetProperty(turn => turn.CompletedAtUtc, recoveredAt),
-                    cancellationToken)
-                .ConfigureAwait(false);
-
-            _initialized = true;
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex) when (ex is not ConversationStoreException)
-        {
-            throw new ConversationStoreException("Conversation storage initialization failed.", ex);
-        }
-        finally
-        {
-            _initializationGate.Release();
-        }
+        using var operation = EnterOperation();
+        await InitializeCoreAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<ConversationRecord> CreateConversationAsync(
@@ -108,6 +70,7 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        using var operation = EnterOperation();
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
         var now = DateTimeOffset.UtcNow;
@@ -119,65 +82,83 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
             SystemInstruction = request.SystemInstruction,
             RequestOptionsJson = Serialize(request.RequestOptions),
             CreatedAtUtc = now,
-            UpdatedAtUtc = now
+            UpdatedAtUtc = now,
+            Revision = 0
         };
 
         await using var context = CreateContext();
         context.Conversations.Add(entity);
-        await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        await SaveChangesAsync(context, "The conversation could not be created.", cancellationToken)
+            .ConfigureAwait(false);
         return MapConversation(entity);
     }
 
     public async Task<IReadOnlyList<ConversationSummary>> ListConversationsAsync(
         CancellationToken cancellationToken = default)
     {
+        using var operation = EnterOperation();
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
-        await using var context = CreateContext();
-        var rows = await context.Conversations
-            .AsNoTracking()
-            .Select(conversation => new
-            {
-                conversation.Id,
-                conversation.Title,
-                conversation.Model,
-                conversation.CreatedAtUtc,
-                conversation.UpdatedAtUtc,
-                TurnCount = conversation.Turns.Count
-            })
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
+        try
+        {
+            await using var context = CreateContext();
+            var rows = await context.Conversations
+                .AsNoTracking()
+                .Select(conversation => new
+                {
+                    conversation.Id,
+                    conversation.Title,
+                    conversation.Model,
+                    conversation.CreatedAtUtc,
+                    conversation.UpdatedAtUtc,
+                    TurnCount = conversation.Turns.Count
+                })
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
 
-        return rows
-            .OrderByDescending(row => row.UpdatedAtUtc)
-            .ThenBy(row => row.Id)
-            .Select(row => new ConversationSummary
-            {
-                Id = row.Id,
-                Title = row.Title,
-                Model = row.Model,
-                CreatedAtUtc = row.CreatedAtUtc,
-                UpdatedAtUtc = row.UpdatedAtUtc,
-                TurnCount = row.TurnCount
-            })
-            .ToArray();
+            return rows
+                .OrderByDescending(row => row.UpdatedAtUtc)
+                .ThenBy(row => row.Id)
+                .Select(row => new ConversationSummary
+                {
+                    Id = row.Id,
+                    Title = row.Title,
+                    Model = row.Model,
+                    CreatedAtUtc = row.CreatedAtUtc,
+                    UpdatedAtUtc = row.UpdatedAtUtc,
+                    TurnCount = row.TurnCount
+                })
+                .ToArray();
+        }
+        catch (Exception ex) when (IsStorageFailure(ex))
+        {
+            throw new ConversationStoreException("Conversations could not be listed.", ex);
+        }
     }
 
     public async Task<ConversationRecord> GetConversationAsync(
         Guid conversationId,
         CancellationToken cancellationToken = default)
     {
+        using var operation = EnterOperation();
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
-        await using var context = CreateContext();
-        var conversation = await context.Conversations
-            .AsNoTracking()
-            .Include(item => item.Turns)
-            .SingleOrDefaultAsync(item => item.Id == conversationId, cancellationToken)
-            .ConfigureAwait(false)
-            ?? throw new ConversationNotFoundException($"Conversation '{conversationId}' was not found.");
+        try
+        {
+            await using var context = CreateContext();
+            var conversation = await context.Conversations
+                .AsNoTracking()
+                .Include(item => item.Turns)
+                .SingleOrDefaultAsync(item => item.Id == conversationId, cancellationToken)
+                .ConfigureAwait(false)
+                ?? throw new ConversationNotFoundException($"Conversation '{conversationId}' was not found.");
 
-        return MapConversation(conversation);
+            return MapConversation(conversation);
+        }
+        catch (Exception ex) when (IsStorageFailure(ex))
+        {
+            throw new ConversationStoreException($"Conversation '{conversationId}' could not be read.", ex);
+        }
     }
 
     public async Task<ConversationRecord> RenameConversationAsync(
@@ -186,6 +167,7 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
+        using var operation = EnterOperation();
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
         await using var context = CreateContext();
@@ -197,12 +179,14 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
 
         conversation.Title = NormalizeTitle(title);
         conversation.UpdatedAtUtc = DateTimeOffset.UtcNow;
-        await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        await SaveChangesAsync(context, "The conversation could not be renamed.", cancellationToken)
+            .ConfigureAwait(false);
         return MapConversation(conversation);
     }
 
     public async Task DeleteConversationAsync(Guid conversationId, CancellationToken cancellationToken = default)
     {
+        using var operation = EnterOperation();
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
         await using var context = CreateContext();
@@ -212,14 +196,22 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
             .ConfigureAwait(false)
             ?? throw new ConversationNotFoundException($"Conversation '{conversationId}' was not found.");
 
+        if (conversation.Turns.Any(turn => turn.CompletedAtUtc is null))
+        {
+            throw new ConversationConflictException("Conversations with an active turn cannot be deleted.");
+        }
+
         context.Conversations.Remove(conversation);
-        await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        await SaveChangesAsync(context, "The conversation could not be deleted.", cancellationToken)
+            .ConfigureAwait(false);
     }
 
     public async Task<ConversationRecord> ResetConversationAsync(
         Guid conversationId,
+        long expectedRevision,
         CancellationToken cancellationToken = default)
     {
+        using var operation = EnterOperation();
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
         await using var context = CreateContext();
@@ -229,19 +221,65 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
             .ConfigureAwait(false)
             ?? throw new ConversationNotFoundException($"Conversation '{conversationId}' was not found.");
 
+        EnsureRevision(conversation, expectedRevision);
+        if (conversation.Turns.Any(turn => turn.CompletedAtUtc is null))
+        {
+            throw new ConversationConflictException("Conversations with an active turn cannot be reset.");
+        }
+
         context.Turns.RemoveRange(conversation.Turns);
         conversation.Turns.Clear();
         conversation.UpdatedAtUtc = DateTimeOffset.UtcNow;
-        await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        conversation.Revision++;
+        await SaveChangesAsync(context, "The conversation could not be reset.", cancellationToken)
+            .ConfigureAwait(false);
+        return MapConversation(conversation);
+    }
+
+    public async Task<ConversationRecord> RecoverActiveTurnAsync(
+        Guid conversationId,
+        long expectedRevision,
+        CancellationToken cancellationToken = default)
+    {
+        using var operation = EnterOperation();
+        await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+
+        await using var context = CreateContext();
+        var conversation = await context.Conversations
+            .Include(item => item.Turns)
+            .SingleOrDefaultAsync(item => item.Id == conversationId, cancellationToken)
+            .ConfigureAwait(false)
+            ?? throw new ConversationNotFoundException($"Conversation '{conversationId}' was not found.");
+
+        EnsureRevision(conversation, expectedRevision);
+
+        var activeTurn = conversation.Turns.SingleOrDefault(turn => turn.CompletedAtUtc is null);
+        if (activeTurn is null)
+        {
+            return MapConversation(conversation);
+        }
+
+        var recoveredAt = DateTimeOffset.UtcNow;
+        activeTurn.Outcome = nameof(ConversationTurnOutcome.Interrupted);
+        activeTurn.CompletedAtUtc = recoveredAt;
+        activeTurn.ErrorCategory = null;
+        activeTurn.ErrorMessage = "The conversation turn was explicitly recovered.";
+        conversation.UpdatedAtUtc = recoveredAt;
+        conversation.Revision++;
+
+        await SaveChangesAsync(context, "The active conversation turn could not be recovered.", cancellationToken)
+            .ConfigureAwait(false);
         return MapConversation(conversation);
     }
 
     public async Task<ConversationTurnRecord> BeginTurnAsync(
         Guid conversationId,
         string userMessage,
+        long expectedRevision,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(userMessage);
+        using var operation = EnterOperation();
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
         await using var context = CreateContext();
@@ -253,6 +291,8 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
             .SingleOrDefaultAsync(item => item.Id == conversationId, cancellationToken)
             .ConfigureAwait(false)
             ?? throw new ConversationNotFoundException($"Conversation '{conversationId}' was not found.");
+
+        EnsureRevision(conversation, expectedRevision);
 
         var hasActiveTurn = await context.Turns
             .AnyAsync(
@@ -282,27 +322,25 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
 
         context.Turns.Add(entity);
         conversation.UpdatedAtUtc = now;
+        conversation.Revision++;
 
-        try
-        {
-            await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (DbUpdateException ex)
-        {
-            throw new ConversationConflictException("The conversation turn could not be started.", ex);
-        }
-
+        await SaveAndCommitAsync(
+            context,
+            transaction,
+            "The conversation turn could not be started.",
+            cancellationToken).ConfigureAwait(false);
         return MapTurn(entity);
     }
 
     public async Task<ConversationTurnRecord> FinalizeTurnAsync(
         Guid conversationId,
         Guid turnId,
+        long expectedRevision,
         ConversationTurnResult result,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(result);
+        using var operation = EnterOperation();
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
         await using var context = CreateContext();
@@ -322,19 +360,17 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
             throw new ConversationConflictException($"Turn '{turnId}' has already been finalized.");
         }
 
-        if (result.Outcome == ConversationTurnOutcome.Completed && result.CommittedAssistantMessage is null)
-        {
-            throw new ConversationConflictException("A completed turn requires a committed assistant message.");
-        }
+        ValidateFinalization(turn, result);
 
         var conversation = await context.Conversations
             .SingleAsync(item => item.Id == conversationId, cancellationToken)
             .ConfigureAwait(false);
+        EnsureRevision(conversation, expectedRevision);
 
         var completedAt = DateTimeOffset.UtcNow;
         turn.Outcome = result.Outcome.ToString();
         turn.AssistantMessage = result.Outcome == ConversationTurnOutcome.Completed
-            ? result.CommittedAssistantMessage?.Content
+            ? result.CommittedAssistantMessage!.Content
             : null;
         turn.PartialContent = result.PartialContent;
         turn.PartialReasoning = result.PartialReasoning;
@@ -348,42 +384,307 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
         turn.ErrorMessage = result.ErrorMessage;
         turn.CompletedAtUtc = completedAt;
         conversation.UpdatedAtUtc = completedAt;
+        conversation.Revision++;
 
-        try
-        {
-            await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (DbUpdateException ex)
-        {
-            throw new ConversationConflictException("The conversation turn could not be finalized.", ex);
-        }
-
+        await SaveAndCommitAsync(
+            context,
+            transaction,
+            "The conversation turn could not be finalized.",
+            cancellationToken).ConfigureAwait(false);
         return MapTurn(turn);
     }
 
     public void Dispose()
     {
-        if (_disposed)
+        Task? drainTask = null;
+        Task? disposeTask = null;
+        var isOwner = false;
+
+        lock (_lifecycleGate)
+        {
+            if (!_disposeRequested)
+            {
+                _disposeRequested = true;
+                isOwner = true;
+                _disposeCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (_activeOperations > 0)
+                {
+                    _operationsDrained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    drainTask = _operationsDrained.Task;
+                }
+            }
+            else
+            {
+                disposeTask = _disposeCompletion?.Task;
+            }
+        }
+
+        if (!isOwner)
+        {
+            disposeTask?.GetAwaiter().GetResult();
+            return;
+        }
+
+        drainTask?.GetAwaiter().GetResult();
+
+        ReleaseOwnership();
+        _initializationGate.Dispose();
+        _disposeCompletion!.TrySetResult();
+    }
+
+    private async Task InitializeCoreAsync(CancellationToken cancellationToken)
+    {
+        if (_initialized)
         {
             return;
         }
 
-        _disposed = true;
-        _initializationGate.Dispose();
+        await _initializationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var ownershipAcquired = false;
+        var initialized = false;
+        try
+        {
+            if (_initialized)
+            {
+                return;
+            }
+
+            var directory = Path.GetDirectoryName(DatabasePath);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            AcquireOwnership();
+            ownershipAcquired = true;
+
+            await using var context = CreateContext();
+            await context.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
+            await RecoverAbandonedTurnsAsync(context, cancellationToken).ConfigureAwait(false);
+            _initialized = true;
+            initialized = true;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (ConversationStoreException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new ConversationStoreException("Conversation storage initialization failed.", ex);
+        }
+        finally
+        {
+            if (ownershipAcquired && !initialized)
+            {
+                ReleaseOwnership();
+            }
+
+            _initializationGate.Release();
+        }
     }
 
     private async Task EnsureInitializedAsync(CancellationToken cancellationToken)
     {
-        ThrowIfDisposed();
-        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        if (_initialized)
+        {
+            return;
+        }
+
+        await InitializeCoreAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private void AcquireOwnership()
+    {
+        try
+        {
+            _ownershipLock = new FileStream(
+                OwnershipLockPath,
+                FileMode.OpenOrCreate,
+                FileAccess.ReadWrite,
+                FileShare.None);
+        }
+        catch (IOException ex)
+        {
+            throw new ConversationOwnershipException(
+                $"Conversation database '{DatabasePath}' is already owned by another store instance.",
+                ex);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            throw new ConversationStoreException(
+                $"Conversation database ownership lock '{OwnershipLockPath}' could not be opened.",
+                ex);
+        }
+    }
+
+    private void ReleaseOwnership()
+    {
+        _ownershipLock?.Dispose();
+        _ownershipLock = null;
+    }
+
+    private static async Task RecoverAbandonedTurnsAsync(
+        ConversationDbContext context,
+        CancellationToken cancellationToken)
+    {
+        var activeConversationIds = await context.Turns
+            .AsNoTracking()
+            .Where(turn => turn.CompletedAtUtc == null)
+            .Select(turn => turn.ConversationId)
+            .Distinct()
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (activeConversationIds.Count == 0)
+        {
+            return;
+        }
+
+        await using var transaction = await context.Database
+            .BeginTransactionAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var recoveredAt = DateTimeOffset.UtcNow;
+        await context.Turns
+            .Where(turn => turn.CompletedAtUtc == null)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(turn => turn.Outcome, nameof(ConversationTurnOutcome.Interrupted))
+                    .SetProperty(turn => turn.CompletedAtUtc, recoveredAt),
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        await context.Conversations
+            .Where(conversation => activeConversationIds.Contains(conversation.Id))
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(conversation => conversation.UpdatedAtUtc, recoveredAt)
+                    .SetProperty(conversation => conversation.Revision, conversation => conversation.Revision + 1),
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private ConversationDbContext CreateContext() => new(_options);
 
-    private void ThrowIfDisposed()
+    private static void EnsureRevision(ConversationEntity conversation, long expectedRevision)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (conversation.Revision != expectedRevision)
+        {
+            throw new ConversationConflictException(
+                $"Conversation '{conversation.Id}' revision {conversation.Revision} does not match expected revision {expectedRevision}.");
+        }
+    }
+
+    private static void ValidateFinalization(ConversationTurnEntity turn, ConversationTurnResult result)
+    {
+        if (!string.Equals(turn.UserMessage, result.UserMessage, StringComparison.Ordinal))
+        {
+            throw new ConversationConflictException("The finalized user message does not match the stored turn.");
+        }
+
+        var assistant = result.CommittedAssistantMessage;
+        if (result.Outcome == ConversationTurnOutcome.Completed)
+        {
+            if (assistant is null || assistant.Role != ChatRole.Assistant)
+            {
+                throw new ConversationConflictException(
+                    "A completed turn requires a committed assistant message.");
+            }
+
+            if (result.CompletionStatus != ChatCompletionStatus.Completed)
+            {
+                throw new ConversationConflictException(
+                    "A completed turn requires completion status 'Completed'.");
+            }
+        }
+        else if (assistant is not null)
+        {
+            throw new ConversationConflictException(
+                "Only completed turns may contain a committed assistant message.");
+        }
+
+        if (result.Outcome == ConversationTurnOutcome.LengthLimited
+            && result.CompletionStatus != ChatCompletionStatus.LengthLimited)
+        {
+            throw new ConversationConflictException(
+                "A length-limited turn requires completion status 'LengthLimited'.");
+        }
+
+        if (result.Outcome == ConversationTurnOutcome.FailedGeneration
+            && result.CompletionStatus != ChatCompletionStatus.Failed)
+        {
+            throw new ConversationConflictException(
+                "A failed-generation turn requires completion status 'Failed'.");
+        }
+    }
+
+    private static async Task SaveAndCommitAsync(
+        ConversationDbContext context,
+        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction,
+        string failureMessage,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await SaveChangesAsync(context, failureMessage, cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (ConversationStoreException)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new ConversationStoreException(failureMessage, ex);
+        }
+    }
+
+    private static async Task SaveChangesAsync(
+        ConversationDbContext context,
+        string failureMessage,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (DbUpdateException ex)
+        {
+            throw MapWriteFailure(ex, failureMessage);
+        }
+        catch (Exception ex) when (IsStorageFailure(ex))
+        {
+            throw new ConversationStoreException(failureMessage, ex);
+        }
+    }
+
+    private static ConversationStoreException MapWriteFailure(DbUpdateException exception, string message)
+    {
+        // SQLITE_BUSY/SQLITE_LOCKED are concurrency conflicts. Constraint
+        // failures (including trigger-raised ABORT/ROLLBACK, code 19) are
+        // storage failures and must remain distinguishable from stale or
+        // competing conversation state.
+        if (exception.InnerException is SqliteException sqlite
+            && sqlite.SqliteErrorCode is 5 or 6)
+        {
+            return new ConversationConflictException(message, exception);
+        }
+
+        return new ConversationStoreException(message, exception);
+    }
+
+    private static bool IsStorageFailure(Exception exception)
+    {
+        return exception is DbUpdateException or SqliteException or IOException;
     }
 
     private static string NormalizeTitle(string title)
@@ -413,6 +714,7 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
             RequestOptions = Deserialize<ChatRequestOptions>(conversation.RequestOptionsJson),
             CreatedAtUtc = conversation.CreatedAtUtc,
             UpdatedAtUtc = conversation.UpdatedAtUtc,
+            Revision = conversation.Revision,
             Turns = conversation.Turns
                 .OrderBy(turn => turn.Sequence)
                 .Select(MapTurn)
@@ -461,5 +763,43 @@ public sealed class SqliteConversationStore : IConversationStore, IDisposable
         return string.IsNullOrWhiteSpace(json)
             ? default
             : JsonSerializer.Deserialize<T>(json, JsonOptions);
+    }
+
+    private OperationLease EnterOperation()
+    {
+        lock (_lifecycleGate)
+        {
+            ObjectDisposedException.ThrowIf(_disposeRequested, this);
+            _activeOperations++;
+        }
+
+        return new OperationLease(this);
+    }
+
+    private void ExitOperation()
+    {
+        lock (_lifecycleGate)
+        {
+            _activeOperations--;
+            if (_activeOperations == 0 && _disposeRequested)
+            {
+                _operationsDrained?.TrySetResult();
+            }
+        }
+    }
+
+    private readonly struct OperationLease : IDisposable
+    {
+        private readonly SqliteConversationStore _owner;
+
+        public OperationLease(SqliteConversationStore owner)
+        {
+            _owner = owner;
+        }
+
+        public void Dispose()
+        {
+            _owner.ExitOperation();
+        }
     }
 }

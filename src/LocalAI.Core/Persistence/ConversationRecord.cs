@@ -11,6 +11,7 @@ public sealed record ConversationRecord
     public ChatRequestOptions? RequestOptions { get; init; }
     public required DateTimeOffset CreatedAtUtc { get; init; }
     public required DateTimeOffset UpdatedAtUtc { get; init; }
+    public required long Revision { get; init; }
     public IReadOnlyList<ConversationTurnRecord> Turns { get; init; } = Array.Empty<ConversationTurnRecord>();
 
     public bool HasActiveTurn => Turns.Any(turn => turn.CompletedAtUtc is null);

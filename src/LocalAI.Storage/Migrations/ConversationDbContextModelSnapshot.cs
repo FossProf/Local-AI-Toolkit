@@ -32,6 +32,9 @@ namespace LocalAI.Storage.Migrations
                     b.Property<string>("RequestOptionsJson")
                         .HasColumnType("TEXT");
 
+                    b.Property<long>("Revision")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("SystemInstruction")
                         .HasColumnType("TEXT");
 

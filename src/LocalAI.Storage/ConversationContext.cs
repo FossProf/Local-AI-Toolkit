@@ -24,6 +24,7 @@ public sealed class ConversationDbContext : DbContext
             entity.Property(item => item.RequestOptionsJson);
             entity.Property(item => item.CreatedAtUtc).IsRequired();
             entity.Property(item => item.UpdatedAtUtc).IsRequired();
+            entity.Property(item => item.Revision).IsRequired();
             entity
                 .HasMany(item => item.Turns)
                 .WithOne(item => item.Conversation)
@@ -70,6 +71,7 @@ internal sealed class ConversationEntity
     public string? RequestOptionsJson { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; }
     public DateTimeOffset UpdatedAtUtc { get; set; }
+    public long Revision { get; set; }
     public List<ConversationTurnEntity> Turns { get; set; } = [];
 }
 

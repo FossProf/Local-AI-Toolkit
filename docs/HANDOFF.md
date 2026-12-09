@@ -9,7 +9,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 180s, health deadline 10s.
 
 ## Current authorized slice
-- **S5 - Conversation persistence.**
+- **S5.1 - Persistence integrity corrections.**
 - **Status:** Implemented; **pending external review** (no self-approval).
 - Scope: local SQLite-backed create/list/restore/rename/delete, persistent turn begin/finalize, interrupted-turn recovery, and integration with S4 conversation commit/cancellation semantics. No profiles, functional UI, agents, tools, structured output, or remote synchronization.
 
@@ -46,10 +46,12 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Persistent `ChatConversation.CreateAsync`/`RestoreAsync` call store initialization and reconstruct ordered history from all user messages plus committed assistant messages only.
 - User input is persisted at turn start before provider execution. Assistant content is promoted only if DB finalization succeeds; finalization failure returns `PersistenceFailed` without adding assistant history. Cancel/failure preserves evidence.
 - `InitializeAsync` recovers unfinished turns as `Interrupted` before normal use. Persistent sync `Reset()` is rejected; use `ResetAsync()`. Sync `Cancel()` remains supported.
+- Store ownership is exclusive for the database lifetime through a sidecar lock, so initialization recovers only turns abandoned by a released owner. Recovery updates completion/conversation timestamps and revisions. Begin/finalize/reset are revision-checked transaction boundaries; early stream disposal finalizes cancelled evidence with partial content, and failed finalization requires explicit recovery. Reset/delete protect active turns.
+- Conversation/store disposal rejects new operations, coordinates cancellation, and defers synchronization/resource disposal until active operations drain. Persistent configuration comes from storage; stale restored instances cannot submit outdated history. SQLite busy/locked errors are concurrency conflicts, while constraint/transaction failures are storage failures.
 - Local-only data. SQLite is not encrypted at rest by this slice; do not claim secure forensic deletion. DB artifacts are gitignored and no prompt/response content is added to diagnostics.
 
 ## Outstanding findings / tech debt
-- S5 pending external review (no self-approval); S6 not started.
+- S5.1 pending external review (no self-approval); S6 not started.
 - SQLite files are not encrypted at rest; local machine/account protection is the current boundary.
 - Streaming reasoning separation remains deterministic-only with baseline `qwen2.5:7b` (KI-004).
 - Server-side Ollama cancellation is not claimed/verified beyond client/transport cancellation.
@@ -68,12 +70,14 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 & ".\.dotnet\dotnet.exe" build -c Release --no-restore
 & ".\.dotnet\dotnet.exe" test -c Release --no-build --filter "Category!=Live"
 ```
-- S5 verified: Debug/Release builds pass (0 errors; pre-existing Release warnings remain); deterministic tests 146 passed / 0 failed (Core 35, Ollama 82 `Category!=Live`, Benchmarks 15, Storage 14).
+- S5 baseline verified: Debug/Release builds pass (0 errors; pre-existing Release warnings remain); deterministic tests 146 passed / 0 failed (Core 35, Ollama 82 `Category!=Live`, Benchmarks 15, Storage 14).
+- S5.1 continuation: restore passed; Debug and Release solution builds passed (0 errors; existing analyzer warnings remain in Debug); deterministic tests passed 157/157 (Core 35, Ollama 82, Benchmarks 15, Storage 25). Existing S4.1 inspection evidence was not reconstructed.
+- S5.1 live isolation/deletion check (actual): `qwen2.5:7b` produced `ALPHA-ISOLATED` and `BETA-ISOLATED` for distinct prompts, with usage 34/6/40 and 35/6/41; metadata round-tripped, histories stayed isolated, deletion left the first conversation and made the second not found. No new model or benchmark rerun.
 - S5 live `qwen2.5:7b` (actual, 2026-12-09, temp DB/harness not committed): ready health `0.40.21`; two persisted turns completed (`stored`, `ORCHID`); rename persisted; a new store/provider restored the conversation with system + two completed exchanges; a third turn recalled `ORCHID`; an unfinalized turn was recovered as `Interrupted` (not committed); list reported one conversation with four turns. No model installs, no Ollama stop, no benchmark rerun.
 
 ## Deferred functionality
 - Profiles (S6), functional MVVM chat (S7), standalone UX (S8), context injection (S9), higher-level headless API (S10), structured output (S11), sample integration (S12), tools/agents/permissions/audit (S13-S17), attachments/dictation (S18), hardening/packaging (S19-S21), FieldNote integration (S22).
 
 ## Next action / acceptance gate
-- External review of S5. Do not start S6 until S5 is accepted and the next slice is explicitly authorized.
+- External review of S5.1. Do not start S6 until S5.1 is accepted and the next slice is explicitly authorized.
 - If a fresh session must continue pre-acceptance work, read this file plus `docs/PROJECT_STATE.md`, `docs/ARCHITECTURE.md` (S5 section), and `docs/TESTING.md` (S5 section).

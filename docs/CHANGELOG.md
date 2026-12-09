@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Fixed (S5.1 - Persistence integrity corrections; pending external review)
+- Added exclusive sidecar ownership for SQLite stores so initialization cannot recover a legitimately active turn owned by another live store; abandoned-turn recovery updates completion and conversation timestamps/revisions.
+- Defined transactional begin/finalize/reset boundaries with revision validation, stale-instance rejection, active-turn protection, persistent configuration fidelity, and explicit recovery after persistence failure.
+- Finalized early-disposed persistent streams as cancelled non-committed turns while preserving partial content/reasoning; incomplete assistant output is never promoted.
+- Coordinated cancellation, reset, conversation disposal, and store disposal so new operations are rejected and owned synchronization/resources are released only after active operations drain.
+- Distinguished SQLite busy/locked concurrency conflicts from actual constraint/transaction storage failures; added rollback/classification coverage.
+
+### Verification (S5.1)
+- Deterministic tests (Release, no-build): PASS, 157 passed / 0 failed (Core 35, Ollama 82, Benchmarks 15, Storage 25).
+- Live S5.1 isolation/deletion check (actual, 2026-12-09, `qwen2.5:7b`, temporary SQLite DB): A prompt `Reply with the marker ALPHA-ISOLATED and no other marker.` produced `ALPHA-ISOLATED` (Completed, qwen2.5:7b, usage 34/6/40 prompt/completion/total); B prompt `Reply with the marker BETA-ISOLATED and no other marker.` produced `BETA-ISOLATED` (Completed, qwen2.5:7b, usage 35/6/41). Persisted titles/model/system metadata round-tripped; histories did not cross-contaminate; deleting B left A and made B not found. Existing S5 live evidence remains retained. No new model/full benchmark/Ollama stop.
+- S5.1 remains pending external review; S6 was not started.
+
 ### Added (S5 - Conversation persistence)
 - Core persistence contracts: `IConversationStore`, `CreateConversationRequest`, `ConversationSummary`, `ConversationRecord`, `ConversationTurnRecord`, `ConversationStoreException`, `ConversationNotFoundException`, `ConversationConflictException`.
 - `ConversationTurnOutcome.Interrupted` and `PersistenceFailed`.

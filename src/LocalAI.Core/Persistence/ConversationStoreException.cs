@@ -38,3 +38,16 @@ public sealed class ConversationConflictException : ConversationStoreException
     {
     }
 }
+
+public sealed class ConversationOwnershipException : ConversationStoreException
+{
+    public ConversationOwnershipException(string message)
+        : base(message)
+    {
+    }
+
+    public ConversationOwnershipException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+}
