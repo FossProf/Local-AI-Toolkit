@@ -68,7 +68,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Profile-backed conversations persist the fully resolved system/model/options plus profile ID/revision as an immutable snapshot. Editing or deleting a profile does not alter an existing conversation. Imports validate atomically, reject overwrite/default changes unless opted in, and support import-as-copy. Existing non-profile creation remains unchanged.
 
 ## Outstanding findings / tech debt
-- S5.2, S6.2, and S8.2/S8.3.1 are externally accepted; S7/S7.1/S7.2/S8/S8.1/S8.3/S8.4/S8.5 remain implemented and pending external review (no self-approval).
+- S0-S7 are externally accepted; S8/S8.1/S8.3/S8.4/S8.5/S8.6/S8.6.1 remain implemented and pending external review (no self-approval).
 - Phase A closes the remaining UI-gate corrections: normalized model fallback and explicit host validation, owner release for disposed idle faulted conversations, authoritative finalization preservation, and focused resolver/persistence regression coverage. Persistence faults remain explicit and require recovery; no persistence failure is suppressed.
 - SQLite files are not encrypted at rest; local machine/account protection is the current boundary.
 - Streaming reasoning separation remains deterministic-only with baseline `qwen2.5:7b` (KI-004).
