@@ -96,6 +96,8 @@ await foreach (var update in conversation.StreamAsync("Reply with exactly: Local
 ```
 Streaming uses `IStreamingChatProvider` (`IAsyncEnumerable`); non-streaming `IChatProvider` is unchanged. The reusable `LocalAI.Chat.Wpf.ChatControl` is MVVM-based and host-composed: it displays history, streams assistant content, separates reasoning, supports cancellation/recovery/profile selection, and restores persistent conversations. Standalone and SampleHost use SQLite and Ollama at the host boundary. The development host supplies `qwen2.5:7b`, temperature 0.1, context 4096, keep-alive 15m, and an explicit 2048-token output default.
 
+S9.1 host context integrity is implemented and pending external review. Context payloads are transient, rendered with deterministic structured boundaries and bounded character budgets, and request-scoped WPF context is forwarded under shared operation ownership; derived assistant responses remain ordinary persisted history.
+
 ## S5 local SQLite persistence
 ```csharp
 using LocalAI.Core.Conversation;

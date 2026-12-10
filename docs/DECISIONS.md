@@ -185,3 +185,11 @@
 - **Decision:** Keep host context provider/UI/storage independent through immutable Core snapshots. Conversation-scoped items are explicitly replaceable/removable; request-scoped items exist for one request. Compose context as bounded, deterministic, untrusted user-role reference data after system/profile instructions and completed inference history, before current input. Reject invalid/over-budget input rather than silently truncating, and never persist injected context or replay it after restore.
 - **Rationale:** Gives hosts explicit scoped context without changing conversation truth, system-instruction authority, or storage schemas.
 - **Impact:** Core exposes context contracts and request parameters; WPF exposes coordinated conversation-context mutation; SampleHost has only a synthetic marker demonstration. Token-aware budgeting, retrieval, RAG, injection defense, and production host integrations remain out of scope.
+
+## D-031 - S9.1 context lifetime and rendered budget
+
+- **Date:** 2026-12-10
+- **Status:** Implemented (pending external review)
+- **Decision:** Treat injected context as transient input, while treating assistant responses as normal conversation data. Responses may preserve facts derived from context and may be persisted/replayed; removing context does not erase those facts. Enforce the character budget over the exact combined structured rendering, including framing and escaping, and reject before persistence or inference.
+- **Rationale:** Separates lifecycle of host input from ordinary assistant history and makes budget behavior deterministic without claiming token precision or injection immunity.
+- **Impact:** Added structured JSON boundaries, reserved-marker escaping, WPF request-scoped send API, and targeted lifecycle/persistence tests. Project isolation remains a host responsibility through separate conversations.

@@ -403,6 +403,13 @@
 - Added explicit conversation replacement/removal and request-scoped composition. Context is untrusted user-role reference data, excluded from persistent history and restored inference, and captured immutably for in-flight requests.
 - Added WPF host APIs and a synthetic SampleHost HOST_ALPHA/HOST_BETA demonstration.
 - Approved elevated restore, Debug/Release builds, and deterministic Release tests passed 227/227. No S10 work started.
+
+### S9.1 - Host context integrity (pending external review)
+
+- Enforced rendered character budgets over complete structured context framing and combined conversation/request context; invalid entries and reserved delimiters are rejected or escaped deterministically.
+- Added explicit WPF request-scoped send integration while preserving ordinary UI send behavior and shared operation ownership.
+- Documented transient payload versus persisted/replayed derived assistant information and added cancellation/recovery, persistence, validation, and WPF regressions.
+- Deterministic Release verification passed 232/232. Release SampleHost completed HOST_ALPHA (`00:01:16.3345565`, 315 displayed tokens) and HOST_BETA (`00:00:25.8896157`, 350 displayed tokens) checks with qwen2.5:7b. The Beta prompt was manually submitted twice as `What is the current project marker?What is the current project marker?`; the GUI does not expose raw request arrays, so exact composition remains covered by deterministic capture tests.
 # S8 - Standalone application management (pending external review)
 
 - Replaced the minimal Standalone window with a resizable conversation-management shell: recent conversation sidebar, title search, open/new/rename/delete actions with confirmation, active-chat restoration, and the existing reusable `ChatControl` as the main surface.

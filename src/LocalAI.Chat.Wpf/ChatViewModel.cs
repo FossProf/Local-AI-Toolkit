@@ -416,14 +416,17 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         }
     }
 
-    public Task SendAsync()
+    public Task SendAsync() => SendAsync(null);
+
+    public Task SendAsync(IReadOnlyList<HostContextItem>? requestContext, CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
         if (_coordinator.IsBusy) throw new InvalidOperationException("Another host operation is already in progress.");
+        var contextSnapshot = requestContext?.ToArray();
         lock (_lifecycleGate)
         {
             if (_activeSendTask is not null) throw new InvalidOperationException("A generation is already in progress.");
-            _activeSendTask = SendCoreAsync();
+            _activeSendTask = SendCoreAsync(contextSnapshot, cancellationToken);
             return ObserveSendAsync(_activeSendTask);
         }
     }
@@ -444,10 +447,10 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         }
     }
 
-    private async Task SendCoreAsync()
+    private async Task SendCoreAsync(IReadOnlyList<HostContextItem>? requestContext, CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
-        using var operation = await EnterOperationAsync(_lifetimeCts.Token);
+        using var operation = await EnterOperationAsync(cancellationToken);
         var conversation = _conversation ?? throw new InvalidOperationException("The conversation is not initialized.");
         var userText = InputText.Trim();
         if (userText.Length == 0 || IsGenerating) return;
@@ -478,7 +481,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
 
         try
         {
-            await foreach (var update in conversation.StreamAsync(userText, sendCts.Token))
+            await foreach (var update in conversation.StreamAsync(userText, sendCts.Token, requestContext))
             {
                 if (update is ConversationDelta delta)
                 {

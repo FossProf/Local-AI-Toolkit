@@ -375,6 +375,27 @@ public sealed class SqliteConversationStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task DerivedInformationFromInjectedContextIsPersistedAndReplayed()
+    {
+        using var store = CreateStore();
+        await store.InitializeAsync();
+        using var provider = new FakeStreamingProvider(response: "Derived HOST_ALPHA");
+        using var conversation = await ChatConversation.CreateAsync(provider, store, new CreateConversationRequest { Title = "Derived context" });
+        var conversationId = conversation.ConversationId!.Value;
+        conversation.ReplaceContext([new HostContextItem { Id = Guid.NewGuid(), Source = "synthetic", Content = "HOST_ALPHA" }]);
+
+        await conversation.SendAsync("What marker is active?");
+        var persisted = await store.GetConversationAsync(conversationId);
+        Assert.Contains("Derived HOST_ALPHA", persisted.Turns.Single().AssistantMessage);
+
+        using var restored = await ChatConversation.RestoreAsync(provider, store, conversationId);
+        await restored.SendAsync("Repeat the derived marker.");
+        var request = provider.Requests[^1];
+        Assert.Contains(request.Messages, message => message.Role == ChatRole.Assistant && message.Content == "Derived HOST_ALPHA");
+        Assert.DoesNotContain(request.Messages, message => message.Content.Contains("HOST CONTEXT", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task PersistentConversation_ResetAsyncClearsPersistedTurnsAndRetainsSystemInstruction()
     {
         using var store = CreateStore();
@@ -1230,6 +1251,7 @@ public sealed class SqliteConversationStoreTests : IDisposable
     private sealed class FakeStreamingProvider : IStreamingChatProvider, IDisposable
     {
         private readonly bool _cancelled;
+        private readonly string _response;
         private readonly TaskCompletionSource? _streamEntered;
         private readonly TaskCompletionSource? _streamRelease;
         private int _requestCount;
@@ -1237,9 +1259,11 @@ public sealed class SqliteConversationStoreTests : IDisposable
         public FakeStreamingProvider(
             bool cancelled = false,
             TaskCompletionSource? streamEntered = null,
-            TaskCompletionSource? streamRelease = null)
+            TaskCompletionSource? streamRelease = null,
+            string response = "answer")
         {
             _cancelled = cancelled;
+            _response = response;
             _streamEntered = streamEntered;
             _streamRelease = streamRelease;
         }
@@ -1291,7 +1315,7 @@ public sealed class SqliteConversationStoreTests : IDisposable
                 throw new AiProviderException(AiProviderErrorCategory.Cancelled, "cancelled");
             }
 
-            yield return new ChatStreamDelta { Content = "answer" };
+            yield return new ChatStreamDelta { Content = _response };
             if (_streamEntered is not null && _streamRelease is not null)
             {
                 _streamEntered.TrySetResult();

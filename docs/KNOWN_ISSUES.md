@@ -107,3 +107,10 @@
 - **Severity:** Design limitation
 - **Description:** Host context uses a deterministic character budget; Core makes no exact token-count claim. Context is explicitly untrusted reference data, so injection resistance is not implied. Context is not retrieved implicitly and is not persisted.
 - **Status:** Documented; broader token-aware budgeting, retrieval, and prompt-injection defenses remain out of scope.
+
+## KI-019 - S9.1 live raw prompt capture limitation
+
+- **Observed:** 2026-12-10 (S9.1)
+- **Severity:** Verification limitation
+- **Description:** Release SampleHost completed synthetic HOST_ALPHA and HOST_BETA marker checks, but the GUI does not expose raw `ChatRequest` arrays. Exact request composition is covered by deterministic request-capture tests; live evidence records the exact displayed/submitted prompts and outputs.
+- **Status:** Open pending external/manual verification; deterministic request-composition evidence is complete.

@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using LocalAI.Chat.Wpf;
 using LocalAI.Core.Abstractions;
+using LocalAI.Core.Context;
 using LocalAI.Core.Models;
 using LocalAI.Core.Persistence;
 using LocalAI.Core.Profiles;
@@ -25,6 +26,24 @@ public sealed class ChatViewModelTests
         Assert.Equal("world", viewModel.Messages[1].Content);
         Assert.Contains(viewModel.Messages, item => item.IsReasoning && item.Content == "private reasoning");
         Assert.DoesNotContain(viewModel.Messages, item => !item.IsReasoning && item.Content.Contains("private reasoning", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RequestScopedContextIsForwardedOnlyForExplicitSend()
+    {
+        using var provider = new FakeProvider();
+        await using var viewModel = new ChatViewModel(provider);
+        await viewModel.InitializeAsync();
+        viewModel.InputText = "first";
+        await viewModel.SendAsync([new HostContextItem
+        {
+            Id = Guid.NewGuid(), Source = "synthetic", Content = "REQUEST_ONLY", Scope = HostContextScope.Request
+        }]);
+
+        Assert.Contains("REQUEST_ONLY", provider.LastRequest!.Messages.Single(message => message.Content.Contains("HOST CONTEXT", StringComparison.Ordinal)).Content);
+        viewModel.InputText = "second";
+        await viewModel.SendAsync();
+        Assert.DoesNotContain("REQUEST_ONLY", string.Join("\n", provider.LastRequest!.Messages.Select(message => message.Content)));
     }
 
     [Fact]

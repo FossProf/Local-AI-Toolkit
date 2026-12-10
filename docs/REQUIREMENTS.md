@@ -14,6 +14,8 @@ Status legend: **[C]** current slice scope / implemented foundation, **[F]** fut
 - **FR-06 [C/S5]** Support local conversation persistence (SQLite create/list/restore/rename/delete, turn begin/finalize, interrupted-turn recovery) while preserving S4 commit/cancellation semantics. No automatic replay, synchronization, or remote transfer.
 - **FR-07 [F/S6]** Support profiles (model/system prompt/parameters).
 - **FR-08 [C/S9]** Support host-provided context injection through provider-neutral, scoped immutable request snapshots.
+  - Injected payload is transient and never persisted as context; derived assistant information may be persisted and replayed. Context removal is not information erasure, and project isolation requires separate conversations.
+  - Reject invalid or over-budget rendered context before persistence/inference; no silent truncation or prompt-injection immunity is claimed.
 - **FR-09 [F/S10]** Support headless programmatic AI access (no UI dependency). S1 provides headless provider execution; higher-level app API remains future.
 - **FR-10 [F/S11]** Support structured output.
 - **FR-11 [F/S13-16]** Support agent tools with permission enforcement and approval flow.

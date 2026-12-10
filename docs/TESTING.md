@@ -226,6 +226,13 @@ User-confirmed desktop launch verification completed for both shells (KI-002 res
 - New Core regressions: `NoContextPreservesExistingRequestShape`, `ContextIsOrderedAndComposedAfterCompletedHistory`, `RequestContextExpiresAndConversationContextCanBeReplacedOrRemoved`, `ContextSnapshotIsImmutableForCapturedRequest`, `ContextIsIsolatedAcrossConversations`, and `ContextBudgetRejectsOverflowWithoutOmission` (6/6). Storage coverage adds `InjectedContextIsNotPersistedOrReplayedAfterRestore`.
 - Request capture verifies deterministic system/history/context/current-input ordering. Context replacement/removal, isolation, in-flight immutability, budget rejection, and persistence exclusion are behavioral tests; no source-text substitutes are used.
 - No qwen2.5:7b live inference or desktop context demonstration was run in this verification pass; no live evidence is claimed. SampleHost contains the synthetic HOST_ALPHA/HOST_BETA demonstration for external/manual verification.
+
+## S9.1 host context integrity
+
+- Focused regressions: Core context suite **8/8**, WPF request-scoped send integration **1/1**, and SQLite derived-information persistence **1/1**. The full deterministic Release suite passed **232/232**: Core 50, Ollama 83, Benchmarks 15, Storage 47, WPF 37.
+- Coverage includes rendered framing overhead, combined conversation/request budget overflow, null/invalid/duplicate context rejection, reserved-marker escaping, request-context expiration, cancellation/recovery without request-context leakage, WPF forwarding under shared admission, and persistence/replay of assistant-derived marker information without persisting the injected payload.
+- Restore and Debug/Release builds passed in the approved elevated environment. The un-elevated SDK metadata access limitation remains KI-017.
+- Release SampleHost launched with `qwen2.5:7b`, showed Reachable/Available and HOST_ALPHA/HOST_BETA controls, and completed both synthetic marker checks. With HOST_ALPHA, the exact displayed prompt was `What is the current project marker?`; the output was `The current project marker is "HOST_ALPHA".`, outcome `Completed`, elapsed `00:01:16.3345565`, and displayed usage `315` tokens. With HOST_BETA, the manual entry sequence duplicated the prompt, so the exact submitted prompt was `What is the current project marker?What is the current project marker?`; the output was `The current project marker is \`HOST_BETA\`.`, outcome `Completed`, elapsed `00:00:25.8896157`, and displayed usage `350` tokens. The GUI does not expose raw ChatRequest arrays; deterministic request-capture tests cover exact composition. The app was closed without stopping Ollama.
 # S8.6 verification
 
 - Restore: PASS.
