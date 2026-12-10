@@ -41,7 +41,13 @@
                 </Style>
               </Border.Style>
               <DockPanel>
-                <Button Content="Copy" DockPanel.Dock="Right" Click="CopyMessage" Margin="8,0,0,0" Padding="6,2"/>
+                <Button DockPanel.Dock="Right" Width="26" Height="24" Padding="0" Margin="8,0,0,0" Content="⋯" Click="ShowMessageActions" ToolTip="Message actions" AutomationProperties.Name="Message actions">
+                  <Button.ContextMenu>
+                    <ContextMenu>
+                      <MenuItem Header="Copy message" Click="CopyMessageFromMenu" InputGestureText="Ctrl+C"/>
+                    </ContextMenu>
+                  </Button.ContextMenu>
+                </Button>
                 <StackPanel>
                   <DockPanel>
                     <TextBlock Text="{Binding SpeakerLabel}" FontWeight="SemiBold"/>

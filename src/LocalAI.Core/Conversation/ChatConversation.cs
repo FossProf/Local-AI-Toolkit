@@ -363,6 +363,8 @@ public sealed class ChatConversation : IDisposable
                 _revision = conversation.Revision;
                 _title = conversation.Title;
                 ReplaceHistory(conversation);
+                _turnEvidence.Clear();
+                _turnEvidence.AddRange(conversation.Turns);
                 _persistenceError = null;
                 _state = ConversationState.Idle;
             }
@@ -762,6 +764,7 @@ public sealed class ChatConversation : IDisposable
             var result = CreateResult(candidateAssistant);
 
             var persistenceSucceeded = false;
+            ConversationTurnRecord? finalizedRecord = null;
             if (_store is not null && _conversationId is not null && persistenceTurnId.HasValue)
             {
                 try
@@ -775,7 +778,7 @@ public sealed class ChatConversation : IDisposable
                     await _persistenceGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
                     try
                     {
-                        await _store.FinalizeTurnAsync(
+                        var persistedTurn = await _store.FinalizeTurnAsync(
                             _conversationId.Value,
                             persistenceTurnId.Value,
                             finalizeRevision,
@@ -783,6 +786,7 @@ public sealed class ChatConversation : IDisposable
                             CancellationToken.None,
                             _ownerId).ConfigureAwait(false);
                         persistenceSucceeded = true;
+                        finalizedRecord = persistedTurn;
                     }
                     finally
                     {
@@ -808,7 +812,7 @@ public sealed class ChatConversation : IDisposable
                 // conversation is still streaming, nor Idle before the in-memory commit.
             }
 
-            FinalizeTurn(turnCts, turnDone, candidateAssistant, persistenceSucceeded);
+            FinalizeTurn(turnCts, turnDone, candidateAssistant, persistenceSucceeded, finalizedRecord);
             finalized = true;
 
             yield return new ConversationTurnCompleted { Result = result };
@@ -938,7 +942,7 @@ public sealed class ChatConversation : IDisposable
             await _persistenceGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
             try
             {
-                await _store.FinalizeTurnAsync(
+                var persistedTurn = await _store.FinalizeTurnAsync(
                     _conversationId.Value,
                     persistenceTurnId.Value,
                     revision,
@@ -949,6 +953,7 @@ public sealed class ChatConversation : IDisposable
                 lock (_gate)
                 {
                     _revision++;
+                    AddOrReplaceTurnEvidence(persistedTurn);
                 }
             }
             finally
@@ -1011,7 +1016,8 @@ public sealed class ChatConversation : IDisposable
         CancellationTokenSource turnCts,
         TaskCompletionSource turnDone,
         ChatMessage? committedAssistant = null,
-        bool persistenceSucceeded = false)
+        bool persistenceSucceeded = false,
+        ConversationTurnRecord? persistedTurn = null)
     {
         var releaseOwner = false;
         lock (_gate)
@@ -1019,6 +1025,10 @@ public sealed class ChatConversation : IDisposable
             if (persistenceSucceeded)
             {
                 _revision++;
+                if (persistedTurn is not null)
+                {
+                    AddOrReplaceTurnEvidence(persistedTurn);
+                }
                 if (committedAssistant is not null)
                 {
                     _history.Add(committedAssistant);
@@ -1102,6 +1112,13 @@ public sealed class ChatConversation : IDisposable
                 _inferenceHistory.Add(ChatMessage.Assistant(turn.AssistantMessage));
             }
         }
+    }
+
+    private void AddOrReplaceTurnEvidence(ConversationTurnRecord turn)
+    {
+        _turnEvidence.RemoveAll(existing => existing.Id == turn.Id);
+        _turnEvidence.Add(turn);
+        _turnEvidence.Sort((left, right) => left.Sequence.CompareTo(right.Sequence));
     }
 
     private void CancelSource(CancellationTokenSource? source)

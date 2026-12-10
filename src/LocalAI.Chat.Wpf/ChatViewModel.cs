@@ -474,13 +474,17 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
 
                     if (!string.IsNullOrEmpty(delta.Content))
                     {
-                        await PublishAsync(() => assistant.Content += delta.Content);
+                        await PublishAsync(() =>
+                        {
+                            if (IsCurrentGeneration(generationId)) assistant.Content += delta.Content;
+                        });
                     }
                     if (!string.IsNullOrEmpty(delta.Reasoning))
                     {
                         reasoning ??= new ChatMessageItem(ChatRole.Assistant, string.Empty, isReasoning: true) { StatusText = "Reasoning" };
                         await PublishAsync(() =>
                         {
+                            if (!IsCurrentGeneration(generationId)) return;
                             if (!Messages.Contains(reasoning)) Messages.Add(reasoning);
                             reasoning.Content += delta.Reasoning;
                         });
@@ -747,6 +751,10 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
             await completion.Task.ConfigureAwait(false);
         }
     }
+
+    private bool IsCurrentGeneration(long generationId) =>
+        Volatile.Read(ref _generationId) == generationId
+        && Volatile.Read(ref _cancelledGenerationId) != generationId;
 
     private void RaiseCommandState()
     {

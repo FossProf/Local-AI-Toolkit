@@ -1,8 +1,8 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S8.5 - Cancellation integrity
-- **Status:** Implemented (pending external review; S8.4 is not self-accepted)
+- **Slice:** S8.6 - Final standalone corrections
+- **Status:** Implemented (pending external review; no self-approval)
 
 ## S0/S0.1/S1/S2 status
 - S0/S0.1: **Externally accepted** (2026-12-07). KI-002 resolved via user-confirmed desktop verification.
@@ -39,6 +39,7 @@
 - S8.4: Extended shared leases through replacement publication and cleanup, added foreign/released lease validation and dispatcher-safe coordinator notifications, routed embedded chat navigation through the host, hardened identity/profile/settings synchronization, and preserved atomic settings replacement. No S9 work was started.
 - S8.5: Corrected cancellation ownership publication, late-delta suppression, and inference-context construction. Display/persistence retains cancelled user input and partial evidence, while subsequent inference uses only the system message and committed completed exchanges. Persistent restore applies the same filtering. No S9 work was started.
 - S8.5 addendum: ChatControl now uses explicit role and turn metadata for speaker labels, alignment, visual distinction, model/profile/timestamp display, wrapping, selection, copy, reasoning separation, and restored incomplete status. Both hosts inherit the reusable presentation; no schema changes were introduced.
+- S8.6: Replaced the expanding Copy button with a fixed-size ellipsis action and native WPF context menu. Copy preserves complete content while selection/Ctrl+C remains available. Late dispatched fragments are rejected by generation identity/cancellation checks; persistent turn evidence is synchronized on finalize, restore, reset, and recovery. Standalone deletion/navigation failure paths now preserve or clear active identity according to commit state.
 
 ## Baseline (recorded from external review; not production-qualified)
 - Provider/runtime: Ollama 0.40.21, default endpoint http://127.0.0.1:11434 (loopback-only enforced for provider/diagnostics).

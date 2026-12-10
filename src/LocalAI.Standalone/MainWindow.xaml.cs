@@ -105,9 +105,15 @@ public partial class MainWindow : Window
     {
         if (_suppressSelection || _switching || _management.IsRefreshing || _management.IsShuttingDown || e.AddedItems.Count == 0 || e.AddedItems[0] is not ConversationSummary summary) return;
         if (_chat?.IsGenerating == true) { MessageBox.Show(this, "Cancel or complete the active response before switching conversations.", "Generation active", MessageBoxButton.OK, MessageBoxImage.Information); return; }
-        var previousSelection = _management.SelectedConversation;
+        var previousActiveId = _chat?.ConversationId;
         try { _switching = true; var previous = _chat; await _management.OpenAndReplaceAsync(summary.Id, previous, PublishChat); }
-        catch (Exception ex) { _management.SelectedConversation = previousSelection; ShowError(ex); }
+        catch (Exception ex)
+        {
+            _management.SelectedConversation = previousActiveId is Guid id
+                ? _management.Conversations.FirstOrDefault(item => item.Id == id)
+                : null;
+            ShowError(ex);
+        }
         finally { _switching = false; }
     }
 
@@ -124,7 +130,23 @@ public partial class MainWindow : Window
         var targetId = _management.SelectedConversation?.Id;
         if (targetId is null || MessageBox.Show(this, "Delete this saved conversation permanently?", "Confirm deletion", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         if (_chat?.IsGenerating == true) { MessageBox.Show(this, "Cancel or complete the active response first."); return; }
-        try { _chat = await _management.DeleteAndReplaceAsync(targetId.Value, _chat); Chat.DataContext = _chat; } catch (Exception ex) { _chat = null; Chat.DataContext = null; ShowError(ex); }
+        var previous = _chat;
+        try { _chat = await _management.DeleteAndReplaceAsync(targetId.Value, previous); Chat.DataContext = _chat; }
+        catch (Exception ex)
+        {
+            var deletionCommitted = !_management.Conversations.Any(item => item.Id == targetId.Value);
+            if (deletionCommitted)
+            {
+                _chat = null;
+                Chat.DataContext = null;
+            }
+            else
+            {
+                _chat = previous;
+                Chat.DataContext = previous;
+            }
+            ShowError(ex);
+        }
     }
 
     private void NewProfile(object sender, RoutedEventArgs e) { _management.PrepareNewProfile(); }

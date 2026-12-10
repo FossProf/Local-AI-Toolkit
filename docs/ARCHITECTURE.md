@@ -141,3 +141,11 @@ Standalone host management serializes initialization, navigation, profile/settin
 Generation cancellation owns a per-send CTS and generation identity before the UI publishes `Generating`. The shared operation lease remains held through provider stream enumeration/disposal and persistence finalization. Core checks cancellation before publishing each delta, and the ViewModel ignores stale-generation deltas. Send remains unavailable until cleanup and finalization finish. This is client/transport cancellation; server-side Ollama cancellation is not claimed.
 
 The reusable `ChatControl` presents `ChatMessageItem` role and turn metadata directly. Speaker labels, user/assistant/reasoning alignment, backgrounds, response model, profile identity, and nullable timestamps are presentation properties; missing historical metadata remains absent. Persistent `CreatedAtUtc`, `CompletedAtUtc`, and `Model` values are mapped from `ConversationTurnRecord`, while incomplete status and reasoning remain separate. Standalone and SampleHost inherit this behavior through their composed ChatControl instances.
+
+## S8.6 message actions and evidence consistency
+
+`ChatControl` renders one fixed-size message-action button in each message header. Its native WPF `ContextMenu` exposes `Copy message`; the action copies complete role-bound message content without changing existing read-only body selection or Ctrl+C behavior. The action is independent of message wrapping, and restored messages use the same metadata-driven presentation.
+
+`ChatViewModel` validates generation identity and cancellation inside dispatched fragment publication, so queued UI callbacks cannot append content or reasoning after cancellation or replacement. `ChatConversation` replaces turn evidence by turn identity on successful finalization and rebuilds it from persistence on construction, reset, and recovery; no historical metadata is fabricated.
+
+Standalone deletion distinguishes pre-commit failure from committed deletion: before commit the existing active chat remains usable, while after commit the deleted identity is cleared even if replacement creation fails. Rejected navigation restores the selection associated with the actual active conversation ID. Replacement/publication remains under the existing host operation coordination boundary.

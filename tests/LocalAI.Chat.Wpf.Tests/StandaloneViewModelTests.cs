@@ -56,6 +56,49 @@ public sealed class StandaloneViewModelTests : IDisposable
         store.Dispose();
     }
 
+    [Fact]
+    public async Task FailedDeleteBeforeCommitPreservesActiveSelection()
+    {
+        using var store = CreateStore();
+        await store.InitializeAsync();
+        var created = await store.CreateConversationAsync(new CreateConversationRequest { Title = "Active", Model = "fake" });
+        using var coordinator = new OperationCoordinator();
+        await using var viewModel = new StandaloneViewModel(
+            store, store, new StandaloneSettings(),
+            (_, _) => throw new InvalidOperationException("replacement should not start"),
+            (_, _) => Task.CompletedTask,
+            (_, _) => Task.FromResult(created.Id), coordinator);
+        await viewModel.InitializeAsync();
+        viewModel.SelectedConversation = viewModel.Conversations.Single();
+        store.Dispose();
+
+        await Assert.ThrowsAnyAsync<Exception>(() => viewModel.DeleteAndReplaceAsync(created.Id, null));
+
+        Assert.Equal(created.Id, viewModel.SelectedConversation?.Id);
+    }
+
+    [Fact]
+    public async Task CommittedDeleteDoesNotRetainDeletedSelectionWhenReplacementFails()
+    {
+        using var store = CreateStore();
+        await store.InitializeAsync();
+        var deleted = await store.CreateConversationAsync(new CreateConversationRequest { Title = "Delete me", Model = "fake" });
+        await store.CreateConversationAsync(new CreateConversationRequest { Title = "Replacement", Model = "fake" });
+        using var coordinator = new OperationCoordinator();
+        await using var viewModel = new StandaloneViewModel(
+            store, store, new StandaloneSettings(),
+            (_, _) => throw new InvalidOperationException("replacement failed"),
+            (_, _) => Task.CompletedTask,
+            (_, _) => Task.FromResult(deleted.Id), coordinator);
+        await viewModel.InitializeAsync();
+        viewModel.SelectedConversation = viewModel.Conversations.Single(item => item.Id == deleted.Id);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => viewModel.DeleteAndReplaceAsync(deleted.Id, null));
+
+        Assert.DoesNotContain(viewModel.Conversations, item => item.Id == deleted.Id);
+        Assert.NotEqual(deleted.Id, viewModel.SelectedConversation?.Id);
+    }
+
     private SqliteConversationStore CreateStore()
     {
         Directory.CreateDirectory(_directory);

@@ -88,3 +88,9 @@
 - **Severity:** Low (verification limitation)
 - **Description:** Cancellation/recovery and persistent restored-context behavior were verified, but the S8 settings persistence workflow was not rerun during S8.5. Existing deterministic settings coverage and S8.4 evidence remain retained.
 - **Status:** Open pending external/user verification; no new settings defect is known.
+
+## KI-016 - S8.6 desktop settings workflow not rerun
+- **Observed:** 2026-12-10 (S8.6)
+- **Severity:** Low (verification limitation)
+- **Description:** Deterministic isolated settings coverage remains green, but the desktop save/restart workflow was not rerun during S8.6. This is an evidence limitation, not a known settings failure.
+- **Status:** Open pending external/user verification.

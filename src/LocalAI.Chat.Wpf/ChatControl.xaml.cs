@@ -24,9 +24,27 @@ public partial class ChatControl : UserControl
         }
     }
 
+    private void ShowMessageActions(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button button)
+        {
+            button.ContextMenu!.PlacementTarget = button;
+            button.ContextMenu.IsOpen = true;
+        }
+    }
+
+    private void CopyMessageFromMenu(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Parent: ContextMenu menu }
+            && menu.PlacementTarget is FrameworkElement { DataContext: ChatMessageItem message })
+        {
+            Clipboard.SetText(message.Content);
+        }
+    }
+
     private void CopyMessage(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: ChatMessageItem message } && message.Role == ChatRole.Assistant)
+        if (sender is FrameworkElement { DataContext: ChatMessageItem message })
         {
             Clipboard.SetText(message.Content);
         }

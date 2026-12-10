@@ -271,4 +271,5 @@ public sealed class ChatViewModelTests
         public Task SetDefaultProfileAsync(Guid profileId, long expectedRevision, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task DeleteProfileAsync(Guid profileId, long expectedRevision, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
+
 }

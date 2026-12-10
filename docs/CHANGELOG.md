@@ -378,6 +378,13 @@
 - Preserved restored profile provenance, checked availability for the actual selected model, marked failed/cancelled output incomplete, and synchronized persistent owner release with store mutations.
 - Corrected source Ollama defaults, including max output 2048 and the configurable default inference deadline of 600 seconds; explicit timeout overrides and timeout/cancellation classification remain intact.
 - Added focused lifecycle/default regression coverage. No S8 functionality was started.
+
+### S8.6 - Final standalone corrections (pending external review)
+
+- Replaced the full-width message Copy button with a compact fixed-size ellipsis action and native WPF context menu; complete message copy, selection, and Ctrl+C remain available.
+- Synchronized persistent turn evidence across finalization, restore, reset, and recovery, and rejected late dispatched content/reasoning from cancelled generations.
+- Corrected standalone deletion and rejected-navigation handling so active identity is preserved before commit and never retains a committed deleted conversation.
+- Verification: Debug/Release builds passed with 0 errors and deterministic tests passed 218/218. Release Standalone presentation and clipboard behavior were observed; desktop settings save/restart was not rerun.
 # S8 - Standalone application management (pending external review)
 
 - Replaced the minimal Standalone window with a resizable conversation-management shell: recent conversation sidebar, title search, open/new/rename/delete actions with confirmation, active-chat restoration, and the existing reusable `ChatControl` as the main surface.

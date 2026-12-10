@@ -217,3 +217,11 @@ User-confirmed desktop launch verification completed for both shells (KI-002 res
 - User cards are right-aligned with a distinct background; assistant cards are left-aligned; reasoning cards remain separate and visually distinct. Long content wraps in selectable read-only text boxes, and copy remains available.
 - Persistent restoration maps `ConversationTurnRecord.CreatedAtUtc`, `CompletedAtUtc`, and `Model` when present. Missing historical metadata remains blank; no values are fabricated. Cancelled/failed partial evidence retains its incomplete status.
 - The new presentation regression `MessagePresentationUsesExplicitRoleAndResponseMetadata` passed. WPF tests passed 32/32; full deterministic Release tests passed **215/215** (Core 41, Ollama 83, Benchmarks 15, Storage 44, WPF 32). Debug/Release builds passed with 0 errors. A separate desktop visual acceptance run was not performed for this addendum.
+# S8.6 verification
+
+- Restore: PASS.
+- Debug and Release solution builds: PASS, 0 errors (pre-existing warnings remain).
+- Deterministic Release suite: PASS 218/218: Core 41, Ollama 83, Benchmarks 15, Storage 45, WPF 34.
+- New/retained coverage includes `PersistentTurnEvidenceUpdatesOnFinalizeRestoreAndReset`, `FailedDeleteBeforeCommitPreservesActiveSelection`, `CommittedDeleteDoesNotRetainDeletedSelectionWhenReplacementFails`, explicit role/metadata presentation, and late-fragment cancellation protection.
+- Release Standalone opened. The message surface showed right-aligned user and left-aligned assistant cards, labels, wrapping, model/profile/timestamp metadata, incomplete restored status, fixed-size ellipsis actions, and a native `Copy message` context menu. Clipboard verification copied and pasted the complete short message `what is your primary focus?`.
+- Settings save/restart was not rerun through the desktop workflow for S8.6. Existing isolated settings tests remain green; no fresh desktop settings evidence is claimed. SampleHost was not rerun.

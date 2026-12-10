@@ -482,6 +482,27 @@ public sealed class SqliteConversationStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task PersistentTurnEvidenceUpdatesOnFinalizeRestoreAndReset()
+    {
+        using var store = CreateStore();
+        using var provider = new FakeStreamingProvider();
+        using var conversation = await ChatConversation.CreateAsync(provider, store);
+
+        var result = await conversation.SendAsync("evidence prompt");
+
+        Assert.Equal(ConversationTurnOutcome.Completed, result.Outcome);
+        var liveEvidence = Assert.Single(conversation.TurnEvidence);
+        Assert.Equal("evidence prompt", liveEvidence.UserMessage);
+        Assert.Equal("answer", liveEvidence.AssistantMessage);
+
+        using var restored = await ChatConversation.RestoreAsync(provider, store, conversation.ConversationId!.Value);
+        Assert.Single(restored.TurnEvidence);
+
+        await restored.ResetAsync();
+        Assert.Empty(restored.TurnEvidence);
+    }
+
+    [Fact]
     public async Task PersistentConversation_EarlyEnumerationDisposalFinalizesAbandonedTurn()
     {
         using var store = CreateStore();
