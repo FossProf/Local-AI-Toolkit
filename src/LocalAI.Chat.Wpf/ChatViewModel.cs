@@ -114,6 +114,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         CancelCommand = new RelayCommand(Cancel, () => IsGenerating && !_disposed);
         NewConversationCommand = new AsyncCommand(() => NewConversationAsync(), () => !IsGenerating && !_disposed, ShowError);
         RecoverCommand = new AsyncCommand(RecoverAsync, () => State == ChatViewState.PersistenceFaulted && !_disposed, ShowError);
+        RefreshProviderCommand = new AsyncCommand(RefreshProviderAsync, () => !_disposed && !IsGenerating, ShowError);
     }
 
     public ObservableCollection<ChatMessageItem> Messages { get; } = new();
@@ -122,6 +123,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     public ICommand CancelCommand { get; }
     public ICommand NewConversationCommand { get; }
     public ICommand RecoverCommand { get; }
+    public ICommand RefreshProviderCommand { get; }
 
     public string InputText
     {
@@ -144,6 +146,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
             OnPropertyChanged(nameof(IsGenerating));
             OnPropertyChanged(nameof(CanSend));
             RaiseCommandState();
+            (RefreshProviderCommand as AsyncCommand)?.RaiseCanExecuteChanged();
         }
     }
 
@@ -201,6 +204,12 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     public bool IsGenerating => State is ChatViewState.Generating or ChatViewState.Cancelling;
     public bool CanSend => !_disposed && State != ChatViewState.PersistenceFaulted && !IsGenerating && !string.IsNullOrWhiteSpace(InputText) && _conversation is not null;
     public Guid? ConversationId => _conversation?.ConversationId;
+
+    private async Task RefreshProviderAsync()
+    {
+        using var operation = await EnterOperationAsync(_lifetimeCts.Token);
+        await RefreshProviderStatusAsync(operation.Token);
+    }
 
     public async Task InitializeAsync(Guid? conversationId = null, CancellationToken cancellationToken = default)
     {
@@ -287,6 +296,22 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
             await PublishAsync(() => SelectedProfile = previousProfile);
             throw;
         }
+    }
+
+    public async Task RefreshProfilesAsync(CancellationToken cancellationToken = default)
+    {
+        if (_profileStore is null) return;
+        using var operation = await EnterOperationAsync(cancellationToken);
+        var profiles = await _profileStore.ListProfilesAsync(operation.Token);
+        await PublishAsync(() =>
+        {
+            var selectedId = SelectedProfile?.Id;
+            Profiles.Clear();
+            foreach (var profile in profiles) Profiles.Add(profile);
+            SelectedProfile = selectedId is Guid id
+                ? Profiles.FirstOrDefault(profile => profile.Id == id)
+                : Profiles.FirstOrDefault(profile => profile.IsDefault) ?? Profiles.FirstOrDefault();
+        });
     }
 
     public Task SendAsync()

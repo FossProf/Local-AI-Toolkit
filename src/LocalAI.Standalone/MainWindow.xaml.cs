@@ -1,8 +1,10 @@
 using System.ComponentModel;
+using System.IO;
 using System.Windows;
 using Microsoft.Win32;
 using LocalAI.Chat.Wpf;
 using LocalAI.Core.Models;
+using LocalAI.Core.Conversation;
 using LocalAI.Core.Persistence;
 using LocalAI.Core.Profiles;
 using LocalAI.Providers.Ollama;
@@ -18,12 +20,15 @@ public partial class MainWindow : Window
     private readonly StandaloneViewModel _management;
     private ChatViewModel? _chat;
     private bool _closeCompleted;
+    private Task? _shutdownTask;
     private bool _switching;
+    private bool _suppressSelection;
 
     public MainWindow()
     {
         InitializeComponent();
-        _settings = StandaloneSettings.Load();
+        try { _settings = StandaloneSettings.Load(); }
+        catch (Exception ex) { _settings = new StandaloneSettings(); _startupWarning = ex.Message; }
         var options = new OllamaOptions
         {
             Endpoint = new Uri(_settings.Endpoint), DefaultModel = _settings.DefaultModel,
@@ -32,10 +37,22 @@ public partial class MainWindow : Window
         };
         _provider = new OllamaChatProvider(options);
         _store = new SqliteConversationStore();
-        _management = new StandaloneViewModel(_store, _store, _settings, CreateChatAsync, DisposeChatAsync);
+        _management = new StandaloneViewModel(_store, _store, _settings, CreateChatAsync, DisposeChatAsync, CreateConversationAsync);
         DataContext = _management;
         Loaded += OnLoaded;
         Closing += OnClosing;
+    }
+
+    private string? _startupWarning;
+
+    private async Task<Guid> CreateConversationAsync(AiProfile? profile, CancellationToken cancellationToken)
+    {
+        var selected = profile ?? await _store.GetDefaultProfileAsync(cancellationToken);
+        using var conversation = await ChatConversation.CreateFromProfileAsync(
+            _provider, _store, _store, selected.Id,
+            providerDefaults: new ProfileResolutionDefaults { Model = _settings.DefaultModel, Options = _settings.Options },
+            cancellationToken: cancellationToken);
+        return conversation.ConversationId!.Value;
     }
 
     private async Task<ChatViewModel> CreateChatAsync(Guid? id)
@@ -49,13 +66,14 @@ public partial class MainWindow : Window
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
-        try { await _management.InitializeAsync(); var current = _management.Conversations.FirstOrDefault(); _chat = current is null ? await _management.CreateNewAsync() : await _management.OpenAsync(current.Id); Chat.DataContext = _chat; }
+        try { _suppressSelection = true; await _management.InitializeAsync(); var current = _management.Conversations.FirstOrDefault(); _chat = current is null ? await _management.CreateNewAsync() : await _management.OpenAsync(current.Id); Chat.DataContext = _chat; if (_startupWarning is not null) ShowError(new InvalidDataException(_startupWarning)); }
         catch (Exception ex) { ShowError(ex); }
+        finally { _suppressSelection = false; }
     }
 
     private async void ConversationSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
-        if (_switching || e.AddedItems.Count == 0 || e.AddedItems[0] is not ConversationSummary summary) return;
+        if (_suppressSelection || _switching || _management.IsShuttingDown || e.AddedItems.Count == 0 || e.AddedItems[0] is not ConversationSummary summary) return;
         if (_chat?.IsGenerating == true) { MessageBox.Show(this, "Cancel or complete the active response before switching conversations.", "Generation active", MessageBoxButton.OK, MessageBoxImage.Information); return; }
         try { _switching = true; var replacement = await _management.OpenAsync(summary.Id); var previous = _chat; _chat = replacement; Chat.DataContext = replacement; if (previous is not null) await previous.DisposeAsync(); }
         catch (Exception ex) { ShowError(ex); }
@@ -65,31 +83,46 @@ public partial class MainWindow : Window
     private async void NewConversation(object sender, RoutedEventArgs e)
     {
         if (_chat?.IsGenerating == true) { MessageBox.Show(this, "Cancel or complete the active response first."); return; }
-        try { var replacement = await _management.CreateNewAsync(); var previous = _chat; _chat = replacement; Chat.DataContext = replacement; if (previous is not null) await previous.DisposeAsync(); } catch (Exception ex) { ShowError(ex); }
+        try { _switching = true; var replacement = await _management.CreateNewAsync(); var previous = _chat; _chat = replacement; Chat.DataContext = replacement; if (previous is not null) await previous.DisposeAsync(); } catch (Exception ex) { ShowError(ex); } finally { _switching = false; }
     }
 
-    private async void RenameConversation(object sender, RoutedEventArgs e) { try { await _management.RenameSelectedAsync(TitleBox.Text); } catch (Exception ex) { ShowError(ex); } }
+    private async void RenameConversation(object sender, RoutedEventArgs e) { var id = _management.SelectedConversation?.Id; if (id is null) return; try { await _management.RenameAsync(id.Value, TitleBox.Text); } catch (Exception ex) { ShowError(ex); } }
 
     private async void DeleteConversation(object sender, RoutedEventArgs e)
     {
         if (_management.SelectedConversation is null || MessageBox.Show(this, "Delete this saved conversation permanently?", "Confirm deletion", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-        try { if (_chat is not null) await _chat.DisposeAsync(); await _management.DeleteSelectedAsync(); var next = _management.Conversations.FirstOrDefault(); _chat = next is null ? await _management.CreateNewAsync() : await _management.OpenAsync(next.Id); Chat.DataContext = _chat; } catch (Exception ex) { ShowError(ex); }
+        if (_chat?.IsGenerating == true) { MessageBox.Show(this, "Cancel or complete the active response first."); return; }
+        var targetId = _management.SelectedConversation.Id;
+        try { if (_chat is not null) await _chat.DisposeAsync(); await _management.DeleteAsync(targetId); var next = _management.Conversations.FirstOrDefault(); _chat = next is null ? await _management.CreateNewAsync() : await _management.OpenAsync(next.Id); Chat.DataContext = _chat; } catch (Exception ex) { ShowError(ex); }
     }
 
     private void NewProfile(object sender, RoutedEventArgs e) { _management.PrepareNewProfile(); }
     private void SyntheticProfile(object sender, RoutedEventArgs e) { _management.PrepareNewProfile(true); }
-    private async void SaveProfile(object sender, RoutedEventArgs e) { try { await _management.SaveProfileAsync(); } catch (Exception ex) { ShowError(ex); } }
-    private async void DuplicateProfile(object sender, RoutedEventArgs e) { try { await _management.DuplicateSelectedProfileAsync(); } catch (Exception ex) { ShowError(ex); } }
-    private async void DeleteProfile(object sender, RoutedEventArgs e) { if (MessageBox.Show(this, "Delete this profile? Existing conversations keep their snapshots.", "Confirm deletion", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return; try { await _management.DeleteSelectedProfileAsync(); } catch (Exception ex) { ShowError(ex); } }
-    private async void SetDefaultProfile(object sender, RoutedEventArgs e) { try { await _management.SetDefaultProfileAsync(); } catch (Exception ex) { ShowError(ex); } }
-    private async void ImportProfiles(object sender, RoutedEventArgs e) { var dialog = new OpenFileDialog { Filter = "Profile JSON (*.json)|*.json|All files (*.*)|*.*" }; if (dialog.ShowDialog(this) != true) return; try { await _management.ImportProfilesAsync(dialog.FileName, true); await _management.RefreshAsync(); } catch (Exception ex) { ShowError(ex); } }
+    private async void SaveProfile(object sender, RoutedEventArgs e) { try { await _management.SaveProfileAsync(); await RefreshChatProfilesAsync(); } catch (Exception ex) { ShowError(ex); } }
+    private async void DuplicateProfile(object sender, RoutedEventArgs e) { try { await _management.DuplicateSelectedProfileAsync(); await RefreshChatProfilesAsync(); } catch (Exception ex) { ShowError(ex); } }
+    private async void DeleteProfile(object sender, RoutedEventArgs e) { if (MessageBox.Show(this, "Delete this profile? Existing conversations keep their snapshots.", "Confirm deletion", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return; try { await _management.DeleteSelectedProfileAsync(); await RefreshChatProfilesAsync(); } catch (Exception ex) { ShowError(ex); } }
+    private async void SetDefaultProfile(object sender, RoutedEventArgs e) { try { await _management.SetDefaultProfileAsync(); await RefreshChatProfilesAsync(); } catch (Exception ex) { ShowError(ex); } }
+    private async void ImportProfiles(object sender, RoutedEventArgs e) { var dialog = new OpenFileDialog { Filter = "Profile JSON (*.json)|*.json|All files (*.*)|*.*" }; if (dialog.ShowDialog(this) != true) return; try { await _management.ImportProfilesAsync(dialog.FileName, true); await _management.RefreshAsync(); await RefreshChatProfilesAsync(); } catch (Exception ex) { ShowError(ex); } }
     private async void ExportProfiles(object sender, RoutedEventArgs e) { var dialog = new SaveFileDialog { Filter = "Profile JSON (*.json)|*.json", FileName = "localai-profiles.json" }; if (dialog.ShowDialog(this) != true) return; try { await _management.ExportProfilesAsync(dialog.FileName); } catch (Exception ex) { ShowError(ex); } }
     private void SaveSettings(object sender, RoutedEventArgs e) { try { _management.SaveSettings(); MessageBox.Show(this, "Settings saved. Restart the application to apply provider changes to new conversations.", "Settings saved", MessageBoxButton.OK, MessageBoxImage.Information); } catch (Exception ex) { ShowError(ex); } }
     private void ShowError(Exception ex) => MessageBox.Show(this, ex.Message, "LocalAI Toolkit", MessageBoxButton.OK, MessageBoxImage.Error);
+    private Task RefreshChatProfilesAsync() => _chat?.RefreshProfilesAsync() ?? Task.CompletedTask;
 
     private async void OnClosing(object? sender, CancelEventArgs e)
     {
-        if (_closeCompleted) return; e.Cancel = true;
-        try { if (_chat is not null) await _chat.DisposeAsync(); await _management.DisposeAsync(); _store.Dispose(); _provider.Dispose(); _closeCompleted = true; Close(); } catch (Exception ex) { ShowError(ex); }
+        if (_closeCompleted) return;
+        e.Cancel = true;
+        if (_shutdownTask is null) _shutdownTask = ShutdownAsync();
+        try { await _shutdownTask; } catch (Exception ex) { ShowError(ex); }
+    }
+
+    private async Task ShutdownAsync()
+    {
+        if (_chat is not null) await _chat.DisposeAsync();
+        await _management.DisposeAsync();
+        _store.Dispose();
+        _provider.Dispose();
+        _closeCompleted = true;
+        await Dispatcher.InvokeAsync(Close);
     }
 }

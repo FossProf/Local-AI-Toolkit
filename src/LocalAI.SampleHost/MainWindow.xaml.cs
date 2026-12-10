@@ -42,6 +42,7 @@ public partial class MainWindow : Window
     }
 
     private bool _closeCompleted;
+    private Task? _shutdownTask;
 
     private async void OnClosing(object? sender, CancelEventArgs e)
     {
@@ -49,14 +50,20 @@ public partial class MainWindow : Window
         e.Cancel = true;
         try
         {
-            await _viewModel.DisposeAsync();
-            _store.Dispose();
-            _provider.Dispose();
-            _ = Dispatcher.BeginInvoke(new Action(() => { _closeCompleted = true; Close(); }));
+            _shutdownTask ??= ShutdownAsync();
+            await _shutdownTask;
         }
         catch (Exception ex)
         {
             MessageBox.Show(this, ex.Message, "LocalAI shutdown failed", MessageBoxButton.OK, MessageBoxImage.Error);
         }
+    }
+
+    private async Task ShutdownAsync()
+    {
+        await _viewModel.DisposeAsync();
+        _store.Dispose();
+        _provider.Dispose();
+        await Dispatcher.InvokeAsync(() => { _closeCompleted = true; Close(); });
     }
 }

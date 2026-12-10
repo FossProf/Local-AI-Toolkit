@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed (S8.1 - Standalone functional integrity; pending external review)
+- New standalone conversations are created through the selected/default profile resolver with complete host defaults, preserving immutable configuration snapshots.
+- Serialized standalone admission now commits navigation selection only after replacement creation succeeds, captures explicit conversation mutation IDs, refreshes chat profile catalogs, and shares idempotent shutdown completion across Standalone and SampleHost.
+- Profile editor fields preserve nullable inherited options; settings validation rejects malformed/non-loopback values and saves through same-directory atomic replacement. ChatControl exposes explicit provider/model readiness refresh.
+- Focused isolated settings regressions were added. No S9 work was started.
+
 ### Added (S6 - Configurable AI profiles; pending external review)
 - Added provider-independent profile contracts with stable identity, descriptive/system configuration, optional model, inference settings, UTC metadata, revisions, default designation, field-by-field resolution, and version-1 JSON import/export validation.
 - Added SQLite `AiProfiles` persistence with non-destructive migration, revision-checked CRUD/duplication, transactional default changes, one-default uniqueness, generic built-in assistant profile, cancellation-aware operations, and overwrite-rejecting imports.

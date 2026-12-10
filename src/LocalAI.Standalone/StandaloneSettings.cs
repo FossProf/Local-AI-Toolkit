@@ -23,24 +23,52 @@ public sealed record StandaloneSettings
         "LocalAI Toolkit",
         "settings.json");
 
-    public static StandaloneSettings Load()
+    public static StandaloneSettings Load(string? path = null)
     {
+        path ??= FilePath;
+        if (!File.Exists(path)) return new StandaloneSettings();
+
         try
         {
-            if (File.Exists(FilePath))
-            {
-                var settings = JsonSerializer.Deserialize<StandaloneSettings>(File.ReadAllText(FilePath));
-                if (settings is not null) return settings;
-            }
+            var settings = JsonSerializer.Deserialize<StandaloneSettings>(File.ReadAllText(path))
+                ?? throw new InvalidDataException("The settings file is empty.");
+            settings.Validate();
+            return settings;
         }
-        catch (JsonException) { }
-        return new StandaloneSettings();
+        catch (JsonException exception)
+        {
+            throw new InvalidDataException($"The settings file is not valid JSON: {exception.Message}", exception);
+        }
     }
 
-    public void Save()
+    public void Validate()
     {
-        var directory = Path.GetDirectoryName(FilePath)!;
+        if (!Uri.TryCreate(Endpoint, UriKind.Absolute, out var endpoint)
+            || endpoint.Scheme != Uri.UriSchemeHttp || !endpoint.IsLoopback)
+            throw new ArgumentException("Endpoint must be a loopback HTTP URL.", nameof(Endpoint));
+        if (string.IsNullOrWhiteSpace(DefaultModel)) throw new ArgumentException("Default model is required.", nameof(DefaultModel));
+        if (InferenceTimeoutSeconds <= 0 || HealthTimeoutSeconds <= 0) throw new ArgumentException("Timeouts must be positive.");
+        if (Options.Temperature is not null && (!double.IsFinite(Options.Temperature.Value) || Options.Temperature is < 0 or > 2)) throw new ArgumentException("Temperature must be finite and between 0 and 2.");
+        if (Options.ContextWindow is not null && Options.ContextWindow <= 0) throw new ArgumentException("Context window must be positive.");
+        if (Options.MaxOutputTokens is not null && Options.MaxOutputTokens <= 0) throw new ArgumentException("Maximum output tokens must be positive.");
+        if (Options.KeepAlive is not null && Options.KeepAlive <= TimeSpan.Zero) throw new ArgumentException("Keep-alive must be positive.");
+    }
+
+    public void Save(string? path = null)
+    {
+        path ??= FilePath;
+        Validate();
+        var directory = Path.GetDirectoryName(path)!;
         Directory.CreateDirectory(directory);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+        var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            File.WriteAllText(temporary, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(temporary, path, true);
+        }
+        finally
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+        }
     }
 }

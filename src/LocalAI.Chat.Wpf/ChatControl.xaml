@@ -18,6 +18,7 @@
       <TextBlock Text="{Binding ProviderStatus}" VerticalAlignment="Center"/>
       <TextBlock Text=" / model " VerticalAlignment="Center"/>
       <TextBlock Text="{Binding ModelAvailability}" VerticalAlignment="Center"/>
+      <Button Content="Refresh" Command="{Binding RefreshProviderCommand}" Margin="8,0,0,0" Padding="6,0"/>
     </DockPanel>
     <ScrollViewer x:Name="HistoryScroller" Grid.Row="1" VerticalScrollBarVisibility="Auto">
       <ItemsControl ItemsSource="{Binding Messages}">

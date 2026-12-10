@@ -14,6 +14,7 @@ public sealed class StandaloneViewModel : INotifyPropertyChanged, IAsyncDisposab
     private readonly IConversationStore _store;
     private readonly IAiProfileStore _profiles;
     private readonly Func<Guid?, Task<ChatViewModel>> _createChat;
+    private readonly Func<AiProfile?, CancellationToken, Task<Guid>>? _createConversation;
     private readonly Func<ChatViewModel, Task> _disposeChat;
     private readonly SemaphoreSlim _operations = new(1, 1);
     private readonly object _lifecycleGate = new();
@@ -40,14 +41,17 @@ public sealed class StandaloneViewModel : INotifyPropertyChanged, IAsyncDisposab
     private string _settingsMaxOutput;
     private string _settingsKeepAlive;
     private bool _settingsDirty;
+    private int _activeOperations;
 
     public StandaloneViewModel(IConversationStore store, IAiProfileStore profiles, StandaloneSettings settings,
-        Func<Guid?, Task<ChatViewModel>> createChat, Func<ChatViewModel, Task> disposeChat)
+        Func<Guid?, Task<ChatViewModel>> createChat, Func<ChatViewModel, Task> disposeChat,
+        Func<AiProfile?, CancellationToken, Task<Guid>>? createConversation = null)
     {
         _store = store;
         _profiles = profiles;
         _createChat = createChat;
         _disposeChat = disposeChat;
+        _createConversation = createConversation;
         _settingsEndpoint = settings.Endpoint;
         _settingsModel = settings.DefaultModel;
         _settingsInferenceDeadline = settings.InferenceTimeoutSeconds.ToString();
@@ -82,6 +86,8 @@ public sealed class StandaloneViewModel : INotifyPropertyChanged, IAsyncDisposab
     public string SettingsMaxOutput { get => _settingsMaxOutput; set => Set(ref _settingsMaxOutput, value); }
     public string SettingsKeepAlive { get => _settingsKeepAlive; set => Set(ref _settingsKeepAlive, value); }
     public bool SettingsDirty { get => _settingsDirty; private set => Set(ref _settingsDirty, value); }
+    public bool IsBusy => _activeOperations != 0;
+    public bool IsShuttingDown => _disposed;
     public string ProfileRevisionText => SelectedProfile is null ? "No profile selected" : $"Saved revision {SelectedProfile.Revision}";
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
@@ -112,13 +118,26 @@ public sealed class StandaloneViewModel : INotifyPropertyChanged, IAsyncDisposab
     {
         lock (_lifecycleGate) if (_disposed) throw new ObjectDisposedException(nameof(StandaloneViewModel));
         await _operations.WaitAsync(cancellationToken);
-        lock (_lifecycleGate) if (_disposed) { _operations.Release(); throw new ObjectDisposedException(nameof(StandaloneViewModel)); }
-        return new OperationLease(_operations);
+        lock (_lifecycleGate)
+        {
+            if (_disposed) { _operations.Release(); throw new ObjectDisposedException(nameof(StandaloneViewModel)); }
+            _activeOperations++;
+            OnPropertyChanged(nameof(IsBusy));
+        }
+        return new OperationLease(this);
     }
 
-    private sealed class OperationLease(SemaphoreSlim gate) : IDisposable
+    private sealed class OperationLease(StandaloneViewModel owner) : IDisposable
     {
-        public void Dispose() => gate.Release();
+        public void Dispose()
+        {
+            lock (owner._lifecycleGate)
+            {
+                owner._activeOperations--;
+                owner.OnPropertyChanged(nameof(IsBusy));
+            }
+            owner._operations.Release();
+        }
     }
 
     /* The following methods are serialized by the UI's shared operation gate through their callers. */
@@ -128,34 +147,35 @@ public sealed class StandaloneViewModel : INotifyPropertyChanged, IAsyncDisposab
     {
         using var operation = await EnterOperationAsync(cancellationToken);
         var summary = Conversations.FirstOrDefault(c => c.Id == id) ?? throw new InvalidOperationException("Conversation was not found.");
+        var chat = await _createChat(id);
         SelectedConversation = summary;
-        return await _createChat(id);
+        return chat;
     }
 
     public async Task<ChatViewModel> CreateNewAsync(CancellationToken cancellationToken = default)
     {
         using var operation = await EnterOperationAsync(cancellationToken);
-        var created = await _store.CreateConversationAsync(new CreateConversationRequest { Title = "New conversation" }, cancellationToken);
+        var id = _createConversation is null
+            ? (await _store.CreateConversationAsync(new CreateConversationRequest { Title = "New conversation" }, cancellationToken)).Id
+            : await _createConversation(SelectedProfile, cancellationToken);
         await RefreshAfterMutationAsync(cancellationToken);
-        SelectedConversation = Conversations.First(c => c.Id == created.Id);
-        return await _createChat(created.Id);
+        var chat = await _createChat(id);
+        SelectedConversation = Conversations.First(c => c.Id == id);
+        return chat;
     }
 
-    public async Task RenameSelectedAsync(string title, CancellationToken cancellationToken = default)
+    public async Task RenameAsync(Guid conversationId, string title, CancellationToken cancellationToken = default)
     {
         using var operation = await EnterOperationAsync(cancellationToken);
-        if (SelectedConversation is null) return;
-        await _store.RenameConversationAsync(SelectedConversation.Id, title, cancellationToken);
+        await _store.RenameConversationAsync(conversationId, title, cancellationToken);
         await RefreshAfterMutationAsync(cancellationToken);
     }
 
-    public async Task DeleteSelectedAsync(CancellationToken cancellationToken = default)
+    public async Task DeleteAsync(Guid conversationId, CancellationToken cancellationToken = default)
     {
         using var operation = await EnterOperationAsync(cancellationToken);
-        if (SelectedConversation is null) return;
-        var id = SelectedConversation.Id;
-        await _store.DeleteConversationAsync(id, cancellationToken);
-        SelectedConversation = null;
+        await _store.DeleteConversationAsync(conversationId, cancellationToken);
+        if (SelectedConversation?.Id == conversationId) SelectedConversation = null;
         await RefreshAfterMutationAsync(cancellationToken);
     }
 
@@ -223,14 +243,17 @@ public sealed class StandaloneViewModel : INotifyPropertyChanged, IAsyncDisposab
         ProfileName = synthetic ? "Synthetic Inspection" : string.Empty;
         ProfileDescription = synthetic ? "Optional synthetic profile for manual inspection testing." : string.Empty;
         ProfileInstruction = synthetic ? "Answer concise synthetic inspection requests with Observations, Result, and Recommendation. Do not claim production qualification." : string.Empty;
-        ProfileModel = string.Empty; Temperature = "0.1"; ContextWindow = "4096"; MaxOutputTokens = "2048"; KeepAliveMinutes = "15";
+        ProfileModel = string.Empty; Temperature = string.Empty; ContextWindow = string.Empty; MaxOutputTokens = string.Empty; KeepAliveMinutes = string.Empty;
     }
-    private ChatRequestOptions ParseOptions() => new() { Temperature = Double(Temperature, "Temperature"), ContextWindow = Positive(ContextWindow, "Context window"), MaxOutputTokens = Positive(MaxOutputTokens, "Maximum output tokens"), KeepAlive = TimeSpan.FromMinutes(Positive(KeepAliveMinutes, "Keep-alive")) };
+    private ChatRequestOptions ParseOptions() => new() { Temperature = OptionalDouble(Temperature, "Temperature"), ContextWindow = OptionalPositive(ContextWindow, "Context window"), MaxOutputTokens = OptionalPositive(MaxOutputTokens, "Maximum output tokens"), KeepAlive = OptionalKeepAlive(KeepAliveMinutes, "Keep-alive") };
     private static string Required(string value, string label) => string.IsNullOrWhiteSpace(value) ? throw new ArgumentException($"{label} is required.") : value.Trim();
     private static string? BlankToNull(string value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     private static int Positive(string value, string label) => int.TryParse(value, out var result) && result > 0 ? result : throw new ArgumentException($"{label} must be a positive integer.");
     private static double Double(string value, string label) => double.TryParse(value, out var result) && double.IsFinite(result) && result >= 0 && result <= 2 ? result : throw new ArgumentException($"{label} must be a finite number from 0 to 2.");
-    private void LoadProfile(AiProfile? profile) { if (profile is null) return; ProfileName = profile.Name; ProfileDescription = profile.Description ?? string.Empty; ProfileInstruction = profile.SystemInstruction ?? string.Empty; ProfileModel = profile.Model ?? string.Empty; Temperature = profile.Options.Temperature?.ToString() ?? "0.1"; ContextWindow = profile.Options.ContextWindow?.ToString() ?? "4096"; MaxOutputTokens = profile.Options.MaxOutputTokens?.ToString() ?? "2048"; KeepAliveMinutes = ((int)(profile.Options.KeepAlive?.TotalMinutes ?? 15)).ToString(); OnPropertyChanged(nameof(ProfileRevisionText)); }
+    private static double? OptionalDouble(string value, string label) => string.IsNullOrWhiteSpace(value) ? null : Double(value, label);
+    private static int? OptionalPositive(string value, string label) => string.IsNullOrWhiteSpace(value) ? null : Positive(value, label);
+    private static TimeSpan? OptionalKeepAlive(string value, string label) => string.IsNullOrWhiteSpace(value) ? null : TimeSpan.FromMinutes(Positive(value, label));
+    private void LoadProfile(AiProfile? profile) { if (profile is null) return; ProfileName = profile.Name; ProfileDescription = profile.Description ?? string.Empty; ProfileInstruction = profile.SystemInstruction ?? string.Empty; ProfileModel = profile.Model ?? string.Empty; Temperature = profile.Options.Temperature?.ToString() ?? string.Empty; ContextWindow = profile.Options.ContextWindow?.ToString() ?? string.Empty; MaxOutputTokens = profile.Options.MaxOutputTokens?.ToString() ?? string.Empty; KeepAliveMinutes = profile.Options.KeepAlive is { } keepAlive ? ((int)keepAlive.TotalMinutes).ToString() : string.Empty; OnPropertyChanged(nameof(ProfileRevisionText)); }
     private void RefreshVisibleConversations() { VisibleConversations.Clear(); foreach (var item in Conversations.Where(c => string.IsNullOrWhiteSpace(SearchText) || c.Title.Contains(SearchText, StringComparison.OrdinalIgnoreCase)).OrderByDescending(c => c.UpdatedAtUtc)) VisibleConversations.Add(item); }
     public ValueTask DisposeAsync()
     {

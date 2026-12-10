@@ -10,9 +10,9 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S8 - Standalone application management.**
+- **S8.1 - Standalone functional integrity.**
 - **Status:** Implemented; **pending external review** (no self-approval).
-- Scope: Phase A persistence/model-resolution closure plus a reusable MVVM WPF streaming chat control and host composition. No S8 management UX, agents, tools, structured output, or remote synchronization.
+- Scope: Correct existing S8 management behavior only. No S9 context injection, agents, tools, structured output, or remote synchronization.
 
 ## Immediate objectives
 1. External review of S8, including Phase A lifecycle evidence and actual desktop evidence.
@@ -88,6 +88,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - S7.1 WPF verification: both Release hosts exposed interactive windows after correcting the incomplete copied timeout defaults. Standalone streamed `S7_1_OK` with qwen2.5:7b, showed Reachable/Available, visibly marked a cancelled partial response incomplete, and completed `S7_1_AFTER_CANCEL` afterward. Exact timings and token counts are in `docs/TESTING.md`.
 - S7.2 verification: lifecycle admission now serializes initialization, sends, profile changes, reset, recovery, and shutdown; repeated disposal shares one completion; restored profile provenance and selected-model readiness are surfaced; failed/cancelled output is incomplete; provider defaults use a fresh 600-second inference deadline and max output 2048. Release restore/build/tests passed; both hosts launched and closed, Standalone restored persisted history, and a synthetic qwen2.5:7b inspection request completed in 00:02:54.7456812 with 413 total tokens.
 - S8 verification: Standalone now exposes conversation list/search/open/new/rename/delete, profile management, import/export controls, validated local settings, and the reusable ChatControl. Release manual launch showed persisted conversations, the restored active chat, profile controls, and settings defaults; clean close was observed. Full multi-step live management and two-profile inference flows remain unexecuted.
+- S8.1 corrections: new conversation creation resolves the selected/default profile with complete host defaults; navigation selection is published after replacement creation succeeds; explicit mutation IDs, serialized management admission, nullable inherited profile options, profile-catalog refresh, atomic validated settings, explicit readiness refresh, and idempotent Standalone/SampleHost shutdown are implemented. Focused isolated settings tests pass 4/4; Debug/Release builds pass with 0 errors; full deterministic Release tests pass 187/187. A fresh desktop launch attempt produced no top-level window (`MainWindowHandle=0`) for either normal or isolated Standalone process and no startup log, so required live workflow evidence remains unavailable and is not inferred.
 - S7.1 lifecycle verification: the initial close race was reproduced and corrected; shutdown now awaits active cleanup before deferred final close. Two-profile switching and forced unavailable-runtime GUI checks were not performed (profile management is S8 scope; the user's Ollama service was not stopped).
 - S5.1 live isolation/deletion check (actual): `qwen2.5:7b` produced `ALPHA-ISOLATED` and `BETA-ISOLATED` for distinct prompts, with usage 34/6/40 and 35/6/41; metadata round-tripped, histories stayed isolated, deletion left the first conversation and made the second not found. No new model or benchmark rerun.
 - S5.2 targeted deterministic regressions now include live-turn restore/recovery ownership rejection, authoritative reset/finalization, dual abandonment failure/recovery, and disposal-after-admission. Existing S5/S5.1 live evidence is retained; no new live inference was required. S4.1 inspection evidence is explicitly unavailable beyond the existing recorded entry.
@@ -97,5 +98,5 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - S8 standalone management UX, context injection (S9), higher-level headless API (S10), structured output (S11), sample management integration (S12), tools/agents/permissions/audit (S13-S17), attachments/dictation (S18), hardening/packaging (S19-S21), FieldNote integration (S22).
 
 ## Next action / acceptance gate
-- External review of S8. Do not start S9 until S8 is accepted and the next slice is explicitly authorized.
+- Complete/report the S8.1 Release build, full deterministic suite, and actual isolated desktop workflow; then external review of S8.1. Do not start S9 until S8.1 is accepted and the next slice is explicitly authorized.
 - If a fresh session must continue pre-acceptance work, read this file plus `docs/PROJECT_STATE.md`, `docs/ARCHITECTURE.md` (S5 section), and `docs/TESTING.md` (S5 section).

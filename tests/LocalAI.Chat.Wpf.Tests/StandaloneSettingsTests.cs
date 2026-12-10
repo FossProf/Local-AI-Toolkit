@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.IO;
 using LocalAI.Standalone;
 using Xunit;
 
@@ -28,5 +29,44 @@ public sealed class StandaloneSettingsTests
         Assert.NotNull(restored);
         Assert.Equal(original.DefaultModel, restored!.DefaultModel);
         Assert.Equal(original.InferenceTimeoutSeconds, restored.InferenceTimeoutSeconds);
+    }
+
+    [Fact]
+    public void Settings_SaveAndLoad_UsesExplicitIsolatedPathAndValidates()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "localai-s81-" + Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(directory, "settings.json");
+        try
+        {
+            var original = new StandaloneSettings { DefaultModel = "synthetic-test", InferenceTimeoutSeconds = 42 };
+            original.Save(path);
+            var restored = StandaloneSettings.Load(path);
+            Assert.Equal(original.DefaultModel, restored.DefaultModel);
+            Assert.Equal(original.InferenceTimeoutSeconds, restored.InferenceTimeoutSeconds);
+            Assert.False(File.Exists(path + ".tmp"));
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public void Settings_Load_RejectsInvalidJsonAndNonLoopbackEndpoint()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "localai-s81-" + Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(directory, "settings.json");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.WriteAllText(path, "{ not json }");
+            Assert.Throws<InvalidDataException>(() => StandaloneSettings.Load(path));
+            var invalid = new StandaloneSettings { Endpoint = "https://example.invalid" };
+            Assert.Throws<ArgumentException>(() => invalid.Save(path));
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
     }
 }
