@@ -225,3 +225,10 @@ User-confirmed desktop launch verification completed for both shells (KI-002 res
 - New/retained coverage includes `PersistentTurnEvidenceUpdatesOnFinalizeRestoreAndReset`, `FailedDeleteBeforeCommitPreservesActiveSelection`, `CommittedDeleteDoesNotRetainDeletedSelectionWhenReplacementFails`, explicit role/metadata presentation, and late-fragment cancellation protection.
 - Release Standalone opened. The message surface showed right-aligned user and left-aligned assistant cards, labels, wrapping, model/profile/timestamp metadata, incomplete restored status, fixed-size ellipsis actions, and a native `Copy message` context menu. Clipboard verification copied and pasted the complete short message `what is your primary focus?`.
 - Settings save/restart was not rerun through the desktop workflow for S8.6. Existing isolated settings tests remain green; no fresh desktop settings evidence is claimed. SampleHost was not rerun.
+
+# S8.6.1 verification
+
+- Debug and Release solution builds: PASS, 0 errors through the approved elevated environment.
+- Deterministic Release suite: PASS 220/220: Core 41, Ollama 83, Benchmarks 15, Storage 45, WPF 36.
+- Behavioral coverage: `DeleteReplacementPublishesUnderActiveSharedLease`, `ShutdownDuringDeleteReplacementPreventsPublicationAndReportsCommittedFailure`, precommit deletion preservation, committed deletion replacement failure, and rejected navigation selection restoration.
+- An un-elevated build attempt reproduced KI-006's existing `MSB4184` access denial for `C:\Users\AnthonyWintergerst\AppData\Local\Microsoft SDKs`; elevated verification passed without changing permissions or SDK targets.

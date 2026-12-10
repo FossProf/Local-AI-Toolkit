@@ -103,18 +103,38 @@ public partial class MainWindow : Window
 
     private async void ConversationSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
-        if (_suppressSelection || _switching || _management.IsRefreshing || _management.IsShuttingDown || e.AddedItems.Count == 0 || e.AddedItems[0] is not ConversationSummary summary) return;
-        if (_chat?.IsGenerating == true) { MessageBox.Show(this, "Cancel or complete the active response before switching conversations.", "Generation active", MessageBoxButton.OK, MessageBoxImage.Information); return; }
         var previousActiveId = _chat?.ConversationId;
+        if (_suppressSelection || e.AddedItems.Count == 0 || e.AddedItems[0] is not ConversationSummary summary) return;
+        if (_switching || _management.IsRefreshing || _management.IsShuttingDown)
+        {
+            RestoreActiveSelection(previousActiveId);
+            return;
+        }
+        if (_chat?.IsGenerating == true)
+        {
+            RestoreActiveSelection(previousActiveId);
+            MessageBox.Show(this, "Cancel or complete the active response before switching conversations.", "Generation active", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
         try { _switching = true; var previous = _chat; await _management.OpenAndReplaceAsync(summary.Id, previous, PublishChat); }
         catch (Exception ex)
         {
-            _management.SelectedConversation = previousActiveId is Guid id
-                ? _management.Conversations.FirstOrDefault(item => item.Id == id)
-                : null;
+            RestoreActiveSelection(previousActiveId);
             ShowError(ex);
         }
         finally { _switching = false; }
+    }
+
+    private void RestoreActiveSelection(Guid? activeId)
+    {
+        try
+        {
+            _suppressSelection = true;
+            _management.SelectedConversation = activeId is Guid id
+                ? _management.Conversations.FirstOrDefault(item => item.Id == id)
+                : null;
+        }
+        finally { _suppressSelection = false; }
     }
 
     private async void NewConversation(object sender, RoutedEventArgs e)
@@ -131,22 +151,16 @@ public partial class MainWindow : Window
         if (targetId is null || MessageBox.Show(this, "Delete this saved conversation permanently?", "Confirm deletion", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         if (_chat?.IsGenerating == true) { MessageBox.Show(this, "Cancel or complete the active response first."); return; }
         var previous = _chat;
-        try { _chat = await _management.DeleteAndReplaceAsync(targetId.Value, previous); Chat.DataContext = _chat; }
-        catch (Exception ex)
+        try { await _management.DeleteAndReplaceAsync(targetId.Value, previous, PublishChat); }
+        catch (StandaloneViewModel.DeletionCommittedException ex)
         {
-            var deletionCommitted = !_management.Conversations.Any(item => item.Id == targetId.Value);
-            if (deletionCommitted)
-            {
-                _chat = null;
-                Chat.DataContext = null;
-            }
-            else
-            {
-                _chat = previous;
-                Chat.DataContext = previous;
-            }
+            RestoreActiveSelection(null);
+            _chat = null;
+            Chat.DataContext = null;
+            if (previous is not null) { try { await previous.DisposeAsync(); } catch { } }
             ShowError(ex);
         }
+        catch (Exception ex) { _chat = previous; Chat.DataContext = previous; RestoreActiveSelection(previous?.ConversationId); ShowError(ex); }
     }
 
     private void NewProfile(object sender, RoutedEventArgs e) { _management.PrepareNewProfile(); }

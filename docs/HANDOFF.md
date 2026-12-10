@@ -13,7 +13,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 
 ## Current authorized slice
 - **S8.6 - Final standalone corrections.**
-- **Status:** Implemented; **pending external review** (no self-approval).
+- **Status:** S8.6.1 implemented; **pending external review** (no self-approval).
 - Scope: compact reusable message actions, cancellation publication integrity, persistent turn evidence consistency, and standalone deletion/navigation commit handling. No S9 context injection, agents, tools, structured output, or remote synchronization.
 
 ## Immediate objectives
@@ -59,6 +59,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - S8.5 cancellation: per-generation CTS/identity is published before cancellable UI state; the shared operation lease spans stream enumeration, provider disposal, and persistence finalization. Late deltas are rejected. Display/evidence history retains cancelled prompts and partial output, while inference requests and restored conversations exclude cancelled/failed/incomplete exchanges and retain completed context. Controlled request-capture tests verify the boundary.
 - S8.5 message presentation: `ChatMessageItem` exposes explicit role-derived speaker labels and nullable model/profile/timestamp metadata. `ChatControl` renders user messages right-aligned, assistant messages left-aligned, reasoning separately, and preserves wrapping, selection, copy, and incomplete status. Persisted turn metadata is used when available; missing historical metadata remains absent. Standalone and SampleHost inherit the same control.
 - S8.6 message actions: `ChatControl` uses a fixed-size ellipsis button with a native WPF context menu. `Copy message` copies complete content; the read-only body retains selection/Ctrl+C. Fragment callbacks re-check generation identity/cancellation inside dispatch. Finalized persistent turn evidence is upserted by turn ID and rebuilt consistently on restore/reset/recovery. Standalone deletion preserves the active chat before commit, clears committed deleted identities, and rejected navigation restores the actual active ID.
+- S8.6.1 management boundary: `DeleteAndReplaceAsync` invokes the host publication callback before releasing its shared lease and tracks successful persistence deletion explicitly. Precommit failures preserve the previous chat; postcommit replacement/refresh/publication failures raise `DeletionCommittedException`, clear invalid active state, and dispose affected chat. Rejected navigation restores the actual active ID with recursive selection suppressed.
 - Local-only data. SQLite is not encrypted at rest by this slice; do not claim secure forensic deletion. DB artifacts are gitignored and no prompt/response content is added to diagnostics.
 
 ## S6 profile semantics snapshot
@@ -119,3 +120,4 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - If a fresh session must continue pre-acceptance work, read this file plus `docs/PROJECT_STATE.md`, `docs/ARCHITECTURE.md` (S8.4 section), and `docs/TESTING.md` (S8.4 section).
 - S8.6 verification: restore passed; Debug/Release builds passed with 0 errors; deterministic Release tests passed 218/218 (Core 41, Ollama 83, Benchmarks 15, Storage 45, WPF 34). Release Standalone showed compact message actions, native copy menu, role/alignment/wrapping metadata, and restored incomplete status; actual clipboard paste of `what is your primary focus?` succeeded. Desktop settings save/restart and SampleHost launch were not rerun.
 - S8.6 is pending external review. Do not start S9.
+- S8.6.1 verification: Debug/Release builds passed with 0 errors in the approved elevated environment; deterministic Release tests passed 220/220 (Core 41, Ollama 83, Benchmarks 15, Storage 45, WPF 36). Un-elevated SDK metadata access remains an environment limitation recorded as KI-017. S8.6.1 is pending external review; do not start S9.

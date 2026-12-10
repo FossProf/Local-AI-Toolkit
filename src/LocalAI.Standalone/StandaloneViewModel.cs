@@ -200,16 +200,45 @@ public sealed class StandaloneViewModel : INotifyPropertyChanged, IAsyncDisposab
         return chat;
     }
 
-    public async Task<ChatViewModel> DeleteAndReplaceAsync(Guid conversationId, ChatViewModel? previous, CancellationToken cancellationToken = default)
+    public async Task<ChatViewModel> DeleteAndReplaceAsync(Guid conversationId, ChatViewModel? previous, Action<ChatViewModel>? publish = null, CancellationToken cancellationToken = default)
     {
         using var operation = await EnterOperationAsync(cancellationToken);
-        await _store.DeleteConversationAsync(conversationId, operation.Token);
-        if (SelectedConversation?.Id == conversationId) SelectedConversation = null;
-        await RefreshAfterMutationAsync(operation.Token);
-        if (previous is not null) await _disposeChat(previous, operation);
-        var next = Conversations.FirstOrDefault();
-        var chat = next is null ? await CreateNewCoreAsync(operation) : await OpenCoreAsync(next.Id, operation);
-        return chat;
+        var deletionCommitted = false;
+        ChatViewModel? replacement = null;
+        try
+        {
+            await _store.DeleteConversationAsync(conversationId, operation.Token);
+            deletionCommitted = true;
+            if (SelectedConversation?.Id == conversationId) SelectedConversation = null;
+            await RefreshAfterMutationAsync(operation.Token);
+            var next = Conversations.FirstOrDefault();
+            replacement = next is null ? await CreateNewCoreAsync(operation) : await OpenCoreAsync(next.Id, operation);
+            try
+            {
+                publish?.Invoke(replacement);
+            }
+            catch
+            {
+                await _disposeChat(replacement, operation);
+                replacement = null;
+                throw;
+            }
+            if (previous is not null) await _disposeChat(previous, operation);
+            return replacement;
+        }
+        catch (Exception exception) when (deletionCommitted)
+        {
+            if (replacement is not null)
+            {
+                try { await _disposeChat(replacement, operation); } catch { }
+            }
+            throw new DeletionCommittedException(exception);
+        }
+    }
+
+    public sealed class DeletionCommittedException : Exception
+    {
+        public DeletionCommittedException(Exception innerException) : base("Conversation deletion committed, but replacement publication or cleanup failed.", innerException) { }
     }
 
     public async Task RenameAsync(Guid conversationId, string title, CancellationToken cancellationToken = default)

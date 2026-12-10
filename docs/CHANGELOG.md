@@ -385,6 +385,13 @@
 - Synchronized persistent turn evidence across finalization, restore, reset, and recovery, and rejected late dispatched content/reasoning from cancelled generations.
 - Corrected standalone deletion and rejected-navigation handling so active identity is preserved before commit and never retains a committed deleted conversation.
 - Verification: Debug/Release builds passed with 0 errors and deterministic tests passed 218/218. Release Standalone presentation and clipboard behavior were observed; desktop settings save/restart was not rerun.
+
+### S8.6.1 - Management commit boundary closure (pending external review)
+
+- Kept deletion replacement publication and cleanup under the shared operation lease, including safe disposal of unpublished replacements.
+- Added explicit post-persistence deletion failure classification; collection refresh no longer serves as commit evidence.
+- Restored rejected navigation from the actual active conversation ID while suppressing recursive selection events.
+- Added controlled management regressions. Debug/Release builds passed with 0 errors and deterministic tests passed 220/220.
 # S8 - Standalone application management (pending external review)
 
 - Replaced the minimal Standalone window with a resizable conversation-management shell: recent conversation sidebar, title search, open/new/rename/delete actions with confirmation, active-chat restoration, and the existing reusable `ChatControl` as the main surface.

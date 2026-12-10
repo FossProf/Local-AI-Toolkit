@@ -94,3 +94,9 @@
 - **Severity:** Low (verification limitation)
 - **Description:** Deterministic isolated settings coverage remains green, but the desktop save/restart workflow was not rerun during S8.6. This is an evidence limitation, not a known settings failure.
 - **Status:** Open pending external/user verification.
+
+## KI-017 - S8.6.1 un-elevated Windows SDK metadata access
+- **Observed:** 2026-12-10 (S8.6.1)
+- **Severity:** Low (environment limitation)
+- **Description:** Un-elevated solution build/restore can fail with `MSB4184` when the SDK probes `C:\Users\AnthonyWintergerst\AppData\Local\Microsoft SDKs`. Approved elevated restore/build/test verification succeeds; no permissions, security controls, or SDK targets were changed.
+- **Status:** Open as an environment limitation.

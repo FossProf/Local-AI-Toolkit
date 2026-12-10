@@ -93,10 +93,61 @@ public sealed class StandaloneViewModelTests : IDisposable
         await viewModel.InitializeAsync();
         viewModel.SelectedConversation = viewModel.Conversations.Single(item => item.Id == deleted.Id);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => viewModel.DeleteAndReplaceAsync(deleted.Id, null));
+        await Assert.ThrowsAsync<StandaloneViewModel.DeletionCommittedException>(() => viewModel.DeleteAndReplaceAsync(deleted.Id, null));
 
         Assert.DoesNotContain(viewModel.Conversations, item => item.Id == deleted.Id);
         Assert.NotEqual(deleted.Id, viewModel.SelectedConversation?.Id);
+    }
+
+    [Fact]
+    public async Task DeleteReplacementPublishesUnderActiveSharedLease()
+    {
+        using var store = CreateStore();
+        await store.InitializeAsync();
+        var deleted = await store.CreateConversationAsync(new CreateConversationRequest { Title = "Delete me", Model = "fake" });
+        await store.CreateConversationAsync(new CreateConversationRequest { Title = "Replacement", Model = "fake" });
+        using var coordinator = new OperationCoordinator();
+        await using var viewModel = new StandaloneViewModel(
+            store, store, new StandaloneSettings(),
+            (_, _) => Task.FromResult<ChatViewModel>(null!),
+            (_, _) => Task.CompletedTask,
+            coordinator: coordinator);
+        await viewModel.InitializeAsync();
+
+        var busyDuringPublication = false;
+        await viewModel.DeleteAndReplaceAsync(deleted.Id, null, _ => busyDuringPublication = coordinator.IsBusy);
+
+        Assert.True(busyDuringPublication);
+        Assert.False(coordinator.IsBusy);
+    }
+
+    [Fact]
+    public async Task ShutdownDuringDeleteReplacementPreventsPublicationAndReportsCommittedFailure()
+    {
+        using var store = CreateStore();
+        await store.InitializeAsync();
+        var deleted = await store.CreateConversationAsync(new CreateConversationRequest { Title = "Delete me", Model = "fake" });
+        await store.CreateConversationAsync(new CreateConversationRequest { Title = "Replacement", Model = "fake" });
+        using var coordinator = new OperationCoordinator();
+        await using var viewModel = new StandaloneViewModel(
+            store, store, new StandaloneSettings(),
+            (_, _) => Task.FromResult<ChatViewModel>(null!),
+            (_, _) => Task.CompletedTask,
+            coordinator: coordinator);
+        await viewModel.InitializeAsync();
+
+        var published = false;
+        var exception = await Assert.ThrowsAsync<StandaloneViewModel.DeletionCommittedException>(() =>
+            viewModel.DeleteAndReplaceAsync(deleted.Id, null, _ =>
+            {
+                coordinator.CloseAdmission();
+                if (coordinator.IsAdmissionClosed) throw new InvalidOperationException("shutdown began");
+                published = true;
+            }));
+
+        Assert.NotNull(exception.InnerException);
+        Assert.False(published);
+        Assert.DoesNotContain(viewModel.Conversations, item => item.Id == deleted.Id);
     }
 
     private SqliteConversationStore CreateStore()

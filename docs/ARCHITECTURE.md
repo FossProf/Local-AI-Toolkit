@@ -149,3 +149,9 @@ The reusable `ChatControl` presents `ChatMessageItem` role and turn metadata dir
 `ChatViewModel` validates generation identity and cancellation inside dispatched fragment publication, so queued UI callbacks cannot append content or reasoning after cancellation or replacement. `ChatConversation` replaces turn evidence by turn identity on successful finalization and rebuilds it from persistence on construction, reset, and recovery; no historical metadata is fabricated.
 
 Standalone deletion distinguishes pre-commit failure from committed deletion: before commit the existing active chat remains usable, while after commit the deleted identity is cleared even if replacement creation fails. Rejected navigation restores the selection associated with the actual active conversation ID. Replacement/publication remains under the existing host operation coordination boundary.
+
+## S8.6.1 management commit boundary
+
+`StandaloneViewModel.DeleteAndReplaceAsync` owns deletion, refresh, replacement preparation, host publication, and cleanup under one `OperationCoordinator.OperationLease`. It accepts the same host publication callback used by navigation/new-conversation paths, so publication cannot occur after the lease is released or admission closes. A replacement that cannot be published is disposed before the operation reports failure.
+
+The method records the successful store deletion directly. Failures before that point retain the previous chat; failures after it are represented by `DeletionCommittedException`, allowing `MainWindow` to clear selection and dispose the affected chat without using collection membership as commit evidence. Rejected selection changes restore the active conversation ID with selection callbacks suppressed.
