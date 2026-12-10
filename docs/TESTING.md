@@ -159,6 +159,15 @@ User-confirmed desktop launch verification completed for both shells (KI-002 res
 - WPF deterministic tests: 3 passed (streamed reasoning separation, overlap/cancellation, and explicit profile snapshot selection).
 - S7.1 baseline verification: restore passed; Debug and Release solution builds passed with 0 errors; the pre-S7.2 Release deterministic suite passed 176/176 (Core 38, Ollama 82, Benchmarks 15, Storage 38, WPF 3). Interactive results are reported separately and are never inferred.
 - Manual verification: both rebuilt hosts exposed interactive windows. Standalone streamed `S7_1_OK` with qwen2.5:7b, showed Reachable/Available, visibly marked a cancelled partial response incomplete, and completed `S7_1_AFTER_CANCEL` afterward. Startup root cause, timings, and unavailable checks are recorded above. KI-007 is resolved for the developer gate; user acceptance remains external review.
+# S8.2 verification (pending external review)
+
+- `FinalizationPublication_IsCommittedHistoryAndIdleTogether` uses a controlled finalization barrier and verifies committed assistant history, revision, persisted state, and `Idle` after the authoritative database commit.
+- `DisposedDuringFaultedFinalization_ReleasesOwnerForSubsequentRecovery` injects a blocked finalization failure, disposes during the active turn, verifies `PersistenceFaulted`, then restores and recovers the persisted evidence. Exact owner identity protects other live owners.
+- `FailedReset_PreservesMemoryAndPersistedHistory` and `CancelledReset_PreservesMemoryAndPersistedHistory` verify that failed or cancelled reset does not publish an uncommitted in-memory mutation or alter persisted history.
+- Existing controlled regressions cover active-owner protection and competing reset/finalization operations. No timing-only sleeps or source-text assertions were added.
+- Focused S8.2 regressions: 4 passed / 0 failed. Approved elevated restore passed; Debug and Release solution builds passed with 0 errors; full deterministic Release suite passed 191/191 (Core 39, Ollama 83, Benchmarks 15, Storage 43, WPF 11). Existing analyzer/style warnings remain.
+- No desktop automation, live inference, benchmark rerun, or model installation was performed for this Core-only slice.
+
 # S8.1 verification (pending external review)
 
 - Source corrections: new standalone conversations use the selected/default profile plus complete host defaults; persisted configuration remains a snapshot. Navigation and destructive mutations are admitted through the standalone lifecycle gate and use captured IDs. Profile refresh does not rewrite an active conversation. Settings validation is loopback-only and persistence uses atomic same-directory replacement. Both WPF hosts share a single idempotent shutdown task; ChatControl has an explicit readiness refresh.

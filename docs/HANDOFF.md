@@ -10,12 +10,12 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S8.1 - Standalone functional integrity.**
+- **S8.2 - Core lifecycle closure.**
 - **Status:** Implemented; **pending external review** (no self-approval).
-- Scope: Correct existing S8 management behavior only. No S9 context injection, agents, tools, structured output, or remote synchronization.
+- Scope: Core conversation lifecycle and storage ownership behavior only. No standalone UI changes, S9 context injection, agents, tools, structured output, or remote synchronization.
 
 ## Immediate objectives
-1. External review of S8, including Phase A lifecycle evidence and actual desktop evidence.
+1. External review of S8.2 Core lifecycle evidence; do not start S9.
 2. Keep `LocalAI.Core` provider/UI/storage-independent; Storage may reference Core only.
 3. Preserve non-streaming `IChatProvider`/benchmark behavior and prior live baseline evidence.
 
@@ -50,6 +50,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Store ownership is exclusive for the database lifetime through a sidecar lock, so initialization recovers only turns abandoned by a released owner. Recovery updates completion/conversation timestamps and revisions. Begin/finalize/reset are revision-checked transaction boundaries; early stream disposal finalizes cancelled evidence with partial content, and failed finalization requires explicit recovery. Reset/delete protect active turns.
 - Conversation/store disposal rejects new operations, coordinates cancellation, and defers synchronization/resource disposal until active operations drain. Persistent configuration comes from storage; stale restored instances cannot submit outdated history. SQLite busy/locked errors are concurrency conflicts, while constraint/transaction failures are storage failures.
 - Each persistent conversation has a turn-owner identity; restore/recovery cannot interrupt another live instance's turn when sharing a store. Store begin/finalize/reset/delete/recovery mutations are serialized. Successful DB finalization is authoritative; later reset is separate and cannot downgrade its returned result. Dual abandonment persistence failure enters `PersistenceFaulted` with `PersistenceError` and requires explicit recovery. CTS publication is coordinated with disposal admission.
+- S8.2 closure: `FinalizeTurn` publishes the committed assistant, revision, active-turn release, and `Idle` state under one conversation commit boundary after successful persistence. If disposal overlaps a faulted finalization, cleanup releases only the exact disposed owner marker; persisted evidence remains recoverable and live owners are protected. Failed or cancelled reset does not publish an uncommitted memory mutation.
 - Local-only data. SQLite is not encrypted at rest by this slice; do not claim secure forensic deletion. DB artifacts are gitignored and no prompt/response content is added to diagnostics.
 
 ## S6 profile semantics snapshot
@@ -89,6 +90,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - S7.2 verification: lifecycle admission now serializes initialization, sends, profile changes, reset, recovery, and shutdown; repeated disposal shares one completion; restored profile provenance and selected-model readiness are surfaced; failed/cancelled output is incomplete; provider defaults use a fresh 600-second inference deadline and max output 2048. Release restore/build/tests passed; both hosts launched and closed, Standalone restored persisted history, and a synthetic qwen2.5:7b inspection request completed in 00:02:54.7456812 with 413 total tokens.
 - S8 verification: Standalone now exposes conversation list/search/open/new/rename/delete, profile management, import/export controls, validated local settings, and the reusable ChatControl. Release manual launch showed persisted conversations, the restored active chat, profile controls, and settings defaults; clean close was observed. Full multi-step live management and two-profile inference flows remain unexecuted.
 - S8.1 corrections: new conversation creation resolves the selected/default profile with complete host defaults; navigation selection is published after replacement creation succeeds; explicit mutation IDs, serialized management admission, nullable inherited profile options, profile-catalog refresh, atomic validated settings, explicit readiness refresh, and idempotent Standalone/SampleHost shutdown are implemented. Focused isolated settings tests pass 4/4; Debug/Release builds pass with 0 errors; full deterministic Release tests pass 187/187. A fresh desktop launch attempt produced no top-level window (`MainWindowHandle=0`) for either normal or isolated Standalone process and no startup log, so required live workflow evidence remains unavailable and is not inferred.
+- S8.2 verification: focused lifecycle regressions pass 4/4. Approved elevated restore passed; Debug/Release solution builds passed with 0 errors; full deterministic Release tests pass 191/191 (Core 39, Ollama 83, Benchmarks 15, Storage 43, WPF 11). New tests use controlled barriers/failures and isolated temporary databases; no desktop or live inference was run.
 - S7.1 lifecycle verification: the initial close race was reproduced and corrected; shutdown now awaits active cleanup before deferred final close. Two-profile switching and forced unavailable-runtime GUI checks were not performed (profile management is S8 scope; the user's Ollama service was not stopped).
 - S5.1 live isolation/deletion check (actual): `qwen2.5:7b` produced `ALPHA-ISOLATED` and `BETA-ISOLATED` for distinct prompts, with usage 34/6/40 and 35/6/41; metadata round-tripped, histories stayed isolated, deletion left the first conversation and made the second not found. No new model or benchmark rerun.
 - S5.2 targeted deterministic regressions now include live-turn restore/recovery ownership rejection, authoritative reset/finalization, dual abandonment failure/recovery, and disposal-after-admission. Existing S5/S5.1 live evidence is retained; no new live inference was required. S4.1 inspection evidence is explicitly unavailable beyond the existing recorded entry.
@@ -98,5 +100,5 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - S8 standalone management UX, context injection (S9), higher-level headless API (S10), structured output (S11), sample management integration (S12), tools/agents/permissions/audit (S13-S17), attachments/dictation (S18), hardening/packaging (S19-S21), FieldNote integration (S22).
 
 ## Next action / acceptance gate
-- Complete/report the S8.1 Release build, full deterministic suite, and actual isolated desktop workflow; then external review of S8.1. Do not start S9 until S8.1 is accepted and the next slice is explicitly authorized.
-- If a fresh session must continue pre-acceptance work, read this file plus `docs/PROJECT_STATE.md`, `docs/ARCHITECTURE.md` (S5 section), and `docs/TESTING.md` (S5 section).
+- External review of S8.2. The slice is pending review and is not self-accepted; do not start S9.
+- If a fresh session must continue pre-acceptance work, read this file plus `docs/PROJECT_STATE.md`, `docs/ARCHITECTURE.md` (S5 section), and `docs/TESTING.md` (S8.2 section).

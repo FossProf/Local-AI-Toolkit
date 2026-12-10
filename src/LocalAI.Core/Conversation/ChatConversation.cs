@@ -730,9 +730,9 @@ public sealed class ChatConversation : IDisposable
 
             var result = CreateResult(candidateAssistant);
 
+            var persistenceSucceeded = false;
             if (_store is not null && _conversationId is not null && persistenceTurnId.HasValue)
             {
-                var persistenceSucceeded = false;
                 try
                 {
                     long finalizeRevision;
@@ -772,21 +772,12 @@ public sealed class ChatConversation : IDisposable
                     }
                 }
 
-                if (persistenceSucceeded)
-                {
-                    lock (_gate)
-                    {
-                        _revision++;
-                        if (candidateAssistant is not null
-                            && outcome == ConversationTurnOutcome.Completed)
-                        {
-                            _history.Add(candidateAssistant);
-                        }
-                    }
-                }
+                // Successful persistence is published together with the terminal lifecycle
+                // transition below. Observers never see a committed assistant while the
+                // conversation is still streaming, nor Idle before the in-memory commit.
             }
 
-            FinalizeTurn(turnCts, turnDone);
+            FinalizeTurn(turnCts, turnDone, candidateAssistant, persistenceSucceeded);
             finalized = true;
 
             yield return new ConversationTurnCompleted { Result = result };
@@ -985,10 +976,24 @@ public sealed class ChatConversation : IDisposable
         }
     }
 
-    private void FinalizeTurn(CancellationTokenSource turnCts, TaskCompletionSource turnDone)
+    private void FinalizeTurn(
+        CancellationTokenSource turnCts,
+        TaskCompletionSource turnDone,
+        ChatMessage? committedAssistant = null,
+        bool persistenceSucceeded = false)
     {
+        var releaseOwner = false;
         lock (_gate)
         {
+            if (persistenceSucceeded)
+            {
+                _revision++;
+                if (committedAssistant is not null)
+                {
+                    _history.Add(committedAssistant);
+                }
+            }
+
             if (ReferenceEquals(_activeTurnCts, turnCts))
             {
                 _activeTurnCts = null;
@@ -1003,10 +1008,22 @@ public sealed class ChatConversation : IDisposable
             {
                 _state = ConversationState.Idle;
             }
+
+            releaseOwner = _disposeRequested
+                && _state == ConversationState.PersistenceFaulted
+                && _store is IConversationOwnerRelease
+                && _conversationId is not null;
         }
 
         DisposeSource(turnCts);
         turnDone.TrySetResult();
+
+        if (releaseOwner
+            && _store is IConversationOwnerRelease ownerRelease
+            && _conversationId is Guid conversationId)
+        {
+            ownerRelease.ReleaseConversationOwner(conversationId, _ownerId);
+        }
     }
 
     private ChatRequest CreateRequest()

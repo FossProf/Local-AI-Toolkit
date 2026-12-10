@@ -619,6 +619,96 @@ public sealed class SqliteConversationStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task FinalizationPublication_IsCommittedHistoryAndIdleTogether()
+    {
+        using var store = CreateStore();
+        using var provider = new FakeStreamingProvider();
+        using var blockingStore = new BlockingFinalizeStore(store);
+        using var conversation = await ChatConversation.CreateAsync(provider, blockingStore);
+
+        var sendTask = conversation.SendAsync("atomic publication");
+        await blockingStore.FinalizeEntered.WaitAsync(TimeSpan.FromSeconds(5));
+        blockingStore.ReleaseFinalize();
+
+        var result = await sendTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(ConversationTurnOutcome.Completed, result.Outcome);
+        Assert.Equal(ConversationState.Idle, conversation.State);
+        Assert.Collection(conversation.History,
+            message => Assert.Equal(ChatRole.User, message.Role),
+            message =>
+            {
+                Assert.Equal(ChatRole.Assistant, message.Role);
+                Assert.Equal("answer", message.Content);
+            });
+        Assert.Equal(2, (await store.GetConversationAsync(conversation.ConversationId!.Value)).Revision);
+    }
+
+    [Fact]
+    public async Task DisposedDuringFaultedFinalization_ReleasesOwnerForSubsequentRecovery()
+    {
+        using var store = CreateStore();
+        using var provider = new FakeStreamingProvider();
+        using var failingStore = new BlockingFailingFinalizeStore(store);
+        var conversation = await ChatConversation.CreateAsync(provider, failingStore);
+        var conversationId = conversation.ConversationId!.Value;
+
+        var sendTask = conversation.SendAsync("dispose during finalization");
+        await failingStore.FinalizeEntered.WaitAsync(TimeSpan.FromSeconds(5));
+        conversation.Dispose();
+        failingStore.ReleaseFinalize();
+
+        var result = await sendTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(ConversationTurnOutcome.PersistenceFailed, result.Outcome);
+        Assert.Equal(ConversationState.PersistenceFaulted, conversation.State);
+
+        using var restored = await ChatConversation.RestoreAsync(provider, store, conversationId);
+        await restored.RecoverAsync();
+        Assert.Equal(ConversationState.Idle, restored.State);
+        Assert.Equal(ConversationTurnOutcome.Interrupted,
+            Assert.Single((await store.GetConversationAsync(conversationId)).Turns).Outcome);
+    }
+
+    [Fact]
+    public async Task FailedReset_PreservesMemoryAndPersistedHistory()
+    {
+        using var store = CreateStore();
+        using var provider = new FakeStreamingProvider();
+        using var failingStore = new FailingResetStore(store);
+        using var conversation = await ChatConversation.CreateAsync(provider, failingStore);
+        await conversation.SendAsync("retain this");
+        var historyBefore = conversation.History.ToArray();
+        var persistedBefore = await store.GetConversationAsync(conversation.ConversationId!.Value);
+
+        await Assert.ThrowsAsync<ConversationStoreException>(() => conversation.ResetAsync());
+
+        Assert.Equal(historyBefore, conversation.History);
+        var persistedAfter = await store.GetConversationAsync(conversation.ConversationId!.Value);
+        Assert.Equal(persistedBefore.Revision, persistedAfter.Revision);
+        Assert.Equal(persistedBefore.Turns.Select(turn => turn.UserMessage), persistedAfter.Turns.Select(turn => turn.UserMessage));
+    }
+
+    [Fact]
+    public async Task CancelledReset_PreservesMemoryAndPersistedHistory()
+    {
+        using var store = CreateStore();
+        using var provider = new FakeStreamingProvider();
+        using var conversation = await ChatConversation.CreateAsync(provider, store);
+        await conversation.SendAsync("retain this too");
+        var historyBefore = conversation.History.ToArray();
+        var persistedBefore = await store.GetConversationAsync(conversation.ConversationId!.Value);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => conversation.ResetAsync(cancellation.Token));
+
+        Assert.Equal(historyBefore, conversation.History);
+        var persistedAfter = await store.GetConversationAsync(conversation.ConversationId!.Value);
+        Assert.Equal(persistedBefore.Revision, persistedAfter.Revision);
+        Assert.Equal(persistedBefore.Turns.Select(turn => turn.UserMessage), persistedAfter.Turns.Select(turn => turn.UserMessage));
+    }
+
+    [Fact]
     public async Task StaleRestoredInstance_CannotSubmitOutdatedHistory()
     {
         using var store = CreateStore();
@@ -839,7 +929,7 @@ public sealed class SqliteConversationStoreTests : IDisposable
         };
     }
 
-    private abstract class DelegatingStore : IConversationStore, IDisposable
+    private abstract class DelegatingStore : IConversationStore, IConversationOwnerRelease, IDisposable
     {
         protected DelegatingStore(IConversationStore inner)
         {
@@ -847,6 +937,14 @@ public sealed class SqliteConversationStoreTests : IDisposable
         }
 
         protected IConversationStore Inner { get; }
+
+        public void ReleaseConversationOwner(Guid conversationId, Guid ownerId)
+        {
+            if (Inner is IConversationOwnerRelease release)
+            {
+                release.ReleaseConversationOwner(conversationId, ownerId);
+            }
+        }
 
         public virtual Task InitializeAsync(CancellationToken cancellationToken = default)
             => Inner.InitializeAsync(cancellationToken);
@@ -1018,6 +1116,48 @@ public sealed class SqliteConversationStoreTests : IDisposable
             await _release.Task.WaitAsync(cancellationToken);
             return await base.FinalizeTurnAsync(conversationId, turnId, expectedRevision, result, cancellationToken, ownerId);
         }
+    }
+
+    private sealed class BlockingFailingFinalizeStore : DelegatingStore
+    {
+        private readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public BlockingFailingFinalizeStore(IConversationStore inner)
+            : base(inner)
+        {
+        }
+
+        public Task FinalizeEntered => _entered.Task;
+
+        public void ReleaseFinalize() => _release.TrySetResult();
+
+        public override async Task<ConversationTurnRecord> FinalizeTurnAsync(
+            Guid conversationId,
+            Guid turnId,
+            long expectedRevision,
+            ConversationTurnResult result,
+            CancellationToken cancellationToken = default,
+            Guid? ownerId = null)
+        {
+            _entered.TrySetResult();
+            await _release.Task;
+            throw new ConversationStoreException("Injected finalization failure after controlled admission.");
+        }
+    }
+
+    private sealed class FailingResetStore : DelegatingStore
+    {
+        public FailingResetStore(IConversationStore inner)
+            : base(inner)
+        {
+        }
+
+        public override Task<ConversationRecord> ResetConversationAsync(
+            Guid conversationId,
+            long expectedRevision,
+            CancellationToken cancellationToken = default)
+            => throw new ConversationStoreException("Injected reset failure.");
     }
 
     private sealed class FakeStreamingProvider : IStreamingChatProvider, IDisposable

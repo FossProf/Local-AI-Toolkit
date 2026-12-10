@@ -70,3 +70,9 @@
 - **Severity:** Medium (verification limitation)
 - **Description:** S8.1 corrections, focused tests, builds, and deterministic suite are implemented/green, but the fresh isolated desktop sequence covering two conversations, two profiles, restart restoration, cancellation recovery, mutations, and the inspection-report request could not be observed: started Release processes had no top-level window (`MainWindowHandle=0`) and no startup log.
 - **Status:** Open pending actual desktop execution and external review; no result is inferred.
+
+## KI-013 - S8.2 external review pending
+- **Observed:** 2026-12-09 (S8.2)
+- **Severity:** Process/verification gate
+- **Description:** Core lifecycle closure is implemented and deterministic verification is green, but this slice remains pending external review. No desktop or live inference evidence was requested or run.
+- **Status:** Open pending external review; no deterministic failure is currently known.

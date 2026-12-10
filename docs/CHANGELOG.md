@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed (S8.2 - Core lifecycle closure; pending external review)
+- Finalization now publishes committed assistant history and revision together with active-turn release and `Idle` state after the authoritative persistence commit.
+- Disposal during a finalization failure releases only the disposed conversation's owner marker after cleanup, preserving recoverable evidence and protecting live owners.
+- Failed and cancelled reset paths preserve the committed memory/database boundary; controlled regressions cover finalization publication, owner release/recovery, and reset consistency.
+- Verification: restore, Debug/Release builds, and 191 deterministic Release tests passed; no desktop/live verification was required or run.
+
 ### Fixed (S8.1 - Standalone functional integrity; pending external review)
 - New standalone conversations are created through the selected/default profile resolver with complete host defaults, preserving immutable configuration snapshots.
 - Serialized standalone admission now commits navigation selection only after replacement creation succeeds, captures explicit conversation mutation IDs, refreshes chat profile catalogs, and shares idempotent shutdown completion across Standalone and SampleHost.
