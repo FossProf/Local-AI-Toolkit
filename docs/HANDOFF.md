@@ -12,7 +12,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S8.4 - Final standalone readiness.**
+- **S8.5 - Cancellation integrity.**
 - **Status:** Implemented; **pending external review** (no self-approval).
 - Scope: Standalone and reusable WPF chat operation coordination, selection, and shutdown. No S9 context injection, agents, tools, structured output, or remote synchronization.
 
@@ -56,6 +56,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - S8.3 coordination: reusable chat admission rejects conflicting operations, standalone management rejects mutations while the active chat is busy, replacement selection is published after chat preparation, and deletion persists before active-chat disposal. Profile refresh does not create or mutate the active conversation snapshot.
 - S8.3.1 coordination: `src/LocalAI.Chat.Wpf/OperationCoordinator.cs` is the single atomic, nonqueued lease owner for each composed host/chat environment. Standalone MainWindow injects the same instance into management and ChatViewModel; SampleHost owns an independent instance. Shutdown closes admission, cancels and drains admitted leases, and repeated shutdown awaits one shared completion.
 - S8.4 coordination: replacement leases cover host publication and cleanup; publication is rejected after shutdown, unpublished replacements are disposed, and foreign/released leases fail validation. MainWindow routes embedded chat new/profile actions through host navigation and synchronizes active chat/sidebar/history. Profile refresh is presentation-only; settings reuse Core/provider validation and atomic replacement.
+- S8.5 cancellation: per-generation CTS/identity is published before cancellable UI state; the shared operation lease spans stream enumeration, provider disposal, and persistence finalization. Late deltas are rejected. Display/evidence history retains cancelled prompts and partial output, while inference requests and restored conversations exclude cancelled/failed/incomplete exchanges and retain completed context. Controlled request-capture tests verify the boundary.
 - Local-only data. SQLite is not encrypted at rest by this slice; do not claim secure forensic deletion. DB artifacts are gitignored and no prompt/response content is added to diagnostics.
 
 ## S6 profile semantics snapshot
@@ -64,7 +65,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Profile-backed conversations persist the fully resolved system/model/options plus profile ID/revision as an immutable snapshot. Editing or deleting a profile does not alter an existing conversation. Imports validate atomically, reject overwrite/default changes unless opted in, and support import-as-copy. Existing non-profile creation remains unchanged.
 
 ## Outstanding findings / tech debt
-- S5.2 and S6.2 are externally accepted; S7/S7.1/S7.2 are implemented and pending external review (no self-approval).
+- S5.2, S6.2, and S8.2/S8.3.1 are externally accepted; S7/S7.1/S7.2/S8/S8.1/S8.3/S8.4/S8.5 remain implemented and pending external review (no self-approval).
 - Phase A closes the remaining UI-gate corrections: normalized model fallback and explicit host validation, owner release for disposed idle faulted conversations, authoritative finalization preservation, and focused resolver/persistence regression coverage. Persistence faults remain explicit and require recovery; no persistence failure is suppressed.
 - SQLite files are not encrypted at rest; local machine/account protection is the current boundary.
 - Streaming reasoning separation remains deterministic-only with baseline `qwen2.5:7b` (KI-004).
@@ -109,4 +110,6 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 ## Next action / acceptance gate
 - S8.4 verification: focused WPF regressions pass 30/30. Release Standalone restored saved conversations/profile provenance, completed the fresh synthetic qwen2.5:7b request in 00:00:57.7739143 with 125 tokens, and closed cleanly. SampleHost launched after Standalone released the exclusive database. Full ten-step management workflow remains unverified.
 - External review of S8.4. The slice is pending review and is not self-accepted; do not start S9.
+- S8.5 verification: focused cancellation/context regressions and the full deterministic suite pass after restore and Debug/Release builds. Release Standalone showed a long `S85_MARKER_A` stream, cancellation with visible partial evidence marked `Incomplete — cancelled`, then a separate exact `S85_RECOVERY_OK` response. Relaunch/restore retained the cancelled evidence and a subsequent recovery request completed separately. Settings persistence was not retested; no live request-content logging was enabled.
+- External review of S8.5. The slice is pending review and is not self-accepted; do not start S9.
 - If a fresh session must continue pre-acceptance work, read this file plus `docs/PROJECT_STATE.md`, `docs/ARCHITECTURE.md` (S8.4 section), and `docs/TESTING.md` (S8.4 section).

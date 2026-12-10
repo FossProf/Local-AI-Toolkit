@@ -82,3 +82,9 @@
 - **Severity:** Verification limitation
 - **Description:** Release Standalone and SampleHost launch/close and a fresh qwen2.5:7b request were observed. The complete isolated workflow covering two-conversation switching/restart, two-profile edit snapshots, settings restart, cancellation recovery, and rename/delete was not rerun end-to-end.
 - **Status:** Open pending user acceptance; no deterministic failure is currently known.
+
+## KI-015 - S8.5 settings persistence not retested
+- **Observed:** 2026-12-10 (S8.5)
+- **Severity:** Low (verification limitation)
+- **Description:** Cancellation/recovery and persistent restored-context behavior were verified, but the S8 settings persistence workflow was not rerun during S8.5. Existing deterministic settings coverage and S8.4 evidence remain retained.
+- **Status:** Open pending external/user verification; no new settings defect is known.

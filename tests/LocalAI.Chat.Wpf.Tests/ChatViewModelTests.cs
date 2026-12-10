@@ -43,6 +43,25 @@ public sealed class ChatViewModelTests
     }
 
     [Fact]
+    public async Task SendRemainsRejectedUntilCancellationCleanupCompletes()
+    {
+        using var provider = new FakeProvider(block: true);
+        await using var viewModel = new ChatViewModel(provider);
+        await viewModel.InitializeAsync();
+        viewModel.InputText = "MARKER_A";
+        var first = viewModel.SendAsync();
+        await provider.Started.Task;
+
+        viewModel.Cancel();
+        viewModel.InputText = "S85_RECOVERY_OK";
+
+        Assert.Equal(ChatViewState.Cancelling, viewModel.State);
+        Assert.False(viewModel.CanSend);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => viewModel.SendAsync());
+        await first;
+    }
+
+    [Fact]
     public async Task ProfileSelectionCreatesExplicitSnapshotForNextRequest()
     {
         using var provider = new FakeProvider();

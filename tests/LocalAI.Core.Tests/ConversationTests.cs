@@ -139,6 +139,66 @@ public class ConversationTests
     }
 
     [Fact]
+    public async Task CancelledTurn_IsExcludedFromSubsequentInferenceRequest()
+    {
+        var firstGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requestCount = 0;
+        var provider = new FakeStreamingChatProvider((_, ct) => Interlocked.Increment(ref requestCount) == 1
+            ? FakeStreamingChatProvider.BlockAfter(new ChatStreamDelta { Content = "A_PARTIAL" }, firstGate.Task, ct)
+            : FakeStreamingChatProvider.From(new ChatStreamDelta { Content = "S85_RECOVERY_OK" }, Terminal()));
+        using var cancellation = new CancellationTokenSource();
+        var conversation = new ChatConversation(provider);
+
+        var first = conversation.StreamAsync("MARKER_A", cancellation.Token).GetAsyncEnumerator();
+        Assert.True(await first.MoveNextAsync());
+        cancellation.Cancel();
+        ConversationTurnCompleted? firstTerminal = null;
+        while (await first.MoveNextAsync())
+        {
+            if (first.Current is ConversationTurnCompleted completed) firstTerminal = completed;
+        }
+        await first.DisposeAsync();
+
+        var second = await conversation.SendAsync("S85_RECOVERY_PROMPT");
+
+        Assert.Equal(ConversationTurnOutcome.Cancelled, firstTerminal!.Result.Outcome);
+        Assert.Equal(ConversationTurnOutcome.Completed, second.Outcome);
+        Assert.Equal("S85_RECOVERY_OK", second.CommittedAssistantMessage!.Content);
+        Assert.DoesNotContain(provider.Requests[1].Messages, message => message.Content.Contains("MARKER_A", StringComparison.Ordinal));
+        Assert.Equal("S85_RECOVERY_PROMPT", provider.Requests[1].Messages.Single().Content);
+    }
+
+    [Fact]
+    public async Task LateProviderFragmentsAfterCancellationAreNotPublished()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var provider = new FakeStreamingChatProvider((_, _) => LateFragments());
+        var conversation = new ChatConversation(provider);
+        var updates = new List<ConversationStreamUpdate>();
+
+        await foreach (var update in conversation.StreamAsync("MARKER_A", cancellation.Token))
+        {
+            updates.Add(update);
+            if (update is ConversationDelta)
+            {
+                cancellation.Cancel();
+            }
+        }
+
+        Assert.Equal("A_PARTIAL", Assert.IsType<ConversationDelta>(updates[0]).Content);
+        Assert.DoesNotContain(updates.OfType<ConversationDelta>(), update => update.Content == "LATE_A");
+        Assert.Equal(ConversationTurnOutcome.Cancelled, Assert.IsType<ConversationTurnCompleted>(updates[^1]).Result.Outcome);
+
+        static async IAsyncEnumerable<ChatStreamEvent> LateFragments()
+        {
+            yield return new ChatStreamDelta { Content = "A_PARTIAL" };
+            await Task.Yield();
+            yield return new ChatStreamDelta { Content = "LATE_A" };
+            yield return Terminal();
+        }
+    }
+
+    [Fact]
     public async Task ProviderError_DoesNotCommitAndPreservesUserMessage()
     {
         var provider = new FakeStreamingChatProvider((_, _) => throw new AiProviderException(AiProviderErrorCategory.ProviderRejected, "rejected"));

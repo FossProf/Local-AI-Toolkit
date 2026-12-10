@@ -15,6 +15,8 @@ public sealed class ChatConversation : IDisposable
     private readonly object _turnCancellationGate = new();
     private readonly object _lifecycleGate = new();
     private readonly List<ChatMessage> _history = new();
+    private readonly List<ChatMessage> _inferenceHistory = new();
+    private readonly List<ConversationTurnRecord> _turnEvidence = new();
     private readonly string? _systemInstruction;
     private readonly IConversationStore? _store;
     private readonly SemaphoreSlim _persistenceGate = new(1, 1);
@@ -26,6 +28,7 @@ public sealed class ChatConversation : IDisposable
     private TaskCompletionSource? _activeTurnDone;
     private ConversationState _state = ConversationState.Idle;
     private long _turnVersion;
+    private string? _activeTurnUserInput;
     private long _revision;
     private string _title = string.Empty;
     private string? _persistenceError;
@@ -44,6 +47,7 @@ public sealed class ChatConversation : IDisposable
         if (_systemInstruction is not null)
         {
             _history.Add(ChatMessage.System(_systemInstruction));
+            _inferenceHistory.Add(ChatMessage.System(_systemInstruction));
         }
     }
 
@@ -134,6 +138,17 @@ public sealed class ChatConversation : IDisposable
             lock (_gate)
             {
                 return _history.ToArray();
+            }
+        }
+    }
+
+    public IReadOnlyList<ConversationTurnRecord> TurnEvidence
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _turnEvidence.ToArray();
             }
         }
     }
@@ -295,6 +310,7 @@ public sealed class ChatConversation : IDisposable
                     _revision = conversation.Revision;
                     _title = conversation.Title;
                     ReplaceHistory(conversation);
+                    _turnEvidence.AddRange(conversation.Turns);
                 }
             }
             finally
@@ -433,9 +449,11 @@ public sealed class ChatConversation : IDisposable
         lock (_gate)
         {
             _history.Clear();
+            _inferenceHistory.Clear();
             if (_systemInstruction is not null)
             {
                 _history.Add(ChatMessage.System(_systemInstruction));
+                _inferenceHistory.Add(ChatMessage.System(_systemInstruction));
             }
 
             _turnVersion++;
@@ -475,25 +493,26 @@ public sealed class ChatConversation : IDisposable
             ObjectDisposedException.ThrowIf(_disposeRequested, this);
             lock (_gate)
             {
-            if (_state != ConversationState.Idle || _resetInProgress)
-            {
-                throw new InvalidOperationException("A conversation turn is already in progress.");
-            }
+                if (_state != ConversationState.Idle || _resetInProgress)
+                {
+                    throw new InvalidOperationException("A conversation turn is already in progress.");
+                }
 
-            _state = ConversationState.Streaming;
-            _turnVersion++;
-            version = _turnVersion;
-            expectedRevision = _revision;
-            turnCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            _activeTurnCts = turnCts;
-            turnDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            _activeTurnDone = turnDone;
+                _state = ConversationState.Streaming;
+                _turnVersion++;
+                _activeTurnUserInput = userInput;
+                version = _turnVersion;
+                expectedRevision = _revision;
+                turnCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                _activeTurnCts = turnCts;
+                turnDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _activeTurnDone = turnDone;
 
-            if (_store is null)
-            {
-                _history.Add(ChatMessage.User(userInput));
-                request = CreateRequest();
-            }
+                if (_store is null)
+                {
+                    _history.Add(ChatMessage.User(userInput));
+                    request = CreateRequest(userInput);
+                }
             }
         }
 
@@ -541,7 +560,7 @@ public sealed class ChatConversation : IDisposable
                             if (version == _turnVersion)
                             {
                                 _history.Add(ChatMessage.User(userInput));
-                                request = CreateRequest();
+                                request = CreateRequest(userInput);
                                 canStartInference = true;
                             }
                         }
@@ -639,6 +658,14 @@ public sealed class ChatConversation : IDisposable
                             break;
                         }
 
+                        if (turnCts.IsCancellationRequested)
+                        {
+                            outcome = ConversationTurnOutcome.Cancelled;
+                            errorCategory = AiProviderErrorCategory.Cancelled;
+                            errorMessage ??= "Conversation turn was cancelled.";
+                            break;
+                        }
+
                         if (current is ChatStreamDelta delta)
                         {
                             var hasContent = !string.IsNullOrEmpty(delta.Content);
@@ -724,6 +751,8 @@ public sealed class ChatConversation : IDisposable
                     if (_store is null)
                     {
                         _history.Add(candidateAssistant);
+                        _inferenceHistory.Add(ChatMessage.User(userInput));
+                        _inferenceHistory.Add(candidateAssistant);
                     }
                 }
             }
@@ -991,8 +1020,15 @@ public sealed class ChatConversation : IDisposable
                 if (committedAssistant is not null)
                 {
                     _history.Add(committedAssistant);
+                    if (_activeTurnUserInput is not null)
+                    {
+                        _inferenceHistory.Add(ChatMessage.User(_activeTurnUserInput));
+                    }
+                    _inferenceHistory.Add(committedAssistant);
                 }
             }
+
+            _activeTurnUserInput = null;
 
             if (ReferenceEquals(_activeTurnCts, turnCts))
             {
@@ -1026,11 +1062,14 @@ public sealed class ChatConversation : IDisposable
         }
     }
 
-    private ChatRequest CreateRequest()
+    private ChatRequest CreateRequest(string currentUserInput)
     {
+        var messages = new List<ChatMessage>(_inferenceHistory.Count + 1);
+        messages.AddRange(_inferenceHistory);
+        messages.Add(ChatMessage.User(currentUserInput));
         return new ChatRequest
         {
-            Messages = _history.ToArray(),
+            Messages = messages,
             Model = Model,
             Options = RequestOptions
         };
@@ -1039,9 +1078,11 @@ public sealed class ChatConversation : IDisposable
     private void ReplaceHistory(ConversationRecord conversation)
     {
         _history.Clear();
+        _inferenceHistory.Clear();
         if (_systemInstruction is not null)
         {
             _history.Add(ChatMessage.System(_systemInstruction));
+            _inferenceHistory.Add(ChatMessage.System(_systemInstruction));
         }
 
         foreach (var turn in conversation.Turns.OrderBy(turn => turn.Sequence))
@@ -1050,6 +1091,13 @@ public sealed class ChatConversation : IDisposable
             if (turn.AssistantMessage is not null)
             {
                 _history.Add(ChatMessage.Assistant(turn.AssistantMessage));
+            }
+
+            if (turn.AssistantMessage is not null
+                && (turn.Outcome is null || turn.Outcome == ConversationTurnOutcome.Completed))
+            {
+                _inferenceHistory.Add(ChatMessage.User(turn.UserMessage));
+                _inferenceHistory.Add(ChatMessage.Assistant(turn.AssistantMessage));
             }
         }
     }

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed (S8.5 - Cancellation integrity; pending external review)
+- Initialized per-generation cancellation ownership before publishing cancellable UI state, retained the shared lease through stream cleanup/finalization, and suppressed late fragments by generation identity.
+- Separated display/persisted evidence from inference context. Cancelled/failed/incomplete exchanges remain visible and auditable but are excluded from later requests, including restored persistent conversations; completed exchanges remain usable context.
+- Added controlled cancellation, late-fragment, request-boundary, restored-context, and WPF cleanup regressions. Release desktop verification observed cancellation followed by a distinct exact `S85_RECOVERY_OK` completion with qwen2.5:7b.
+- No S9 work was performed. Settings persistence remains untested in this slice.
+
 ### Fixed (S8.4 - Final standalone readiness; pending external review)
 - Extended shared operation ownership through replacement publication and cleanup, validated borrowed leases, and added dispatcher-safe busy-state subscriptions with disposal unsubscription.
 - Routed embedded chat creation/profile selection through the standalone host, synchronized active identity/sidebar/history, hardened failed deletion/replacement recovery, and retained immutable profile snapshots.

@@ -458,6 +458,30 @@ public sealed class SqliteConversationStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task RestoredConversation_ExcludesCancelledTurnFromInferenceContext()
+    {
+        using var store = CreateStore();
+        using (var cancellingProvider = new FakeStreamingProvider(cancelled: true))
+        using (var conversation = await ChatConversation.CreateAsync(cancellingProvider, store))
+        {
+            var result = await conversation.SendAsync("RESTORED_CANCELLED_MARKER");
+            Assert.Equal(ConversationTurnOutcome.Cancelled, result.Outcome);
+        }
+
+        using var provider = new FakeStreamingProvider();
+        using var restored = await ChatConversation.RestoreAsync(
+            provider,
+            store,
+            (await store.ListConversationsAsync()).Single().Id);
+
+        var resultAfterRestore = await restored.SendAsync("RESTORED_RECOVERY_PROMPT");
+
+        Assert.Equal(ConversationTurnOutcome.Completed, resultAfterRestore.Outcome);
+        Assert.DoesNotContain(provider.Requests.Single().Messages, message => message.Content.Contains("RESTORED_CANCELLED_MARKER", StringComparison.Ordinal));
+        Assert.Equal("RESTORED_RECOVERY_PROMPT", provider.Requests.Single().Messages.Single().Content);
+    }
+
+    [Fact]
     public async Task PersistentConversation_EarlyEnumerationDisposalFinalizesAbandonedTurn()
     {
         using var store = CreateStore();
@@ -1179,6 +1203,7 @@ public sealed class SqliteConversationStoreTests : IDisposable
 
         public string ProviderId => "fake";
         public int RequestCount => Volatile.Read(ref _requestCount);
+        public List<ChatRequest> Requests { get; } = [];
 
         public Task<ChatResponse> SendChatAsync(ChatRequest request, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
@@ -1205,6 +1230,7 @@ public sealed class SqliteConversationStoreTests : IDisposable
             CancellationToken cancellationToken = default)
         {
             Interlocked.Increment(ref _requestCount);
+            Requests.Add(request);
             return StreamCoreAsync(cancellationToken);
         }
 

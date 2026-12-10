@@ -98,6 +98,8 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     private string _modelAvailability = "Unknown";
     private UsageMetrics? _lastUsage;
     private TimingMetrics? _lastTiming;
+    private long _generationId;
+    private long _cancelledGenerationId;
     private bool _synchronizingProfiles;
     private readonly Func<CancellationToken, Task>? _hostNewConversation;
     private readonly Func<AiProfile, CancellationToken, Task>? _hostProfileSelection;
@@ -397,12 +399,15 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         if (userText.Length == 0 || IsGenerating) return;
 
         InputText = string.Empty;
+        var generationId = Interlocked.Increment(ref _generationId);
+        Volatile.Write(ref _cancelledGenerationId, 0);
+        using var sendCts = CancellationTokenSource.CreateLinkedTokenSource(operation.Token);
+        _sendCts = sendCts;
         await PublishAsync(() =>
         {
             ErrorMessage = null;
             State = ChatViewState.Generating;
         });
-        _sendCts = CancellationTokenSource.CreateLinkedTokenSource(operation.Token);
         var assistant = new ChatMessageItem(ChatRole.Assistant, string.Empty);
         ChatMessageItem? reasoning = null;
         await PublishAsync(() =>
@@ -413,10 +418,16 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
 
         try
         {
-            await foreach (var update in conversation.StreamAsync(userText, _sendCts.Token))
+            await foreach (var update in conversation.StreamAsync(userText, sendCts.Token))
             {
                 if (update is ConversationDelta delta)
                 {
+                    if (Volatile.Read(ref _generationId) != generationId
+                        || Volatile.Read(ref _cancelledGenerationId) == generationId)
+                    {
+                        continue;
+                    }
+
                     if (!string.IsNullOrEmpty(delta.Content))
                     {
                         await PublishAsync(() => assistant.Content += delta.Content);
@@ -494,8 +505,10 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         }
         finally
         {
-            _sendCts?.Dispose();
-            _sendCts = null;
+            if (ReferenceEquals(_sendCts, sendCts))
+            {
+                _sendCts = null;
+            }
             await PublishAsync(() =>
             {
                 SelectedModel = conversation.Model;
@@ -508,6 +521,8 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     public void Cancel()
     {
         if (_disposed || !IsGenerating) return;
+        var generationId = Volatile.Read(ref _generationId);
+        Volatile.Write(ref _cancelledGenerationId, generationId);
         State = ChatViewState.Cancelling;
         _sendCts?.Cancel();
     }
@@ -612,9 +627,36 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     {
         if (_conversation is null) return;
         Messages.Clear();
-        foreach (var message in _conversation.History.Where(message => message.Role is ChatRole.User or ChatRole.Assistant))
+        if (_conversation.IsPersistent && _conversation.TurnEvidence.Count > 0)
         {
-            Messages.Add(new ChatMessageItem(message.Role, message.Content));
+            foreach (var turn in _conversation.TurnEvidence.OrderBy(turn => turn.Sequence))
+            {
+                Messages.Add(new ChatMessageItem(ChatRole.User, turn.UserMessage));
+                if (turn.AssistantMessage is not null)
+                {
+                    Messages.Add(new ChatMessageItem(ChatRole.Assistant, turn.AssistantMessage));
+                }
+                else if (!string.IsNullOrEmpty(turn.PartialContent))
+                {
+                    Messages.Add(new ChatMessageItem(ChatRole.Assistant, turn.PartialContent)
+                    {
+                        IsIncomplete = true,
+                        StatusText = turn.Outcome switch
+                        {
+                            ConversationTurnOutcome.Cancelled => "Incomplete — cancelled",
+                            ConversationTurnOutcome.LengthLimited => "Incomplete — truncated",
+                            _ => "Incomplete — failed"
+                        }
+                    });
+                }
+            }
+        }
+        else
+        {
+            foreach (var message in _conversation.History.Where(message => message.Role is ChatRole.User or ChatRole.Assistant))
+            {
+                Messages.Add(new ChatMessageItem(message.Role, message.Content));
+            }
         }
         SelectedModel = _conversation.Model;
         State = _conversation.State == ConversationState.PersistenceFaulted
