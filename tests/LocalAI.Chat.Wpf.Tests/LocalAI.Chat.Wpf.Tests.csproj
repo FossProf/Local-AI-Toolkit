@@ -12,5 +12,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\LocalAI.Chat.Wpf\LocalAI.Chat.Wpf.csproj" />
+    <ProjectReference Include="..\..\src\LocalAI.Standalone\LocalAI.Standalone.csproj" />
   </ItemGroup>
 </Project>

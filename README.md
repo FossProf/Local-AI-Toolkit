@@ -151,6 +151,8 @@ S2.2 integrity notes: residency is observed immediately before each measured inf
 
 S3 notes: provider config is validated before execution; inference/health deadlines are bounded (defaults 600s/10s) and include queue wait; provider errors are classified (timeout/cancelled/disposed/unavailable/model-unavailable/etc.) with readable string serialization; health checks do not load models and report tri-state model availability plus reachability-preserving degraded states; disposal is admission-aware, deferred, and idempotent; chat diagnostics distinguish completion/length-limited/failed/error.
 
+S8 Standalone: the built application provides a conversation sidebar with search/open/new/rename/delete, profile CRUD and versioned JSON import/export, validated local Ollama settings, and the reusable streaming chat surface. Provider settings are stored under the local application-data directory and require restart to rebuild the provider.
+
 ## Documentation
 - [Handoff](docs/HANDOFF.md)
 - [Project Charter](docs/PROJECT_CHARTER.md)

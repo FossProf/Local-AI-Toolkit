@@ -59,3 +59,8 @@
   - **Observed:** 2026-12-09 (S7.2)
   - **Status:** Open evidence limitation
   - **Description:** The user acceptance run passed 10/11 items with no failed items, but persistent history restoration was not verified. This is a verification gap, not a claim that restoration is broken. Saved conversation browsing remains S8 scope.
+- **KI-011: Full S8 live management workflow remains unexecuted**
+  - **Observed:** 2026-12-09 (S8)
+  - **Severity:** Medium (verification limitation)
+  - **Description:** The rebuilt Standalone shell was launched and visually inspected, including conversation, profile, and settings surfaces, and closed cleanly. The complete live sequence of creating two conversations, switching both histories, editing two profiles, and running distinct profile inference was not executed in this slice. Deterministic persistence/profile coverage remains green.
+  - **Status:** Open pending external/user acceptance.

@@ -337,3 +337,9 @@
 - Preserved restored profile provenance, checked availability for the actual selected model, marked failed/cancelled output incomplete, and synchronized persistent owner release with store mutations.
 - Corrected source Ollama defaults, including max output 2048 and the configurable default inference deadline of 600 seconds; explicit timeout overrides and timeout/cancellation classification remain intact.
 - Added focused lifecycle/default regression coverage. No S8 functionality was started.
+# S8 - Standalone application management (pending external review)
+
+- Replaced the minimal Standalone window with a resizable conversation-management shell: recent conversation sidebar, title search, open/new/rename/delete actions with confirmation, active-chat restoration, and the existing reusable `ChatControl` as the main surface.
+- Added host-owned profile management for create/edit/duplicate/delete/default/import/export, revision display, validated inference fields, and an optional synthetic inspection profile template. Existing conversation snapshots remain storage-owned and immutable.
+- Added persistent application-local JSON settings for loopback Ollama endpoint, model, deadlines, and inference defaults. Settings are validated and restart-gated; no remote inference or provider logic moved into UI.
+- Added deterministic settings/default round-trip tests. S8 remains pending external review.

@@ -352,6 +352,40 @@ public class ConversationS41Tests
     }
 
     [Fact]
+    public async Task R04_DisposeDuringActiveStream_CancelsTurnAndRejectsNewOperations()
+    {
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new FakeStreamingChatProvider((_, ct) =>
+            FakeStreamingChatProvider.BlockAfter(new ChatStreamDelta { Content = "partial" }, gate.Task, ct));
+        var conversation = new ChatConversation(provider);
+
+        var enumerator = conversation.StreamAsync("q").GetAsyncEnumerator();
+        Assert.True(await enumerator.MoveNextAsync());
+        Assert.Equal(ConversationState.Streaming, conversation.State);
+
+        conversation.Dispose();
+
+        ConversationTurnCompleted? terminal = null;
+        while (await enumerator.MoveNextAsync())
+        {
+            if (enumerator.Current is ConversationTurnCompleted completed)
+            {
+                terminal = completed;
+            }
+        }
+
+        await enumerator.DisposeAsync();
+
+        Assert.NotNull(terminal);
+        Assert.Equal(ConversationTurnOutcome.Cancelled, terminal!.Result.Outcome);
+        Assert.False(terminal.Result.IsCommitted);
+        Assert.Equal("partial", terminal.Result.PartialContent);
+        Assert.Single(conversation.History);
+        Assert.Equal(ConversationState.Idle, conversation.State);
+        Assert.Throws<ObjectDisposedException>(() => conversation.StreamAsync("next"));
+    }
+
+    [Fact]
     public async Task R05_CancelWhenIdle_IsSafeAndIdempotent()
     {
         var provider = new FakeStreamingChatProvider((_, _) =>
