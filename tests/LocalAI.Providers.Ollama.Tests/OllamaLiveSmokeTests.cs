@@ -1,10 +1,78 @@
 ﻿using LocalAI.Core.Models;
 using Xunit;
 
+using LocalAI.Core.Context;
+using LocalAI.Core.Headless;
+
 namespace LocalAI.Providers.Ollama.Tests;
 
 public class OllamaLiveSmokeTests
 {
+    [SkippableFact]
+    [Trait("Category", "Live")]
+    public async Task LiveHeadlessExecution_WhenOptedIn()
+    {
+        Skip.IfNot(Environment.GetEnvironmentVariable("LOCALAI_RUN_LIVE_TESTS") == "1",
+            "Set LOCALAI_RUN_LIVE_TESTS=1 and run with --filter FullyQualifiedName~LiveHeadlessExecution.");
+
+        using var provider = new OllamaChatProvider(new OllamaOptions());
+        var service = new HeadlessAiService(provider);
+        var defaults = new LocalAI.Core.Profiles.ProfileResolutionDefaults
+        {
+            Model = "qwen2.5:7b",
+            Options = new ChatRequestOptions
+            {
+                Temperature = 0.1,
+                ContextWindow = 4096,
+                MaxOutputTokens = 128,
+                KeepAlive = TimeSpan.FromMinutes(15)
+            }
+        };
+
+        var tasks = new[]
+        {
+            new HeadlessAiRequest
+            {
+                Input = "Respond with exactly: HEADLESS_OK",
+                Defaults = defaults
+            },
+            new HeadlessAiRequest
+            {
+                Input = "Synthetic observations: a 100 mm steel bar spans two supports with 2 mm measured sag. State the reinforcement size and spacing as a concise engineering observation, without claiming a code check.",
+                Defaults = defaults
+            },
+            new HeadlessAiRequest
+            {
+                Input = "What synthetic host marker is authorized for this request?",
+                Defaults = defaults,
+                Context = [new HostContextItem
+                {
+                    Id = Guid.NewGuid(),
+                    Source = "synthetic-host",
+                    Content = "HOST_HEADLESS_ALPHA",
+                    Scope = HostContextScope.Request
+                }]
+            }
+        };
+
+        foreach (var task in tasks)
+        {
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            var result = await service.ExecuteAsync(task);
+            stopwatch.Stop();
+            Console.WriteLine($"HEADLESS_INPUT={task.Input}");
+            Console.WriteLine($"HEADLESS_OUTPUT={result.Content}");
+            Console.WriteLine($"HEADLESS_STATUS={result.Outcome}");
+            Console.WriteLine($"HEADLESS_MODEL={result.Model}");
+            Console.WriteLine($"HEADLESS_PROMPT_TOKENS={result.Usage?.PromptTokenCount}");
+            Console.WriteLine($"HEADLESS_COMPLETION_TOKENS={result.Usage?.CompletionTokenCount}");
+            Console.WriteLine($"HEADLESS_TOTAL_MS={result.Timing?.TotalDuration?.TotalMilliseconds}");
+            Console.WriteLine($"HEADLESS_WALL_MS={stopwatch.Elapsed.TotalMilliseconds}");
+            Assert.NotEqual(HeadlessExecutionOutcome.Failed, result.Outcome);
+            Assert.False(string.IsNullOrWhiteSpace(result.Content));
+        }
+    }
+
     [SkippableFact]
     [Trait("Category", "Live")]
     public async Task LiveOllamaSmokeTest_WhenOptedIn()

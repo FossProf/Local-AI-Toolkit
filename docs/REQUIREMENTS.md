@@ -16,7 +16,7 @@ Status legend: **[C]** current slice scope / implemented foundation, **[F]** fut
 - **FR-08 [C/S9]** Support host-provided context injection through provider-neutral, scoped immutable request snapshots.
   - Injected payload is transient and never persisted as context; derived assistant information may be persisted and replayed. Context removal is not information erasure, and project isolation requires separate conversations.
   - Reject invalid or over-budget rendered context before persistence/inference; no silent truncation or prompt-injection immunity is claimed.
-- **FR-09 [F/S10]** Support headless programmatic AI access (no UI dependency). S1 provides headless provider execution; higher-level app API remains future.
+- **FR-09 [C/S10]** Support headless programmatic AI access through `LocalAI.Core.Headless`, with immutable stateless requests, profile/instruction resolution, scoped context, non-streaming and streaming execution, cancellation, typed outcomes, reasoning, usage, and timing. No implicit history or persistence.
 - **FR-10 [F/S11]** Support structured output.
 - **FR-11 [F/S13-16]** Support agent tools with permission enforcement and approval flow.
 - **FR-12 [F/S17]** Support audit logging.

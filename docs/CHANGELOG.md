@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added (S10 - Headless programmatic AI requests; pending external review)
+- Added `LocalAI.Core.Headless.HeadlessAiService`, immutable request/result/update contracts, profile/default/override resolution, stateless structured context composition, non-streaming and streaming execution, cancellation, typed failure outcomes, reasoning separation, usage, and timing.
+- Preserved borrowed provider ownership: the service never constructs or disposes providers, persists requests, reuses history, or retries. Added `ChatViewModel.ClearContextAsync` and zero-cost empty-context handling.
+- Added deterministic headless Core and WPF coverage plus an opt-in qwen2.5:7b live harness. No structured-output framework or S11 work.
+
 ### Fixed (S8.5 - Cancellation integrity; pending external review)
 - Initialized per-generation cancellation ownership before publishing cancellable UI state, retained the shared lease through stream cleanup/finalization, and suppressed late fragments by generation identity.
 - Separated display/persisted evidence from inference context. Cancelled/failed/incomplete exchanges remain visible and auditable but are excluded from later requests, including restored persistent conversations; completed exchanges remain usable context.

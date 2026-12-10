@@ -71,7 +71,9 @@ public sealed record HostContextSnapshot
 
     internal static string Render(IEnumerable<HostContextItem> items)
     {
-        var payload = JsonSerializer.Serialize(items.Select(item => new
+        var values = items.ToArray();
+        if (values.Length == 0) return string.Empty;
+        var payload = JsonSerializer.Serialize(values.Select(item => new
         {
             id = item.Id,
             source = item.Source,

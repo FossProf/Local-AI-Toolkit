@@ -47,6 +47,23 @@ public sealed class ChatViewModelTests
     }
 
     [Fact]
+    public async Task ClearContextRemovesConversationContextWithoutCreatingHistory()
+    {
+        using var provider = new FakeProvider();
+        await using var viewModel = new ChatViewModel(provider);
+        await viewModel.InitializeAsync();
+        await viewModel.ReplaceContextAsync([new HostContextItem
+        {
+            Id = Guid.NewGuid(), Source = "synthetic", Content = "CLEAR_ME", Scope = HostContextScope.Conversation
+        }]);
+        await viewModel.ClearContextAsync();
+        viewModel.InputText = "input";
+        await viewModel.SendAsync();
+
+        Assert.DoesNotContain("CLEAR_ME", string.Join("\n", provider.LastRequest!.Messages.Select(message => message.Content)));
+    }
+
+    [Fact]
     public async Task MessagePresentationUsesExplicitRoleAndResponseMetadata()
     {
         using var provider = new FakeProvider();

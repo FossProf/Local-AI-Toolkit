@@ -278,6 +278,9 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         conversation.RemoveContext(contextId);
     }
 
+    public Task ClearContextAsync(CancellationToken cancellationToken = default) =>
+        ReplaceContextAsync([], cancellationToken: cancellationToken);
+
     private async Task RefreshProviderAsync()
     {
         using var operation = await EnterOperationAsync(_lifetimeCts.Token);

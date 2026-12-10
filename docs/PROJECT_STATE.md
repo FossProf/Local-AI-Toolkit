@@ -1,7 +1,7 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S9 - Host context injection
+- **Slice:** S10 - Headless programmatic AI requests
 - **Status:** Implemented (pending external review; no self-approval)
 
 ## S0/S0.1/S1/S2 status
@@ -45,6 +45,7 @@
 - S8.6.1 addendum: refined the reusable ChatControl message action as a fixed transparent three-dot button overlaid in the bubble's upper-right header with hover/focus feedback; wrapping body content retains full width.
 - S9: Added provider-neutral immutable host-context contracts and bounded deterministic snapshots. Conversation-scoped context can be replaced or removed through Core/WPF APIs; request-scoped context expires with the request. Context is rendered as untrusted user-role reference data after completed inference history and is excluded from persistent history and restored inference. SampleHost provides a synthetic HOST_ALPHA/HOST_BETA demonstration.
 - S9.1: Enforced rendered budgets over complete combined structured context, escaped reserved delimiters, rejected malformed/null/invalid/duplicate entries, added WPF request-scoped send forwarding, and documented transient payload versus persisted derived responses. Deterministic coverage expanded to 232 tests. Release SampleHost completed synthetic HOST_ALPHA and HOST_BETA checks; raw GUI request arrays remain unavailable, with exact composition covered by deterministic capture tests.
+- S10: Added provider/UI/storage-independent `HeadlessAiService` with immutable stateless requests, existing profile/context resolution, non-streaming and streaming results, typed outcomes, reasoning/usage/timing, cancellation, and borrowed-provider ownership. Added WPF `ClearContextAsync`; empty context renders at zero cost. No persistence, implicit history, retries, provider construction, or structured-output validation.
 
 ## Baseline (recorded from external review; not production-qualified)
 - Provider/runtime: Ollama 0.40.21, default endpoint http://127.0.0.1:11434 (loopback-only enforced for provider/diagnostics).
@@ -83,11 +84,11 @@
 - S7.2 desktop verification: both Release hosts opened and closed cleanly; Standalone restored a persisted conversation and displayed saved profile provenance. A synthetic qwen2.5:7b inspection request completed in 00:02:54.7456812 with 413 total tokens under the revised 600-second deadline. Multi-profile switching and unavailable-runtime GUI checks remain unverified.
 
 ## Next slice
-- S10 - Headless programmatic AI access (not started)
+- S11 - Structured output (not started)
 
 ## Blockers / pending
 - KI-001: .NET 10 SDK not installed system-wide; local .dotnet/ SDK workaround used (gitignored).
 - KI-003: cold unload verification via `/api/ps` can report `unverified` when the model remains listed (evidence limitation).
 - KI-004: streaming reasoning live path not exercised by baseline `qwen2.5:7b`; covered deterministically.
 - No S7.1 build-environment blocker remains. The Windows SDK metadata issue was reproduced and approved elevated execution was used; no permissions or SDK targets were changed. Profile management UI and live reasoning remain outside this slice.
-- S9 is implemented and pending external review; do not start S10.
+- S10 is implemented and pending external review; do not start S11.

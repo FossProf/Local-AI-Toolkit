@@ -146,6 +146,35 @@ Injected context is not appended to user history, turn evidence, or persistent s
 S9.1 clarifies lifetime semantics: the injected payload is transient, but a completed assistant response may contain facts derived from it and is ordinary conversation history. Such a response is persisted and replayed like any other completed assistant message; removing the context does not erase information already present in that response. Hosts must use separate conversations when project/context isolation is required.
 
 The rendered budget covers the complete framing, trust notice, deterministic JSON fields, source labels, separators, escaping, and content for the combined conversation/request snapshot. Overflow is rejected before `BeginTurnAsync` or provider execution. JSON escaping plus reserved-marker escaping prevents payload text from changing the structural delimiters. `ChatViewModel.SendAsync(IReadOnlyList<HostContextItem>?, CancellationToken)` forwards explicit request-scoped context under the existing shared operation lease; the parameterless UI command remains unchanged.
+
+## S10 headless AI execution
+
+`LocalAI.Core.Headless.HeadlessAiService` is a provider-independent, stateless execution facade. It accepts an immutable `HeadlessAiRequest`, resolves an optional `AiProfile` with the existing override/profile/default precedence, composes system instruction, authorized structured host context, and the single input message, then calls the borrowed `IChatProvider` or `IStreamingChatProvider`. It never creates or disposes providers, persists requests, reuses history, retries, or shares mutable context.
+
+The public result reports `HeadlessExecutionOutcome`, response content, separate reasoning, model, completion status, usage, timing, and `AiProviderErrorCategory`/message for typed failures. Streaming emits deltas and one terminal `HeadlessAiCompleted` result. Cancellation and provider deadlines retain their existing classifications. Empty context has zero rendered cost; non-empty context uses the S9 structured rendering and character budget.
+
+Example:
+
+```csharp
+using var provider = new OllamaChatProvider(new OllamaOptions());
+var service = new HeadlessAiService(provider); // service borrows provider ownership
+var result = await service.ExecuteAsync(new HeadlessAiRequest
+{
+    Input = "Respond with exactly: HEADLESS_OK",
+    Defaults = new ProfileResolutionDefaults
+    {
+        Model = "qwen2.5:7b",
+        Options = new ChatRequestOptions { Temperature = 0.1, ContextWindow = 4096, MaxOutputTokens = 128 }
+    },
+    Context = [new HostContextItem
+    {
+        Id = Guid.NewGuid(), Source = "synthetic", Content = "HOST_ALPHA",
+        Scope = HostContextScope.Request
+    }]
+}, cancellationToken);
+```
+
+For streaming, consume `ExecuteStreamingAsync` and handle `HeadlessAiDelta` content/reasoning separately before processing the terminal `HeadlessAiCompleted`. The service has no persistence boundary; hosts decide whether outputs are retained, and transient injected context is not automatically stored.
 ## S8.5 cancellation and inference context
 
 `ChatConversation` maintains separate display/evidence history and model inference history. User input is retained for audit and cancelled, failed, or incomplete turns retain available partial assistant evidence; only the system instruction and turns with a committed assistant outcome (`Completed`, plus legacy records without an outcome) enter subsequent inference requests. Cancelled exchanges are not replayed after a new send or persistent restoration. No historical records are deleted.

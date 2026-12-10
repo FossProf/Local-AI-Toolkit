@@ -193,3 +193,11 @@
 - **Decision:** Treat injected context as transient input, while treating assistant responses as normal conversation data. Responses may preserve facts derived from context and may be persisted/replayed; removing context does not erase those facts. Enforce the character budget over the exact combined structured rendering, including framing and escaping, and reject before persistence or inference.
 - **Rationale:** Separates lifecycle of host input from ordinary assistant history and makes budget behavior deterministic without claiming token precision or injection immunity.
 - **Impact:** Added structured JSON boundaries, reserved-marker escaping, WPF request-scoped send API, and targeted lifecycle/persistence tests. Project isolation remains a host responsibility through separate conversations.
+
+## D-032 - S10 headless execution boundary
+
+- **Date:** 2026-12-10
+- **Status:** Implemented (pending external review)
+- **Decision:** Expose stateless headless execution through `LocalAI.Core.Headless.HeadlessAiService`. Requests are immutable snapshots composed from resolved profile/instruction settings, authorized context, and one explicit input. The service calls a borrowed provider, supports non-streaming and streaming results, and reports typed outcomes, reasoning, metrics, and failures without persistence, hidden history, retries, provider construction, or disposal.
+- **Rationale:** Provides reusable application-directed execution without coupling Core to WPF, SQLite, Ollama, agents, or structured-output infrastructure.
+- **Impact:** Hosts retain provider lifetime and decide output retention/privacy. Structured output, server/CLI hosting, retrieval, and autonomous behavior remain future scope.

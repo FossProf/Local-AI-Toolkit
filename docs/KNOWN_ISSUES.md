@@ -114,3 +114,10 @@
 - **Severity:** Verification limitation
 - **Description:** Release SampleHost completed synthetic HOST_ALPHA and HOST_BETA marker checks, but the GUI does not expose raw `ChatRequest` arrays. Exact request composition is covered by deterministic request-capture tests; live evidence records the exact displayed/submitted prompts and outputs.
 - **Status:** Open pending external/manual verification; deterministic request-composition evidence is complete.
+
+## KI-020 - S10 headless output semantics remain unstructured
+
+- **Observed:** 2026-12-10 (S10)
+- **Severity:** Scope limitation
+- **Description:** Headless execution returns provider text, separate reasoning, completion outcome, usage, timing, and typed failure data. It does not validate schemas or guarantee factual/semantic quality.
+- **Status:** Documented and intentional; structured output is deferred to S11.

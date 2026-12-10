@@ -4,6 +4,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 
 ## Latest accepted baseline
 - S8.6.1: **Externally accepted**. Final S8 user acceptance was 9/9 passed; deterministic baseline was 220 tests.
+- S9/S9.1: **Externally accepted** (S9.1 baseline commit `b782da8`, `fix: enforce host context integrity`).
 - S0/S0.1/S1/S1.1/S2/S2.1/S2.2/S3/S3.1: **externally accepted** (S3.1 baseline commit `c3e4af6`, `fix: resolve S3 provider reliability review findings`).
 - S4/S4.1: **externally accepted** (S4.1 baseline commit `5f4cfb4`, `fix: resolve S4 streaming lifecycle review findings`).
 - S5/S5.1/S5.2: **externally accepted** (S5.2 baseline commit `dc76735`, `fix: resolve remaining persistence consistency races`).
@@ -12,12 +13,12 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S9 - Host context injection.**
+- **S10 - Headless programmatic AI requests.**
 - **Status:** Implemented; **pending external review** (no self-approval).
-- Scope: provider-neutral, explicitly scoped host context with immutable request snapshots, bounded deterministic composition, WPF host integration, and a synthetic SampleHost demonstration. No S10 work.
+- Scope: provider/UI/storage-independent stateless execution over borrowed Core provider contracts, with profile/context composition, streaming/non-streaming results, typed outcomes, and cancellation. No S11 work.
 
 ## Immediate objectives
-1. External review of S9; do not start S10.
+1. External review of S10; do not start S11.
 2. Keep `LocalAI.Core` provider/UI/storage-independent; Storage may reference Core only.
 3. Preserve non-streaming `IChatProvider`/benchmark behavior and prior live baseline evidence.
 
@@ -123,7 +124,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 
 # S9 - Host context injection
 
-S0-S8.6.1 are externally accepted. S9 is implemented and pending external review; do not start S10. Final S8 user acceptance was 9/9 passed with no additional observations; the deterministic S8 baseline was 220 tests. Deferred UI enhancements and residual application-management hardening remain documented and unchanged.
+S0-S9.1 are externally accepted. S10 is implemented and pending external review; do not start S11. Final S8 user acceptance was 9/9 passed with no additional observations; the deterministic S8 baseline was 220 tests. Deferred UI enhancements and residual application-management hardening remain documented and unchanged.
 
 Core now exposes `LocalAI.Core.Context.HostContextItem`, `HostContextScope`, `ContextBudget`, and immutable `HostContextSnapshot`. `ChatConversation` supports explicit conversation context replacement/removal/clear and optional request-scoped context on `SendAsync`/`StreamAsync`; `ChatViewModel` exposes coordinated async replacement/removal. SampleHost demonstrates synthetic `HOST_ALPHA` and `HOST_BETA` replacement.
 
@@ -137,4 +138,10 @@ S9.1 is implemented and pending external review. `HostContextSnapshot` now valid
 
 `ChatViewModel.SendAsync(IReadOnlyList<HostContextItem>?, CancellationToken)` adds explicit request-scoped forwarding under the existing shared coordinator; `SendAsync()` remains the ordinary UI path. Injected payload remains transient and is excluded from persistence/replay, but assistant responses containing derived facts are ordinary completed history and may be persisted/replayed. Removing context is not information erasure; separate conversations are required for project isolation.
 
-S9.1 focused tests pass 10/10 (Core 8, WPF 1, Storage 1); full deterministic Release verification passes 232/232 (Core 50, Ollama 83, Benchmarks 15, Storage 47, WPF 37). Release SampleHost completed HOST_ALPHA with displayed prompt `What is the current project marker?`, output `The current project marker is "HOST_ALPHA".`, outcome Completed, 315 displayed tokens, and `00:01:16.3345565`. HOST_BETA completed with the manually duplicated submitted prompt `What is the current project marker?What is the current project marker?`, output `The current project marker is \`HOST_BETA\`.`, 350 displayed tokens, and `00:00:25.8896157`. The GUI does not expose raw request arrays; deterministic capture tests cover exact composition. No S10 work started.
+S9.1 focused tests pass 10/10 (Core 8, WPF 1, Storage 1); full deterministic Release verification passes 232/232 (Core 50, Ollama 83, Benchmarks 15, Storage 47, WPF 37). Release SampleHost completed HOST_ALPHA with displayed prompt `What is the current project marker?`, output `The current project marker is "HOST_ALPHA".`, outcome Completed, 315 displayed tokens, and `00:01:16.3345565`. HOST_BETA completed with the manually duplicated submitted prompt `What is the current project marker?What is the current project marker?`, output `The current project marker is \`HOST_BETA\`.`, 350 displayed tokens, and `00:00:25.8896157`. The GUI does not expose raw request arrays; deterministic capture tests cover exact composition.
+
+## S10 headless programmatic AI requests
+
+S10 is implemented and pending external review. `LocalAI.Core.Headless.HeadlessAiService` accepts immutable stateless requests, resolves optional profiles with existing precedence, composes explicit context and input without history, and calls a borrowed `IChatProvider` or `IStreamingChatProvider`. It never constructs/disposes providers, persists, retries, or reuses mutable context. Results preserve content, separate reasoning, completion outcome, usage, timing, and typed provider failure information; `ChatViewModel.ClearContextAsync` is a convenience for explicit UI context removal.
+
+Restore, Debug/Release builds, and deterministic Release tests passed: **239/239** (Core 56, Ollama 83, Benchmarks 15, Storage 47, WPF 38). Opt-in qwen2.5:7b headless live checks A/B/C completed; exact inputs, outputs, metrics, and limitations are recorded in `docs/TESTING.md`. No structured-output validation or S11 work started.
