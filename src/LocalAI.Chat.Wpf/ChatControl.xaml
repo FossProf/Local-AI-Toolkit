@@ -40,15 +40,27 @@
                   </Style.Triggers>
                 </Style>
               </Border.Style>
-              <DockPanel>
-                <Button DockPanel.Dock="Right" Width="26" Height="24" Padding="0" Margin="8,0,0,0" Content="⋯" Click="ShowMessageActions" ToolTip="Message actions" AutomationProperties.Name="Message actions">
+              <Grid>
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <Button Grid.Row="0" Width="26" Height="24" Padding="0" HorizontalAlignment="Right" VerticalAlignment="Top" Content="•••" Click="ShowMessageActions" ToolTip="Message actions" AutomationProperties.Name="Message actions" KeyboardNavigation.IsTabStop="True">
+                  <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                      <Border x:Name="ActionChrome" Background="Transparent" CornerRadius="4">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                      </Border>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ActionChrome" Property="Background" Value="#18000000"/></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="ActionChrome" Property="Background" Value="#28000000"/></Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                  </Button.Template>
                   <Button.ContextMenu>
                     <ContextMenu>
                       <MenuItem Header="Copy message" Click="CopyMessageFromMenu" InputGestureText="Ctrl+C"/>
                     </ContextMenu>
                   </Button.ContextMenu>
                 </Button>
-                <StackPanel>
+                <StackPanel Grid.Row="0" Margin="0,0,32,0">
                   <DockPanel>
                     <TextBlock Text="{Binding SpeakerLabel}" FontWeight="SemiBold"/>
                     <TextBlock Text="{Binding TimestampLabel}" Margin="10,0,0,0" Foreground="Gray"/>
@@ -59,10 +71,10 @@
                     <TextBlock Text="  Profile: " Foreground="Gray"/>
                     <TextBlock Text="{Binding ProfileIdentity}" Foreground="Gray"/>
                   </WrapPanel>
-                  <TextBox Text="{Binding Content}" IsReadOnly="True" BorderThickness="0" Background="Transparent" TextWrapping="Wrap" AcceptsReturn="True"/>
-                  <TextBlock Text="{Binding StatusText}" Foreground="DarkOrange" FontStyle="Italic"/>
                 </StackPanel>
-              </DockPanel>
+                <TextBox Grid.Row="1" Text="{Binding Content}" IsReadOnly="True" BorderThickness="0" Background="Transparent" TextWrapping="Wrap" AcceptsReturn="True"/>
+                <TextBlock Grid.Row="2" Text="{Binding StatusText}" Foreground="DarkOrange" FontStyle="Italic"/>
+              </Grid>
             </Border>
           </DataTemplate>
         </ItemsControl.ItemTemplate>

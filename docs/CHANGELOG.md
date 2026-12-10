@@ -392,6 +392,10 @@
 - Added explicit post-persistence deletion failure classification; collection refresh no longer serves as commit evidence.
 - Restored rejected navigation from the actual active conversation ID while suppressing recursive selection events.
 - Added controlled management regressions. Debug/Release builds passed with 0 errors and deterministic tests passed 220/220.
+
+#### Message action styling addendum
+
+- Refined the reusable message action into a transparent, fixed-size three-dot Grid overlay anchored in the bubble header. Text wrapping retains the available body width; hover/focus feedback and the existing native context menu remain intact.
 # S8 - Standalone application management (pending external review)
 
 - Replaced the minimal Standalone window with a resizable conversation-management shell: recent conversation sidebar, title search, open/new/rename/delete actions with confirmation, active-chat restoration, and the existing reusable `ChatControl` as the main surface.

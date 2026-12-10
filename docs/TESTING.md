@@ -232,3 +232,9 @@ User-confirmed desktop launch verification completed for both shells (KI-002 res
 - Deterministic Release suite: PASS 220/220: Core 41, Ollama 83, Benchmarks 15, Storage 45, WPF 36.
 - Behavioral coverage: `DeleteReplacementPublishesUnderActiveSharedLease`, `ShutdownDuringDeleteReplacementPreventsPublicationAndReportsCommittedFailure`, precommit deletion preservation, committed deletion replacement failure, and rejected navigation selection restoration.
 - An un-elevated build attempt reproduced KI-006's existing `MSB4184` access denial for `C:\Users\AnthonyWintergerst\AppData\Local\Microsoft SDKs`; elevated verification passed without changing permissions or SDK targets.
+
+## S8.6.1 message action styling addendum
+
+- Focused Debug/Release `LocalAI.Chat.Wpf` builds: PASS, 0 errors.
+- Focused deterministic WPF tests: PASS 36/36.
+- The action uses a native Grid overlay and minimal button template: fixed 26x24 hit area, transparent normal state, three horizontal dots, bubble inset through existing padding, subtle hover/focus feedback, and header-only clearance. Context menu, clipboard, selection, and accessibility bindings are unchanged.
