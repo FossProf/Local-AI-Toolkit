@@ -59,16 +59,44 @@ public partial class MainWindow : Window
 
     private async Task<ChatViewModel> CreateChatAsync(Guid? id, OperationCoordinator.OperationLease operation)
     {
-        var chat = new ChatViewModel(_provider, _store, _store, new ProfileResolutionDefaults { Model = _settings.DefaultModel, Options = _settings.Options }, _coordinator);
+        var chat = new ChatViewModel(_provider, _store, _store, new ProfileResolutionDefaults { Model = _settings.DefaultModel, Options = _settings.Options }, _coordinator,
+            NewConversationFromChatAsync, ProfileSelectionFromChatAsync, RefreshAfterChatTurnAsync);
         try { await chat.InitializeAsync(id, operation.Token, operation); return chat; }
         catch { await chat.DisposeUnderLeaseAsync(operation); throw; }
     }
 
     private static async Task DisposeChatAsync(ChatViewModel chat, OperationCoordinator.OperationLease operation) => await chat.DisposeUnderLeaseAsync(operation);
 
+    private void PublishChat(ChatViewModel chat)
+    {
+        if (_closeCompleted || _coordinator.IsAdmissionClosed) throw new InvalidOperationException("The host is shutting down.");
+        _chat = chat;
+        Chat.DataContext = chat;
+    }
+
+    private async Task NewConversationFromChatAsync(CancellationToken cancellationToken)
+    {
+        var previous = _chat;
+        _switching = true;
+        try { await _management.CreateNewAndReplaceAsync(previous, _management.SelectedProfile, PublishChat, cancellationToken: cancellationToken); }
+        finally { _switching = false; }
+    }
+
+    private async Task ProfileSelectionFromChatAsync(AiProfile profile, CancellationToken cancellationToken)
+    {
+        var previous = _chat;
+        var oldProfile = _management.SelectedProfile;
+        _switching = true;
+        try { await _management.CreateNewAndReplaceAsync(previous, profile, PublishChat, cancellationToken); }
+        catch { _management.SelectedProfile = oldProfile; throw; }
+        finally { _switching = false; }
+    }
+
+    private Task RefreshAfterChatTurnAsync(CancellationToken cancellationToken) => _management.RefreshAsync(cancellationToken);
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
-        try { _suppressSelection = true; await _management.InitializeAsync(); var current = _management.Conversations.FirstOrDefault(); _chat = current is null ? await _management.CreateNewAsync() : await _management.OpenAsync(current.Id); Chat.DataContext = _chat; if (_startupWarning is not null) ShowError(new InvalidDataException(_startupWarning)); }
+        try { _suppressSelection = true; await _management.InitializeAsync(); var current = _management.Conversations.FirstOrDefault(); if (current is null) await _management.CreateNewAndReplaceAsync(null, publish: PublishChat); else await _management.OpenAndReplaceAsync(current.Id, null, PublishChat); if (_startupWarning is not null) ShowError(new InvalidDataException(_startupWarning)); }
         catch (Exception ex) { ShowError(ex); }
         finally { _suppressSelection = false; }
     }
@@ -77,15 +105,16 @@ public partial class MainWindow : Window
     {
         if (_suppressSelection || _switching || _management.IsRefreshing || _management.IsShuttingDown || e.AddedItems.Count == 0 || e.AddedItems[0] is not ConversationSummary summary) return;
         if (_chat?.IsGenerating == true) { MessageBox.Show(this, "Cancel or complete the active response before switching conversations.", "Generation active", MessageBoxButton.OK, MessageBoxImage.Information); return; }
-        try { _switching = true; var previous = _chat; var replacement = await _management.OpenAndReplaceAsync(summary.Id, previous); _chat = replacement; Chat.DataContext = replacement; }
-        catch (Exception ex) { ShowError(ex); }
+        var previousSelection = _management.SelectedConversation;
+        try { _switching = true; var previous = _chat; await _management.OpenAndReplaceAsync(summary.Id, previous, PublishChat); }
+        catch (Exception ex) { _management.SelectedConversation = previousSelection; ShowError(ex); }
         finally { _switching = false; }
     }
 
     private async void NewConversation(object sender, RoutedEventArgs e)
     {
         if (_chat?.IsGenerating == true) { MessageBox.Show(this, "Cancel or complete the active response first."); return; }
-        try { _switching = true; var previous = _chat; var replacement = await _management.CreateNewAndReplaceAsync(previous); _chat = replacement; Chat.DataContext = replacement; } catch (Exception ex) { ShowError(ex); } finally { _switching = false; }
+        try { _switching = true; var previous = _chat; await _management.CreateNewAndReplaceAsync(previous, _management.SelectedProfile, PublishChat); } catch (Exception ex) { ShowError(ex); } finally { _switching = false; }
     }
 
     private async void RenameConversation(object sender, RoutedEventArgs e) { var id = _management.SelectedConversation?.Id; if (id is null) return; try { await _management.RenameAsync(id.Value, TitleBox.Text); } catch (Exception ex) { ShowError(ex); } }
@@ -95,7 +124,7 @@ public partial class MainWindow : Window
         var targetId = _management.SelectedConversation?.Id;
         if (targetId is null || MessageBox.Show(this, "Delete this saved conversation permanently?", "Confirm deletion", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         if (_chat?.IsGenerating == true) { MessageBox.Show(this, "Cancel or complete the active response first."); return; }
-        try { _chat = await _management.DeleteAndReplaceAsync(targetId.Value, _chat); Chat.DataContext = _chat; } catch (Exception ex) { ShowError(ex); }
+        try { _chat = await _management.DeleteAndReplaceAsync(targetId.Value, _chat); Chat.DataContext = _chat; } catch (Exception ex) { _chat = null; Chat.DataContext = null; ShowError(ex); }
     }
 
     private void NewProfile(object sender, RoutedEventArgs e) { _management.PrepareNewProfile(); }

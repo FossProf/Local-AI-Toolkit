@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed (S8.4 - Final standalone readiness; pending external review)
+- Extended shared operation ownership through replacement publication and cleanup, validated borrowed leases, and added dispatcher-safe busy-state subscriptions with disposal unsubscription.
+- Routed embedded chat creation/profile selection through the standalone host, synchronized active identity/sidebar/history, hardened failed deletion/replacement recovery, and retained immutable profile snapshots.
+- Reused provider/Core settings validation, added non-finite/range/atomic-replacement regressions, and completed Release desktop verification with qwen2.5:7b. The full ten-step management workflow remains a user-acceptance item.
+- Focused WPF regressions passed 30/30; no S9 work was performed.
+
 ### Fixed (S8.3.1 - Shared operation coordinator; pending external review)
 - Replaced independent Standalone/chat operation gates and the one-way busy probe with one lease-based `OperationCoordinator` per composed host/chat environment.
 - Shared admission now covers generation, navigation, replacement cleanup/publication, cancellation, failures, and shutdown drainage; conflicting operations fail immediately and no replacement publishes after shutdown admission closes.

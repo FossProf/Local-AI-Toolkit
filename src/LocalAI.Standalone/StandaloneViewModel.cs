@@ -43,6 +43,7 @@ public sealed class StandaloneViewModel : INotifyPropertyChanged, IAsyncDisposab
     private string _settingsKeepAlive;
     private bool _settingsDirty;
     private bool _refreshing;
+    private readonly SynchronizationContext _uiContext;
 
     public StandaloneViewModel(IConversationStore store, IAiProfileStore profiles, StandaloneSettings settings,
         Func<Guid?, OperationCoordinator.OperationLease, Task<ChatViewModel>> createChat,
@@ -57,6 +58,8 @@ public sealed class StandaloneViewModel : INotifyPropertyChanged, IAsyncDisposab
         _createConversation = createConversation;
         _coordinator = coordinator ?? new OperationCoordinator();
         _ownsCoordinator = coordinator is null;
+        _uiContext = SynchronizationContext.Current ?? new SynchronizationContext();
+        _coordinator.PropertyChanged += CoordinatorPropertyChanged;
         _settingsEndpoint = settings.Endpoint;
         _settingsModel = settings.DefaultModel;
         _settingsInferenceDeadline = settings.InferenceTimeoutSeconds.ToString();
@@ -151,10 +154,12 @@ public sealed class StandaloneViewModel : INotifyPropertyChanged, IAsyncDisposab
         return await OpenCoreAsync(id, operation);
     }
 
-    public async Task<ChatViewModel> OpenAndReplaceAsync(Guid id, ChatViewModel? previous, CancellationToken cancellationToken = default)
+    public async Task<ChatViewModel> OpenAndReplaceAsync(Guid id, ChatViewModel? previous, Action<ChatViewModel>? publish = null, CancellationToken cancellationToken = default)
     {
         using var operation = await EnterOperationAsync(cancellationToken);
         var chat = await OpenCoreAsync(id, operation);
+        try { publish?.Invoke(chat); }
+        catch { await _disposeChat(chat, operation); throw; }
         if (previous is not null) await _disposeChat(previous, operation);
         return chat;
     }
@@ -173,19 +178,22 @@ public sealed class StandaloneViewModel : INotifyPropertyChanged, IAsyncDisposab
         return await CreateNewCoreAsync(operation);
     }
 
-    public async Task<ChatViewModel> CreateNewAndReplaceAsync(ChatViewModel? previous, CancellationToken cancellationToken = default)
+    public async Task<ChatViewModel> CreateNewAndReplaceAsync(ChatViewModel? previous, AiProfile? profile = null, Action<ChatViewModel>? publish = null, CancellationToken cancellationToken = default)
     {
         using var operation = await EnterOperationAsync(cancellationToken);
-        var chat = await CreateNewCoreAsync(operation);
+        var chat = await CreateNewCoreAsync(operation, profile);
+        try { publish?.Invoke(chat); }
+        catch { await _disposeChat(chat, operation); throw; }
         if (previous is not null) await _disposeChat(previous, operation);
+        if (profile is not null) SelectedProfile = profile;
         return chat;
     }
 
-    private async Task<ChatViewModel> CreateNewCoreAsync(OperationCoordinator.OperationLease operation)
+    private async Task<ChatViewModel> CreateNewCoreAsync(OperationCoordinator.OperationLease operation, AiProfile? profile = null)
     {
         var id = _createConversation is null
             ? (await _store.CreateConversationAsync(new CreateConversationRequest { Title = "New conversation" }, operation.Token)).Id
-            : await _createConversation(SelectedProfile, operation.Token);
+            : await _createConversation(profile ?? SelectedProfile, operation.Token);
         await RefreshAfterMutationAsync(operation.Token);
         var chat = await _createChat(id, operation);
         SelectedConversation = Conversations.First(c => c.Id == id);
@@ -198,9 +206,9 @@ public sealed class StandaloneViewModel : INotifyPropertyChanged, IAsyncDisposab
         await _store.DeleteConversationAsync(conversationId, operation.Token);
         if (SelectedConversation?.Id == conversationId) SelectedConversation = null;
         await RefreshAfterMutationAsync(operation.Token);
+        if (previous is not null) await _disposeChat(previous, operation);
         var next = Conversations.FirstOrDefault();
         var chat = next is null ? await CreateNewCoreAsync(operation) : await OpenCoreAsync(next.Id, operation);
-        if (previous is not null) await _disposeChat(previous, operation);
         return chat;
     }
 
@@ -306,7 +314,17 @@ public sealed class StandaloneViewModel : INotifyPropertyChanged, IAsyncDisposab
         if (_ownsCoordinator) _coordinator.CloseAdmission();
         await _coordinator.DrainAsync();
         if (_ownsCoordinator) _coordinator.Dispose();
+        _coordinator.PropertyChanged -= CoordinatorPropertyChanged;
     }
+    public async Task RefreshUnderLeaseAsync(OperationCoordinator.OperationLease operation, CancellationToken cancellationToken = default)
+    {
+        _coordinator.ValidateLease(operation);
+        await RefreshCoreAsync(cancellationToken);
+    }
+    private void CoordinatorPropertyChanged(object? sender, PropertyChangedEventArgs e) => _uiContext.Post(_ =>
+    {
+        if (!_disposed) { OnPropertyChanged(nameof(IsBusy)); }
+    }, null);
     private bool Set<T>(ref T field, T value, [CallerMemberName] string? name = null) { if (EqualityComparer<T>.Default.Equals(field, value)) return false; field = value; OnPropertyChanged(name); return true; }
     private void OnPropertyChanged([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     public event PropertyChangedEventHandler? PropertyChanged;

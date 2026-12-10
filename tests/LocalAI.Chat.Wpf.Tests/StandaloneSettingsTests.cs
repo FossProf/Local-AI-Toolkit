@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.IO;
 using LocalAI.Standalone;
+using LocalAI.Core.Models;
 using Xunit;
 
 namespace LocalAI.Chat.Wpf.Tests;
@@ -63,6 +64,40 @@ public sealed class StandaloneSettingsTests
             Assert.Throws<InvalidDataException>(() => StandaloneSettings.Load(path));
             var invalid = new StandaloneSettings { Endpoint = "https://example.invalid" };
             Assert.Throws<ArgumentException>(() => invalid.Save(path));
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void Settings_RejectsNonFiniteTemperature(double temperature)
+    {
+        var settings = new StandaloneSettings { Options = new ChatRequestOptions { Temperature = temperature, ContextWindow = 4096, MaxOutputTokens = 2048, KeepAlive = TimeSpan.FromMinutes(15) } };
+        Assert.Throws<ArgumentOutOfRangeException>(() => settings.Validate());
+    }
+
+    [Fact]
+    public void Settings_RejectsUnsupportedNumericRanges()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new StandaloneSettings { Options = new ChatRequestOptions { Temperature = 0.1, ContextWindow = 2_000_001, MaxOutputTokens = 2048, KeepAlive = TimeSpan.FromMinutes(15) } }.Validate());
+        Assert.Throws<ArgumentException>(() => new StandaloneSettings { Endpoint = "http://user:pass@127.0.0.1:11434" }.Validate());
+    }
+
+    [Fact]
+    public void Settings_InvalidReplacementLeavesExistingFileIntact()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "localai-settings-tests", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(directory, "settings.json");
+        try
+        {
+            var original = new StandaloneSettings { DefaultModel = "original-model" };
+            original.Save(path);
+            Assert.Throws<ArgumentException>(() => new StandaloneSettings { Endpoint = "http://example.invalid" }.Save(path));
+            Assert.Equal("original-model", StandaloneSettings.Load(path).DefaultModel);
         }
         finally
         {

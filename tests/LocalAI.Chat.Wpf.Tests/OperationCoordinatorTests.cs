@@ -166,6 +166,68 @@ public sealed class OperationCoordinatorTests : IDisposable
         Assert.True(coordinator.IsBusy);
     }
 
+    [Fact]
+    public async Task BorrowedLeasesRejectReleasedAndForeignOwnership()
+    {
+        using var coordinator = new OperationCoordinator();
+        using var foreign = new OperationCoordinator();
+        using var lease = await coordinator.EnterAsync();
+
+        coordinator.ValidateLease(lease);
+        Assert.Throws<InvalidOperationException>(() => foreign.ValidateLease(lease));
+
+        lease.Dispose();
+        Assert.Throws<InvalidOperationException>(() => coordinator.ValidateLease(lease));
+    }
+
+    [Fact]
+    public async Task ReplacementPublishesUnderSharedOwnershipAndCleansUnpublishedChat()
+    {
+        using var coordinator = new OperationCoordinator();
+        using var store = CreateStore();
+        await store.InitializeAsync();
+        await using var chat = new ChatViewModel(new BlockingProvider(), coordinator: coordinator);
+        var manager = CreateManager(store, coordinator, (_, lease) =>
+        {
+            coordinator.ValidateLease(lease);
+            return Task.FromResult(chat);
+        });
+        await manager.InitializeAsync();
+
+        var publishedWhileBusy = false;
+        await manager.CreateNewAndReplaceAsync(null, publish: _ => publishedWhileBusy = coordinator.IsBusy);
+        Assert.True(publishedWhileBusy);
+        Assert.False(coordinator.IsBusy);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.CreateNewAndReplaceAsync(null, publish: _ => throw new InvalidOperationException("publication failed")));
+        Assert.False(coordinator.IsBusy);
+        await manager.DisposeAsync();
+        store.Dispose();
+    }
+
+    [Fact]
+    public async Task CoordinatorStateNotifiesChatAndManagementOnAdmissionAndRelease()
+    {
+        using var coordinator = new OperationCoordinator();
+        using var store = CreateStore();
+        await store.InitializeAsync();
+        await using var chat = new ChatViewModel(new BlockingProvider(), coordinator: coordinator);
+        var manager = CreateManager(store, coordinator, (_, _) => Task.FromResult(chat));
+        await manager.InitializeAsync();
+        var chatNotifications = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var managerNotifications = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var chatCount = 0;
+        var managerCount = 0;
+        chat.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(ChatViewModel.IsBusy) && ++chatCount >= 2) chatNotifications.TrySetResult(chatCount); };
+        manager.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(StandaloneViewModel.IsBusy) && ++managerCount >= 2) managerNotifications.TrySetResult(managerCount); };
+
+        using (await coordinator.EnterAsync()) { }
+
+        await Task.WhenAll(chatNotifications.Task, managerNotifications.Task);
+        await manager.DisposeAsync();
+        store.Dispose();
+    }
+
     private StandaloneViewModel CreateManager(
         SqliteConversationStore store,
         OperationCoordinator coordinator,

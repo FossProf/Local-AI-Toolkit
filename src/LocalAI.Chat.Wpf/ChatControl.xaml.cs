@@ -43,7 +43,7 @@ public partial class ChatControl : UserControl
 
     private async void ProfileSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (e.AddedItems.Count == 0 || DataContext is not ChatViewModel viewModel || viewModel.IsInitializing || e.AddedItems[0] is not LocalAI.Core.Profiles.AiProfile profile || Equals(viewModel.SelectedProfile, profile)) return;
+        if (e.AddedItems.Count == 0 || DataContext is not ChatViewModel viewModel || viewModel.IsInitializing || viewModel.IsSynchronizingProfiles || e.AddedItems[0] is not LocalAI.Core.Profiles.AiProfile profile || Equals(viewModel.SelectedProfile, profile)) return;
         try
         {
             await viewModel.SelectProfileAsync(profile);

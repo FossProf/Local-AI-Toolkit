@@ -12,6 +12,7 @@ public sealed class OperationCoordinator : INotifyPropertyChanged, IDisposable
     private bool _busy;
     private bool _disposed;
     private Task? _shutdownTask;
+    private OperationLease? _activeLease;
 
     public bool IsBusy { get { lock (_gate) return _busy; } }
     public bool IsAdmissionClosed { get { lock (_gate) return _closed; } }
@@ -31,6 +32,7 @@ public sealed class OperationCoordinator : INotifyPropertyChanged, IDisposable
             {
                 var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
                 lease = new OperationLease(this, linked);
+                _activeLease = lease;
             }
             catch
             {
@@ -80,12 +82,13 @@ public sealed class OperationCoordinator : INotifyPropertyChanged, IDisposable
         bool released;
         lock (_gate)
         {
-            if (!_busy)
+            if (!_busy || !ReferenceEquals(_activeLease, lease))
             {
                 lease.DisposeLinkedSource();
                 return;
             }
             _busy = false;
+            _activeLease = null;
             _drained.TrySetResult();
             released = true;
         }
@@ -111,6 +114,19 @@ public sealed class OperationCoordinator : INotifyPropertyChanged, IDisposable
     private void OnPropertyChanged(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     public event PropertyChangedEventHandler? PropertyChanged;
 
+    public void ValidateLease(OperationLease lease)
+    {
+        ArgumentNullException.ThrowIfNull(lease);
+        lock (_gate)
+        {
+            if (_disposed || !ReferenceEquals(lease.Coordinator, this)
+                || lease.IsReleased || !ReferenceEquals(_activeLease, lease))
+            {
+                throw new InvalidOperationException("The operation lease is not active for this coordinator.");
+            }
+        }
+    }
+
     public sealed class OperationLease : IDisposable
     {
         private readonly OperationCoordinator _owner;
@@ -124,6 +140,7 @@ public sealed class OperationCoordinator : INotifyPropertyChanged, IDisposable
         }
 
         public CancellationToken Token => _linked.Token;
+        public OperationCoordinator Coordinator => _owner;
         public bool IsReleased => Volatile.Read(ref _released) != 0;
 
         public void Dispose()

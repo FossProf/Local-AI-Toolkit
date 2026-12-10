@@ -153,6 +153,26 @@ public sealed class ChatViewModelTests
         Assert.Equal(first.Id, viewModel.SelectedProfile!.Id);
     }
 
+    [Fact]
+    public async Task HostNavigationCallbacksOwnNewConversationAndProfileSelection()
+    {
+        using var provider = new FakeProvider();
+        var first = Profile("First", "first-system", "first-model");
+        var second = Profile("Second", "second-system", "second-model");
+        var newRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var profileRequested = new TaskCompletionSource<AiProfile>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var viewModel = new ChatViewModel(provider, profileStore: new FakeProfileStore(first, second),
+            hostNewConversation: _ => { newRequested.TrySetResult(); return Task.CompletedTask; },
+            hostProfileSelection: (profile, _) => { profileRequested.TrySetResult(profile); return Task.CompletedTask; });
+        await viewModel.InitializeAsync();
+
+        await viewModel.NewConversationAsync();
+        await viewModel.SelectProfileAsync(second);
+
+        await newRequested.Task;
+        Assert.Same(second, await profileRequested.Task);
+    }
+
     private static AiProfile Profile(string name, string instruction, string model) => new()
     {
         Id = Guid.NewGuid(), Name = name, SystemInstruction = instruction, Model = model,

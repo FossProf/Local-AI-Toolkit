@@ -1221,6 +1221,8 @@ public sealed class OllamaChatProvider : IStreamingChatProvider
         return options with { DefaultModel = options.DefaultModel.Trim(), Defaults = defaults };
     }
 
+    public static OllamaOptions Validate(OllamaOptions options) => ValidateAndNormalizeOptions(options);
+
     private CancellationTokenSource BeginOperation(TimeSpan timeout, CancellationToken callerToken)
     {
         lock (_lifecycleLock)

@@ -1,6 +1,8 @@
 using System.IO;
 using System.Text.Json;
 using LocalAI.Core.Models;
+using LocalAI.Core.Profiles;
+using LocalAI.Providers.Ollama;
 
 namespace LocalAI.Standalone;
 
@@ -43,15 +45,33 @@ public sealed record StandaloneSettings
 
     public void Validate()
     {
-        if (!Uri.TryCreate(Endpoint, UriKind.Absolute, out var endpoint)
-            || endpoint.Scheme != Uri.UriSchemeHttp || !endpoint.IsLoopback)
-            throw new ArgumentException("Endpoint must be a loopback HTTP URL.", nameof(Endpoint));
-        if (string.IsNullOrWhiteSpace(DefaultModel)) throw new ArgumentException("Default model is required.", nameof(DefaultModel));
+        if (!Uri.TryCreate(Endpoint, UriKind.Absolute, out var endpoint)) throw new ArgumentException("Endpoint must be an absolute URI.", nameof(Endpoint));
+        if (Options is null) throw new ArgumentException("Inference options are required.", nameof(Options));
+        if (Options.Temperature is null || Options.ContextWindow is null || Options.MaxOutputTokens is null || Options.KeepAlive is null)
+            throw new ArgumentException("Standalone settings require complete inference defaults.", nameof(Options));
+        AiProfileResolver.Validate(Options);
         if (InferenceTimeoutSeconds <= 0 || HealthTimeoutSeconds <= 0) throw new ArgumentException("Timeouts must be positive.");
-        if (Options.Temperature is not null && (!double.IsFinite(Options.Temperature.Value) || Options.Temperature is < 0 or > 2)) throw new ArgumentException("Temperature must be finite and between 0 and 2.");
-        if (Options.ContextWindow is not null && Options.ContextWindow <= 0) throw new ArgumentException("Context window must be positive.");
-        if (Options.MaxOutputTokens is not null && Options.MaxOutputTokens <= 0) throw new ArgumentException("Maximum output tokens must be positive.");
-        if (Options.KeepAlive is not null && Options.KeepAlive <= TimeSpan.Zero) throw new ArgumentException("Keep-alive must be positive.");
+        try
+        {
+            OllamaChatProvider.Validate(new OllamaOptions
+            {
+                Endpoint = endpoint,
+                DefaultModel = DefaultModel,
+                InferenceTimeout = TimeSpan.FromSeconds(InferenceTimeoutSeconds),
+                HealthTimeout = TimeSpan.FromSeconds(HealthTimeoutSeconds),
+                Defaults = new OllamaOptions.ChatRequestDefaults
+                {
+                    Temperature = Options.Temperature,
+                    ContextWindow = Options.ContextWindow,
+                    MaxOutputTokens = Options.MaxOutputTokens,
+                    KeepAlive = Options.KeepAlive
+                }
+            });
+        }
+        catch (AiProviderException exception)
+        {
+            throw new ArgumentException(exception.Message, nameof(Endpoint), exception);
+        }
     }
 
     public void Save(string? path = null)

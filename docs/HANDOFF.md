@@ -3,6 +3,7 @@
 Entry point for a fresh agent session. Read this first, then load only the docs relevant to the current slice. This file is a pointer and status snapshot, not a duplicate of architecture/history (see `docs/ARCHITECTURE.md`, `docs/CHANGELOG.md`, `docs/DECISIONS.md`).
 
 ## Latest accepted baseline
+- S8.3.1: **Externally accepted** (commit `862ea05`, `fix: enforce shared host chat operation ownership`).
 - S0/S0.1/S1/S1.1/S2/S2.1/S2.2/S3/S3.1: **externally accepted** (S3.1 baseline commit `c3e4af6`, `fix: resolve S3 provider reliability review findings`).
 - S4/S4.1: **externally accepted** (S4.1 baseline commit `5f4cfb4`, `fix: resolve S4 streaming lifecycle review findings`).
 - S5/S5.1/S5.2: **externally accepted** (S5.2 baseline commit `dc76735`, `fix: resolve remaining persistence consistency races`).
@@ -11,7 +12,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S8.3.1 - Shared operation coordinator.**
+- **S8.4 - Final standalone readiness.**
 - **Status:** Implemented; **pending external review** (no self-approval).
 - Scope: Standalone and reusable WPF chat operation coordination, selection, and shutdown. No S9 context injection, agents, tools, structured output, or remote synchronization.
 
@@ -54,6 +55,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - S8.2 closure: `FinalizeTurn` publishes the committed assistant, revision, active-turn release, and `Idle` state under one conversation commit boundary after successful persistence. If disposal overlaps a faulted finalization, cleanup releases only the exact disposed owner marker; persisted evidence remains recoverable and live owners are protected. Failed or cancelled reset does not publish an uncommitted memory mutation.
 - S8.3 coordination: reusable chat admission rejects conflicting operations, standalone management rejects mutations while the active chat is busy, replacement selection is published after chat preparation, and deletion persists before active-chat disposal. Profile refresh does not create or mutate the active conversation snapshot.
 - S8.3.1 coordination: `src/LocalAI.Chat.Wpf/OperationCoordinator.cs` is the single atomic, nonqueued lease owner for each composed host/chat environment. Standalone MainWindow injects the same instance into management and ChatViewModel; SampleHost owns an independent instance. Shutdown closes admission, cancels and drains admitted leases, and repeated shutdown awaits one shared completion.
+- S8.4 coordination: replacement leases cover host publication and cleanup; publication is rejected after shutdown, unpublished replacements are disposed, and foreign/released leases fail validation. MainWindow routes embedded chat new/profile actions through host navigation and synchronizes active chat/sidebar/history. Profile refresh is presentation-only; settings reuse Core/provider validation and atomic replacement.
 - Local-only data. SQLite is not encrypted at rest by this slice; do not claim secure forensic deletion. DB artifacts are gitignored and no prompt/response content is added to diagnostics.
 
 ## S6 profile semantics snapshot
@@ -105,5 +107,6 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - S8 standalone management UX, context injection (S9), higher-level headless API (S10), structured output (S11), sample management integration (S12), tools/agents/permissions/audit (S13-S17), attachments/dictation (S18), hardening/packaging (S19-S21), FieldNote integration (S22).
 
 ## Next action / acceptance gate
-- External review of S8.3.1. The slice is pending review and is not self-accepted; do not start S9.
-- If a fresh session must continue pre-acceptance work, read this file plus `docs/PROJECT_STATE.md`, `docs/ARCHITECTURE.md` (S5 section), and `docs/TESTING.md` (S8.3.1 section).
+- S8.4 verification: focused WPF regressions pass 30/30. Release Standalone restored saved conversations/profile provenance, completed the fresh synthetic qwen2.5:7b request in 00:00:57.7739143 with 125 tokens, and closed cleanly. SampleHost launched after Standalone released the exclusive database. Full ten-step management workflow remains unverified.
+- External review of S8.4. The slice is pending review and is not self-accepted; do not start S9.
+- If a fresh session must continue pre-acceptance work, read this file plus `docs/PROJECT_STATE.md`, `docs/ARCHITECTURE.md` (S8.4 section), and `docs/TESTING.md` (S8.4 section).

@@ -71,8 +71,14 @@
 - **Description:** The user independently confirmed the basic S8.1 path: the application opens, saved conversations are displayed, and it closes normally. The complete isolated sequence covering two conversations, two profiles, restart restoration, cancellation recovery, mutations, and the inspection-report request remains unverified.
 - **Status:** Open for full management workflow evidence; basic launch gap resolved by user verification.
 
-## KI-013 - S8.3.1 external review pending
+## KI-013 - S8.3.1 external acceptance recorded
 - **Observed:** 2026-12-09 (S8.3)
 - **Severity:** Process/verification gate
-- **Description:** Shared host/chat operation coordination is implemented and deterministic verification is green, but this slice remains pending external review. No new desktop or live inference evidence was requested or run.
-- **Status:** Open pending external review; no deterministic failure is currently known.
+- **Description:** Shared host/chat operation coordination was externally accepted after controlled deterministic verification.
+- **Status:** Resolved.
+
+## KI-014 - S8.4 full management workflow remains unverified
+- **Observed:** 2026-12-10 (S8.4)
+- **Severity:** Verification limitation
+- **Description:** Release Standalone and SampleHost launch/close and a fresh qwen2.5:7b request were observed. The complete isolated workflow covering two-conversation switching/restart, two-profile edit snapshots, settings restart, cancellation recovery, and rename/delete was not rerun end-to-end.
+- **Status:** Open pending user acceptance; no deterministic failure is currently known.
