@@ -179,6 +179,13 @@ User-confirmed desktop launch verification completed for both shells (KI-002 res
 - Desktop launch was not repeated for S8.3; no result is inferred. User verification of the S8.1 basic launch gap is recorded as PASS: application opens, saved conversations display, and application closes normally. The complete management workflow remains unverified.
 - No live inference, benchmark rerun, or model installation was performed.
 
+# S8.3.1 verification (pending external review)
+
+- Coordinator source: `src/LocalAI.Chat.Wpf/OperationCoordinator.cs`. `LocalAI.Standalone.MainWindow` injects one instance into both `StandaloneViewModel` and its `ChatViewModel`; `SampleHost.MainWindow` creates its own independent instance.
+- Admission is atomic and nonqueued. A lease owns generation, navigation, replacement preparation/publication/cleanup, cancellation, and failure release. Shutdown closes admission, cancels the shared token, drains admitted work, and repeated shutdown calls return the same completion task.
+- Required behavioral regressions passed 7/7 with the actual composed coordinator and controlled barriers: `GenerationBlocksNavigationThroughTheSharedCoordinator`, `NavigationBlocksGenerationThroughTheSharedCoordinator`, `CompetingReplacementsAreRejectedImmediately`, `ShutdownDuringReplacementCancelsAndPreventsPublication`, `RepeatedShutdownSharesCompletion`, `CancellationReleasesSharedOperationOwnership`, and `FailedOperationReleasesSharedOperationOwnership`.
+- Approved elevated restore passed; Debug and Release solution builds passed with 0 errors (existing analyzer/style warnings remain); the full deterministic Release suite passed 202/202 (Core 39, Ollama 83, Benchmarks 15, Storage 43, WPF 22). No desktop or live inference was required.
+
 # S8.1 verification (pending external review)
 
 - Source corrections: new standalone conversations use the selected/default profile plus complete host defaults; persisted configuration remains a snapshot. Navigation and destructive mutations are admitted through the standalone lifecycle gate and use captured IDs. Profile refresh does not rewrite an active conversation. Settings validation is loopback-only and persistence uses atomic same-directory replacement. Both WPF hosts share a single idempotent shutdown task; ChatControl has an explicit readiness refresh.

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed (S8.3.1 - Shared operation coordinator; pending external review)
+- Replaced independent Standalone/chat operation gates and the one-way busy probe with one lease-based `OperationCoordinator` per composed host/chat environment.
+- Shared admission now covers generation, navigation, replacement cleanup/publication, cancellation, failures, and shutdown drainage; conflicting operations fail immediately and no replacement publishes after shutdown admission closes.
+- Added seven controlled behavioral regressions using the same coordinator instances as host composition. Restore and Debug/Release builds passed with 0 errors; deterministic Release tests passed 202/202. No S9 work or live inference was performed.
+
 ### Fixed (S8.3 - Standalone operation coordination; pending external review)
 - Standalone and reusable chat operation admission now rejects conflicting work instead of queueing stale intent, exposes effective busy state, and rejects overlapping sends explicitly.
 - Replacement conversations publish selection only after chat preparation succeeds; refresh-driven selection events are suppressed; failed deletion persists before disposing the active chat and retains it on failure.

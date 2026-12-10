@@ -22,11 +22,12 @@ public sealed class StandaloneViewModelTests : IDisposable
         await store.InitializeAsync();
         var created = await store.CreateConversationAsync(new CreateConversationRequest { Title = "Existing", Model = "fake" });
         var settings = new StandaloneSettings();
+        using var coordinator = new OperationCoordinator();
         await using var viewModel = new StandaloneViewModel(
             store, store, settings,
-            _ => throw new InvalidOperationException("replacement failed"),
-            _ => Task.CompletedTask,
-            (_, _) => Task.FromResult(created.Id));
+            (_, _) => throw new InvalidOperationException("replacement failed"),
+            (_, _) => Task.CompletedTask,
+            (_, _) => Task.FromResult(created.Id), coordinator);
         await viewModel.InitializeAsync();
         viewModel.SelectedConversation = viewModel.Conversations.Single(item => item.Id == created.Id);
 
@@ -37,16 +38,18 @@ public sealed class StandaloneViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task BusyProbeRejectsMutationWithoutQueueingIt()
+    public async Task SharedCoordinatorRejectsManagementWhileChatOwnsAdmission()
     {
         using var store = CreateStore();
         await store.InitializeAsync();
         var settings = new StandaloneSettings();
+        using var coordinator = new OperationCoordinator();
         await using var viewModel = new StandaloneViewModel(
             store, store, settings,
-            _ => throw new NotSupportedException(),
-            _ => Task.CompletedTask);
-        viewModel.SetChatBusyProbe(() => true);
+            (_, _) => throw new NotSupportedException(),
+            (_, _) => Task.CompletedTask,
+            coordinator: coordinator);
+        using var operation = await coordinator.EnterAsync();
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => viewModel.RefreshAsync());
         Assert.True(viewModel.Conversations.Count == 0);

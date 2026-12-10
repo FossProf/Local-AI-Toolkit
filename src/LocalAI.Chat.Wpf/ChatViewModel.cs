@@ -89,11 +89,11 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     private AiProfile? _selectedProfile;
     private bool _disposed;
     private readonly object _lifecycleGate = new();
-    private readonly SemaphoreSlim _operationGate = new(1, 1);
+    private readonly OperationCoordinator _coordinator;
+    private readonly bool _ownsCoordinator;
     private Task? _activeSendTask;
     private Task? _shutdownTask;
     private bool _initializing;
-    private int _activeOperations;
     private string _providerStatus = "Not checked";
     private string _modelAvailability = "Unknown";
     private UsageMetrics? _lastUsage;
@@ -103,12 +103,15 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         IStreamingChatProvider provider,
         IConversationStore? store = null,
         IAiProfileStore? profileStore = null,
-        ProfileResolutionDefaults? hostDefaults = null)
+        ProfileResolutionDefaults? hostDefaults = null,
+        OperationCoordinator? coordinator = null)
     {
         _provider = provider ?? throw new ArgumentNullException(nameof(provider));
         _store = store;
         _profileStore = profileStore;
         _hostDefaults = hostDefaults;
+        _coordinator = coordinator ?? new OperationCoordinator();
+        _ownsCoordinator = coordinator is null;
         _uiContext = SynchronizationContext.Current ?? new SynchronizationContext();
 
         SendCommand = new AsyncCommand(SendAsync, () => CanSend, ShowError);
@@ -203,7 +206,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     public string? RestoredProfileProvenance { get; private set; }
     public bool IsInitializing => _initializing;
     public bool IsGenerating => State is ChatViewState.Generating or ChatViewState.Cancelling;
-    public bool IsBusy => _initializing || IsGenerating || _activeOperations != 0;
+    public bool IsBusy => _initializing || IsGenerating || _coordinator.IsBusy;
     public bool CanSend => !_disposed && !IsBusy && State != ChatViewState.PersistenceFaulted && !string.IsNullOrWhiteSpace(InputText) && _conversation is not null;
     public Guid? ConversationId => _conversation?.ConversationId;
 
@@ -216,6 +219,17 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     public async Task InitializeAsync(Guid? conversationId = null, CancellationToken cancellationToken = default)
     {
         using var operation = await EnterOperationAsync(cancellationToken);
+        await InitializeCoreAsync(conversationId, operation.Token);
+    }
+
+    public Task InitializeAsync(Guid? conversationId, CancellationToken cancellationToken, OperationCoordinator.OperationLease operation)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        return InitializeCoreAsync(conversationId, operation.Token);
+    }
+
+    private async Task InitializeCoreAsync(Guid? conversationId, CancellationToken cancellationToken)
+    {
         _initializing = true;
         OnPropertyChanged(nameof(IsBusy));
         try
@@ -223,7 +237,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
             await PublishAsync(() => ErrorMessage = null);
             if (_profileStore is not null)
             {
-                var profiles = await _profileStore.ListProfilesAsync(operation.Token);
+                var profiles = await _profileStore.ListProfilesAsync(cancellationToken);
                 await PublishAsync(() =>
                 {
                     Profiles.Clear();
@@ -236,23 +250,23 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
             if (conversationId.HasValue)
             {
                 if (_store is null) throw new InvalidOperationException("A conversation store is required for restoration.");
-                conversation = await ChatConversation.RestoreAsync(_provider, _store, conversationId.Value, operation.Token);
+                conversation = await ChatConversation.RestoreAsync(_provider, _store, conversationId.Value, cancellationToken);
             }
             else if (_store is not null)
             {
-                var existing = await _store.ListConversationsAsync(operation.Token);
+                var existing = await _store.ListConversationsAsync(cancellationToken);
                 if (existing.Count > 0)
                 {
-                    conversation = await ChatConversation.RestoreAsync(_provider, _store, existing[0].Id, operation.Token);
+                    conversation = await ChatConversation.RestoreAsync(_provider, _store, existing[0].Id, cancellationToken);
                 }
                 else if (_profileStore is not null && SelectedProfile is not null)
                 {
                     conversation = await ChatConversation.CreateFromProfileAsync(
-                        _provider, _store, _profileStore, SelectedProfile.Id, providerDefaults: _hostDefaults, cancellationToken: operation.Token);
+                        _provider, _store, _profileStore, SelectedProfile.Id, providerDefaults: _hostDefaults, cancellationToken: cancellationToken);
                 }
                 else
                 {
-                    conversation = await ChatConversation.CreateAsync(_provider, _store, cancellationToken: operation.Token);
+                    conversation = await ChatConversation.CreateAsync(_provider, _store, cancellationToken: cancellationToken);
                 }
             }
             else
@@ -265,7 +279,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
             _conversation = conversation;
             await PublishAsync(() => ApplyRestoredProfileProvenance(conversation));
             await PublishAsync(RefreshFromConversation);
-            await RefreshProviderStatusAsync(operation.Token);
+            await RefreshProviderStatusAsync(cancellationToken);
         }
         finally
         {
@@ -321,6 +335,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     public Task SendAsync()
     {
         ThrowIfDisposed();
+        if (_coordinator.IsBusy) throw new InvalidOperationException("Another host operation is already in progress.");
         lock (_lifecycleGate)
         {
             if (_activeSendTask is not null) throw new InvalidOperationException("A generation is already in progress.");
@@ -513,10 +528,32 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
                 return new ValueTask(_shutdownTask);
             }
             _disposed = true;
-            _shutdownTask = ShutdownCoreAsync();
+            _shutdownTask = ShutdownOwnedAsync();
             shutdownTask = _shutdownTask;
         }
         return new ValueTask(shutdownTask);
+    }
+
+    public async Task DisposeUnderLeaseAsync(OperationCoordinator.OperationLease operation)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        lock (_lifecycleGate)
+        {
+            if (_shutdownTask is null)
+            {
+                _disposed = true;
+                _shutdownTask = ShutdownCoreAsync();
+            }
+        }
+        await _shutdownTask.ConfigureAwait(false);
+    }
+
+    private async Task ShutdownOwnedAsync()
+    {
+        if (_ownsCoordinator) _coordinator.CloseAdmission();
+        await _coordinator.DrainAsync().ConfigureAwait(false);
+        await ShutdownCoreAsync().ConfigureAwait(false);
+        if (_ownsCoordinator) _coordinator.Dispose();
     }
 
     private async Task ShutdownCoreAsync()
@@ -526,19 +563,10 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         Task? active;
         lock (_lifecycleGate) active = _activeSendTask;
         if (active is not null) await active.ConfigureAwait(false);
-        await _operationGate.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            _sendCts?.Dispose();
-            _conversation?.Dispose();
-            RaiseCommandState();
-        }
-        finally
-        {
-            _operationGate.Release();
-            _operationGate.Dispose();
-            _lifetimeCts.Dispose();
-        }
+        _sendCts?.Dispose();
+        _conversation?.Dispose();
+        RaiseCommandState();
+        _lifetimeCts.Dispose();
     }
 
     private void RefreshFromConversation()
@@ -622,23 +650,17 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     private async Task<OperationAdmission> EnterOperationAsync(CancellationToken cancellationToken)
     {
         var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetimeCts.Token);
-        var acquired = false;
+        OperationCoordinator.OperationLease? lease = null;
         try
         {
-            if (!await _operationGate.WaitAsync(0, linked.Token).ConfigureAwait(false))
-            {
-                throw new InvalidOperationException("Another conversation operation is already in progress.");
-            }
-            acquired = true;
+            lease = await _coordinator.EnterAsync(linked.Token).ConfigureAwait(false);
             ThrowIfDisposed();
-            lock (_lifecycleGate) _activeOperations++;
-            OnPropertyChanged(nameof(IsBusy));
-            return new OperationAdmission(this, _operationGate, linked);
+            return new OperationAdmission(lease, linked);
         }
         catch
         {
+            lease?.Dispose();
             linked.Dispose();
-            if (acquired) _operationGate.Release();
             throw;
         }
     }
@@ -657,17 +679,14 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
 
     private sealed class OperationAdmission : IDisposable
     {
-        private readonly ChatViewModel _owner;
-        private readonly SemaphoreSlim _gate;
+        private readonly OperationCoordinator.OperationLease _lease;
         private readonly CancellationTokenSource _linked;
-        public OperationAdmission(ChatViewModel owner, SemaphoreSlim gate, CancellationTokenSource linked) { _owner = owner; _gate = gate; _linked = linked; Token = linked.Token; }
+        public OperationAdmission(OperationCoordinator.OperationLease lease, CancellationTokenSource linked) { _lease = lease; _linked = linked; Token = lease.Token; }
         public CancellationToken Token { get; }
         public void Dispose()
         {
             _linked.Dispose();
-            lock (_owner._lifecycleGate) _owner._activeOperations--;
-            _owner.OnPropertyChanged(nameof(ChatViewModel.IsBusy));
-            _gate.Release();
+            _lease.Dispose();
         }
     }
     public event PropertyChangedEventHandler? PropertyChanged;

@@ -1,8 +1,8 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S8.3 - Standalone operation coordination
-- **Status:** Implemented (pending external review; S8.3 is not self-accepted)
+- **Slice:** S8.3.1 - Shared operation coordinator
+- **Status:** Implemented (pending external review; S8.3.1 is not self-accepted)
 
 ## S0/S0.1/S1/S2 status
 - S0/S0.1: **Externally accepted** (2026-12-07). KI-002 resolved via user-confirmed desktop verification.
@@ -35,6 +35,7 @@
 - S8.1: New standalone conversations now persist resolved profile/host-default snapshots; navigation and mutations use serialized admission and explicit target IDs; failed navigation preserves the active chat; profile catalogs refresh without changing conversation snapshots; nullable profile options remain inherited; settings load/save validates loopback-only configuration and uses atomic replacement; both WPF hosts share idempotent shutdown completion; ChatControl exposes explicit provider/model refresh.
 - S8.2: Core finalization publishes committed assistant history, revision, ownership release, and Idle state under one conversation commit boundary; disposed conversations release only their exact owner after faulted finalization cleanup; failed/cancelled reset leaves memory and persisted history unchanged. No UI functionality was changed.
 - S8.3: Standalone and reusable chat operations reject conflicting admission instead of queueing stale intent; host busy probes protect management mutations during generation; replacement selection is published after chat preparation; failed deletion retains the usable chat; refresh-driven selection is suppressed. No S9 work was started.
+- S8.3.1: Added `LocalAI.Chat.Wpf.OperationCoordinator` as the single nonqueued admission owner for each composed host/chat environment. Standalone and ChatViewModel share the MainWindow coordinator; SampleHost owns an independent coordinator. Leases cover generation, navigation, replacement cleanup/publication, cancellation, failure release, and shutdown drainage. No S9 work was started.
 
 ## Baseline (recorded from external review; not production-qualified)
 - Provider/runtime: Ollama 0.40.21, default endpoint http://127.0.0.1:11434 (loopback-only enforced for provider/diagnostics).
@@ -63,14 +64,15 @@
 - S5/S5.1/S5.2: **Externally accepted** (S5.2 commit `dc76735`). Evidence recorded in `docs/CHANGELOG.md`, `docs/TESTING.md`, and the retained live evidence above. No S4.1 inspection evidence was reconstructed; this is explicitly unavailable beyond the existing recorded evidence.
 - S6/S6.1/S6.2: **Externally accepted**. S6 live evidence is retained.
 - S7/S7.1/S7.2: **Externally accepted**. S8/S8.1 remain conditionally accepted. S7.1/S7.2 evidence and S8/S8.1/S8.2 verification are recorded in `docs/TESTING.md`.
-- S8.2: **Externally accepted**. S8/S8.1 remain conditionally accepted. S8.3 is implemented and **pending external review** (no self-approval). S7.1/S7.2 evidence and S8/S8.1/S8.2/S8.3 verification are recorded in `docs/TESTING.md`.
+- S8.2: **Externally accepted**. S8/S8.1 remain conditionally accepted. S8.3.1 is implemented and **pending external review** (no self-approval). S7.1/S7.2 evidence and S8/S8.1/S8.2/S8.3/S8.3.1 verification are recorded in `docs/TESTING.md`.
 - S8.2 verification: approved elevated restore, Debug/Release builds, and the full deterministic Release suite passed 191/191 (Core 39, Ollama 83, Benchmarks 15, Storage 43, WPF 11). New controlled lifecycle regressions passed 4/4.
 - S8.3 verification: restore passed; Debug/Release builds passed with 0 errors; full deterministic Release tests passed 195/195 (Core 39, Ollama 83, Benchmarks 15, Storage 43, WPF 15). Focused WPF/Standalone tests passed 15/15.
+- S8.3.1 verification: approved elevated restore passed; Debug and Release solution builds passed with 0 errors (existing analyzer/style warnings remain); the full deterministic Release suite passed 202/202 (Core 39, Ollama 83, Benchmarks 15, Storage 43, WPF 22). The seven shared-coordinator regressions passed 7/7 with controlled synchronization; no desktop/live inference was required.
 - S8.1 user verification: **PASS** — user independently confirmed the application opens, saved conversations are displayed, and the application closes normally. The full management workflow remains unverified.
 - S7.2 desktop verification: both Release hosts opened and closed cleanly; Standalone restored a persisted conversation and displayed saved profile provenance. A synthetic qwen2.5:7b inspection request completed in 00:02:54.7456812 with 413 total tokens under the revised 600-second deadline. Multi-profile switching and unavailable-runtime GUI checks remain unverified.
 
 ## Next slice
-- S9 - Context injection (NOT started; awaits S8.3 acceptance and explicit authorization)
+- S9 - Context injection (NOT started; awaits S8.3.1 acceptance and explicit authorization)
 
 ## Blockers / pending
 - KI-001: .NET 10 SDK not installed system-wide; local .dotnet/ SDK workaround used (gitignored).

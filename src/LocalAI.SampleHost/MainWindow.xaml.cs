@@ -11,6 +11,7 @@ public partial class MainWindow : Window
 {
     private readonly OllamaChatProvider _provider;
     private readonly SqliteConversationStore _store;
+    private readonly OperationCoordinator _coordinator;
     private readonly ChatViewModel _viewModel;
 
     public MainWindow()
@@ -19,6 +20,7 @@ public partial class MainWindow : Window
         var options = OllamaOptions.Default;
         _provider = new OllamaChatProvider(options);
         _store = new SqliteConversationStore();
+        _coordinator = new OperationCoordinator();
         _viewModel = new ChatViewModel(_provider, _store, _store, new LocalAI.Core.Profiles.ProfileResolutionDefaults
         {
             Model = options.DefaultModel,
@@ -29,7 +31,7 @@ public partial class MainWindow : Window
                 MaxOutputTokens = options.Defaults.MaxOutputTokens,
                 KeepAlive = options.Defaults.KeepAlive
             }
-        });
+        }, _coordinator);
         Chat.DataContext = _viewModel;
         Loaded += OnLoaded;
         Closing += OnClosing;
@@ -61,9 +63,12 @@ public partial class MainWindow : Window
 
     private async Task ShutdownAsync()
     {
+        _coordinator.CloseAdmission();
+        await _coordinator.DrainAsync();
         await _viewModel.DisposeAsync();
         _store.Dispose();
         _provider.Dispose();
+        _coordinator.Dispose();
         await Dispatcher.InvokeAsync(() => { _closeCompleted = true; Close(); });
     }
 }

@@ -71,8 +71,8 @@
 - **Description:** The user independently confirmed the basic S8.1 path: the application opens, saved conversations are displayed, and it closes normally. The complete isolated sequence covering two conversations, two profiles, restart restoration, cancellation recovery, mutations, and the inspection-report request remains unverified.
 - **Status:** Open for full management workflow evidence; basic launch gap resolved by user verification.
 
-## KI-013 - S8.3 external review pending
+## KI-013 - S8.3.1 external review pending
 - **Observed:** 2026-12-09 (S8.3)
 - **Severity:** Process/verification gate
-- **Description:** Standalone operation coordination is implemented and deterministic verification is green, but this slice remains pending external review. No new desktop or live inference evidence was requested or run.
+- **Description:** Shared host/chat operation coordination is implemented and deterministic verification is green, but this slice remains pending external review. No new desktop or live inference evidence was requested or run.
 - **Status:** Open pending external review; no deterministic failure is currently known.
