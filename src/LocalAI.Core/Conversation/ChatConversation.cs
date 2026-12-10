@@ -87,6 +87,7 @@ public sealed class ChatConversation : IDisposable
             : conversation.SystemInstruction;
 
         ReplaceHistory(conversation);
+        _turnEvidence.AddRange(conversation.Turns);
     }
 
     public string? Model { get; }
@@ -310,6 +311,7 @@ public sealed class ChatConversation : IDisposable
                     _revision = conversation.Revision;
                     _title = conversation.Title;
                     ReplaceHistory(conversation);
+                    _turnEvidence.Clear();
                     _turnEvidence.AddRange(conversation.Turns);
                 }
             }

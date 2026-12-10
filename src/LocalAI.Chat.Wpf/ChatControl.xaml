@@ -24,10 +24,35 @@
       <ItemsControl ItemsSource="{Binding Messages}">
         <ItemsControl.ItemTemplate>
           <DataTemplate>
-            <Border Padding="10" Margin="0,0,0,8" CornerRadius="6" Background="#EEF2F6">
+            <Border Padding="10" Margin="0,0,0,8" CornerRadius="6" MaxWidth="900">
+              <Border.Style>
+                <Style TargetType="Border">
+                  <Setter Property="HorizontalAlignment" Value="Left"/>
+                  <Setter Property="Background" Value="#EEF2F6"/>
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsUser}" Value="True">
+                      <Setter Property="HorizontalAlignment" Value="Right"/>
+                      <Setter Property="Background" Value="#DDEBFF"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding IsReasoning}" Value="True">
+                      <Setter Property="Background" Value="#F3E8FF"/>
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </Border.Style>
               <DockPanel>
-                <Button Content="Copy" DockPanel.Dock="Right" Click="CopyMessage" Margin="8,0,0,0"/>
+                <Button Content="Copy" DockPanel.Dock="Right" Click="CopyMessage" Margin="8,0,0,0" Padding="6,2"/>
                 <StackPanel>
+                  <DockPanel>
+                    <TextBlock Text="{Binding SpeakerLabel}" FontWeight="SemiBold"/>
+                    <TextBlock Text="{Binding TimestampLabel}" Margin="10,0,0,0" Foreground="Gray"/>
+                  </DockPanel>
+                  <WrapPanel Margin="0,2,0,4">
+                    <TextBlock Text="Model: " Foreground="Gray"/>
+                    <TextBlock Text="{Binding ModelName}" Foreground="Gray"/>
+                    <TextBlock Text="  Profile: " Foreground="Gray"/>
+                    <TextBlock Text="{Binding ProfileIdentity}" Foreground="Gray"/>
+                  </WrapPanel>
                   <TextBox Text="{Binding Content}" IsReadOnly="True" BorderThickness="0" Background="Transparent" TextWrapping="Wrap" AcceptsReturn="True"/>
                   <TextBlock Text="{Binding StatusText}" Foreground="DarkOrange" FontStyle="Italic"/>
                 </StackPanel>

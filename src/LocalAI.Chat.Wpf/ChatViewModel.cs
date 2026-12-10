@@ -28,6 +28,9 @@ public sealed class ChatMessageItem : INotifyPropertyChanged
     private string _content;
     private bool _isIncomplete;
     private string? _statusText;
+    private string? _modelName;
+    private string? _profileIdentity;
+    private DateTimeOffset? _timestampUtc;
 
     public ChatMessageItem(ChatRole role, string content, bool isReasoning = false)
     {
@@ -38,6 +41,41 @@ public sealed class ChatMessageItem : INotifyPropertyChanged
 
     public ChatRole Role { get; }
     public bool IsReasoning { get; }
+    public bool IsUser => Role == ChatRole.User && !IsReasoning;
+    public bool IsAssistant => Role == ChatRole.Assistant && !IsReasoning;
+    public string SpeakerLabel => IsReasoning ? "Reasoning" : IsUser ? "You" : "Assistant";
+    public string? ModelName
+    {
+        get => _modelName;
+        set
+        {
+            if (_modelName == value) return;
+            _modelName = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ModelName)));
+        }
+    }
+    public string? ProfileIdentity
+    {
+        get => _profileIdentity;
+        set
+        {
+            if (_profileIdentity == value) return;
+            _profileIdentity = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ProfileIdentity)));
+        }
+    }
+    public DateTimeOffset? TimestampUtc
+    {
+        get => _timestampUtc;
+        set
+        {
+            if (_timestampUtc == value) return;
+            _timestampUtc = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TimestampUtc)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TimestampLabel)));
+        }
+    }
+    public string? TimestampLabel => TimestampUtc?.ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
     public bool IsIncomplete
     {
         get => _isIncomplete;
@@ -409,10 +447,16 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
             State = ChatViewState.Generating;
         });
         var assistant = new ChatMessageItem(ChatRole.Assistant, string.Empty);
+        var profileIdentity = SelectedProfile?.Name ?? RestoredProfileProvenance;
         ChatMessageItem? reasoning = null;
         await PublishAsync(() =>
         {
-            Messages.Add(new ChatMessageItem(ChatRole.User, userText));
+            Messages.Add(new ChatMessageItem(ChatRole.User, userText)
+            {
+                ModelName = conversation.Model,
+                ProfileIdentity = profileIdentity,
+                TimestampUtc = DateTimeOffset.UtcNow
+            });
             Messages.Add(assistant);
         });
 
@@ -450,6 +494,9 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
                         {
                             LastUsage = completed.Result.Usage;
                             LastTiming = completed.Result.Timing;
+                            assistant.ModelName = completed.Result.Model ?? conversation.Model;
+                            assistant.ProfileIdentity = profileIdentity;
+                            assistant.TimestampUtc = DateTimeOffset.UtcNow;
                             ErrorMessage = completed.Result.ErrorMessage ?? "The response did not complete successfully.";
                             assistant.IsIncomplete = true;
                             assistant.StatusText = completed.Result.Outcome switch
@@ -474,6 +521,9 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
                         {
                             LastUsage = completed.Result.Usage;
                             LastTiming = completed.Result.Timing;
+                            assistant.ModelName = completed.Result.Model ?? conversation.Model;
+                            assistant.ProfileIdentity = profileIdentity;
+                            assistant.TimestampUtc = DateTimeOffset.UtcNow;
                             State = ChatViewState.Completed;
                         });
                     }
@@ -631,15 +681,29 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         {
             foreach (var turn in _conversation.TurnEvidence.OrderBy(turn => turn.Sequence))
             {
-                Messages.Add(new ChatMessageItem(ChatRole.User, turn.UserMessage));
+                var profileIdentity = SelectedProfile?.Name ?? RestoredProfileProvenance;
+                Messages.Add(new ChatMessageItem(ChatRole.User, turn.UserMessage)
+                {
+                    ModelName = turn.Model ?? _conversation.Model,
+                    ProfileIdentity = profileIdentity,
+                    TimestampUtc = turn.CreatedAtUtc
+                });
                 if (turn.AssistantMessage is not null)
                 {
-                    Messages.Add(new ChatMessageItem(ChatRole.Assistant, turn.AssistantMessage));
+                    Messages.Add(new ChatMessageItem(ChatRole.Assistant, turn.AssistantMessage)
+                    {
+                        ModelName = turn.Model ?? _conversation.Model,
+                        ProfileIdentity = profileIdentity,
+                        TimestampUtc = turn.CompletedAtUtc
+                    });
                 }
                 else if (!string.IsNullOrEmpty(turn.PartialContent))
                 {
                     Messages.Add(new ChatMessageItem(ChatRole.Assistant, turn.PartialContent)
                     {
+                        ModelName = turn.Model ?? _conversation.Model,
+                        ProfileIdentity = profileIdentity,
+                        TimestampUtc = turn.CompletedAtUtc,
                         IsIncomplete = true,
                         StatusText = turn.Outcome switch
                         {
@@ -655,7 +719,11 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         {
             foreach (var message in _conversation.History.Where(message => message.Role is ChatRole.User or ChatRole.Assistant))
             {
-                Messages.Add(new ChatMessageItem(message.Role, message.Content));
+                Messages.Add(new ChatMessageItem(message.Role, message.Content)
+                {
+                    ModelName = _conversation.Model,
+                    ProfileIdentity = SelectedProfile?.Name ?? RestoredProfileProvenance
+                });
             }
         }
         SelectedModel = _conversation.Model;

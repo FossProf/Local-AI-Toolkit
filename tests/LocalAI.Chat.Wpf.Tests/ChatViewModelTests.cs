@@ -28,6 +28,29 @@ public sealed class ChatViewModelTests
     }
 
     [Fact]
+    public async Task MessagePresentationUsesExplicitRoleAndResponseMetadata()
+    {
+        using var provider = new FakeProvider();
+        var profile = Profile("Inspection profile", "system", "configured-model");
+        await using var viewModel = new ChatViewModel(provider, profileStore: new FakeProfileStore(profile));
+        await viewModel.InitializeAsync();
+        viewModel.InputText = "technical prompt";
+
+        await viewModel.SendAsync();
+
+        var user = viewModel.Messages.Single(message => message.IsUser);
+        var assistant = viewModel.Messages.Single(message => message.IsAssistant);
+        var reasoning = viewModel.Messages.Single(message => message.IsReasoning);
+        Assert.Equal("You", user.SpeakerLabel);
+        Assert.Equal("Assistant", assistant.SpeakerLabel);
+        Assert.Equal("fake", assistant.ModelName);
+        Assert.Equal("Inspection profile", assistant.ProfileIdentity);
+        Assert.NotNull(user.TimestampUtc);
+        Assert.NotNull(assistant.TimestampUtc);
+        Assert.Equal("Reasoning", reasoning.SpeakerLabel);
+    }
+
+    [Fact]
     public async Task OverlappingSendIsRejectedByCommandState()
     {
         using var provider = new FakeProvider(block: true);
