@@ -177,3 +177,11 @@
 - **Decision:** Add storage-neutral persistence contracts to `LocalAI.Core` and implement them in `LocalAI.Storage` with EF Core SQLite 10.0.16. Default database path is `%LOCALAPPDATA%\LocalAI Toolkit\conversations.db`, with explicit path override. Use migrations (no destructive reset), persistent conversations and ordered turns, JSON option/metrics fields, cascade delete, sequence uniqueness, and a filtered unique active-turn index. Persist user input before inference; finalize turn evidence transactionally; return `PersistenceFailed` and do not promote assistant content when finalization fails. Recover unfinished turns as `Interrupted`. Persistent reset requires `ResetAsync()`; sync `Cancel()` remains valid. Keep storage local-only and unencrypted at rest in this slice; do not claim secure deletion, encryption, remote sync, or automatic replay.
 - **Rationale:** Provides durable local conversation history without leaking storage/provider/UI dependencies into Core, and preserves S4 truthfulness around partial, failed, and cancelled turns.
 - **Impact:** `LocalAI.Storage` and `LocalAI.Storage.Tests` added; database/WAL/SHM files remain gitignored; profiles and application-level storage UI remain future slices.
+
+## D-030 - S9 host context injection boundary
+
+- **Date:** 2026-12-10
+- **Status:** Implemented (pending external review)
+- **Decision:** Keep host context provider/UI/storage independent through immutable Core snapshots. Conversation-scoped items are explicitly replaceable/removable; request-scoped items exist for one request. Compose context as bounded, deterministic, untrusted user-role reference data after system/profile instructions and completed inference history, before current input. Reject invalid/over-budget input rather than silently truncating, and never persist injected context or replay it after restore.
+- **Rationale:** Gives hosts explicit scoped context without changing conversation truth, system-instruction authority, or storage schemas.
+- **Impact:** Core exposes context contracts and request parameters; WPF exposes coordinated conversation-context mutation; SampleHost has only a synthetic marker demonstration. Token-aware budgeting, retrieval, RAG, injection defense, and production host integrations remain out of scope.

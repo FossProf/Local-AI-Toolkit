@@ -2,6 +2,7 @@
 
 using System.ComponentModel;
 using LocalAI.Chat.Wpf;
+using LocalAI.Core.Context;
 using LocalAI.Providers.Ollama;
 using LocalAI.Storage;
 
@@ -13,6 +14,7 @@ public partial class MainWindow : Window
     private readonly SqliteConversationStore _store;
     private readonly OperationCoordinator _coordinator;
     private readonly ChatViewModel _viewModel;
+    private static readonly Guid DemoContextId = Guid.Parse("6d1e0c4d-3f21-4c7c-8e2e-9c6f6f9f0009");
 
     public MainWindow()
     {
@@ -39,8 +41,26 @@ public partial class MainWindow : Window
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
-        try { await _viewModel.InitializeAsync(); }
+        try
+        {
+            await _viewModel.InitializeAsync();
+            await SetDemoContextAsync("HOST_ALPHA");
+        }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "LocalAI initialization failed", MessageBoxButton.OK, MessageBoxImage.Error); }
+    }
+
+    private async void SetAlpha(object sender, RoutedEventArgs e) => await SetDemoContextAsync("HOST_ALPHA");
+    private async void SetBeta(object sender, RoutedEventArgs e) => await SetDemoContextAsync("HOST_BETA");
+
+    private async Task SetDemoContextAsync(string marker)
+    {
+        try
+        {
+            await _viewModel.ReplaceContextAsync([
+                new HostContextItem { Id = DemoContextId, Source = "SampleHost synthetic demo", Content = $"Project marker: {marker}", Scope = HostContextScope.Conversation }
+            ]);
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Context update failed", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
 
     private bool _closeCompleted;

@@ -1,7 +1,7 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S8.6 - Final standalone corrections
+- **Slice:** S9 - Host context injection
 - **Status:** Implemented (pending external review; no self-approval)
 
 ## S0/S0.1/S1/S2 status
@@ -11,6 +11,7 @@
 - S3: **Externally accepted**. S3.1: **Externally accepted** (baseline commit `c3e4af6`).
 - S4/S4.1: **Externally accepted** (S4.1 baseline commit `5f4cfb4`).
 - S5/S5.1/S5.2: **Externally accepted** (S5.2 commit `dc76735`).
+- S8/S8.1/S8.3/S8.4/S8.5/S8.6/S8.6.1: **Externally accepted**. Final S8 user acceptance was 9/9 passed; deterministic baseline was 220 tests.
 
 ## Implementation status
 - S0: Solution structure, build config, minimal WPF shells, governance docs.
@@ -42,6 +43,7 @@
 - S8.6: Replaced the expanding Copy button with a fixed-size ellipsis action and native WPF context menu. Copy preserves complete content while selection/Ctrl+C remains available. Late dispatched fragments are rejected by generation identity/cancellation checks; persistent turn evidence is synchronized on finalize, restore, reset, and recovery. Standalone deletion/navigation failure paths now preserve or clear active identity according to commit state.
 - S8.6.1: Delete-and-replace now receives the host publication callback and invokes it while the shared operation lease is active. Deletion commit state is explicit: precommit errors preserve the current chat, while postcommit replacement/refresh/publication failures clear and dispose the invalid active chat. Rejected navigation restores selection from the actual active conversation ID with recursive selection suppressed.
 - S8.6.1 addendum: refined the reusable ChatControl message action as a fixed transparent three-dot button overlaid in the bubble's upper-right header with hover/focus feedback; wrapping body content retains full width.
+- S9: Added provider-neutral immutable host-context contracts and bounded deterministic snapshots. Conversation-scoped context can be replaced or removed through Core/WPF APIs; request-scoped context expires with the request. Context is rendered as untrusted user-role reference data after completed inference history and is excluded from persistent history and restored inference. SampleHost provides a synthetic HOST_ALPHA/HOST_BETA demonstration.
 
 ## Baseline (recorded from external review; not production-qualified)
 - Provider/runtime: Ollama 0.40.21, default endpoint http://127.0.0.1:11434 (loopback-only enforced for provider/diagnostics).
@@ -70,7 +72,7 @@
 - S5/S5.1/S5.2: **Externally accepted** (S5.2 commit `dc76735`). Evidence recorded in `docs/CHANGELOG.md`, `docs/TESTING.md`, and the retained live evidence above. No S4.1 inspection evidence was reconstructed; this is explicitly unavailable beyond the existing recorded evidence.
 - S6/S6.1/S6.2: **Externally accepted**. S6 live evidence is retained.
 - S7/S7.1/S7.2: **Externally accepted**. S8/S8.1 remain conditionally accepted. S7.1/S7.2 evidence and S8/S8.1/S8.2 verification are recorded in `docs/TESTING.md`.
-- S8.2: **Externally accepted**. S8.3.1: **Externally accepted**. S8/S8.1/S8.3 remain conditionally accepted. S8.4 is implemented and **pending external review** (no self-approval). Verification is recorded in `docs/TESTING.md`.
+- S8.2/S8.3.1/S8.4/S8.5/S8.6/S8.6.1: **Externally accepted**. Verification is recorded in `docs/TESTING.md`.
 - S8.2 verification: approved elevated restore, Debug/Release builds, and the full deterministic Release suite passed 191/191 (Core 39, Ollama 83, Benchmarks 15, Storage 43, WPF 11). New controlled lifecycle regressions passed 4/4.
 - S8.3 verification: restore passed; Debug/Release builds passed with 0 errors; full deterministic Release tests passed 195/195 (Core 39, Ollama 83, Benchmarks 15, Storage 43, WPF 15). Focused WPF/Standalone tests passed 15/15.
 - S8.3.1 verification: approved elevated restore passed; Debug and Release solution builds passed with 0 errors; full deterministic Release tests passed 202/202. S8.3.1 was externally accepted.
@@ -80,10 +82,11 @@
 - S7.2 desktop verification: both Release hosts opened and closed cleanly; Standalone restored a persisted conversation and displayed saved profile provenance. A synthetic qwen2.5:7b inspection request completed in 00:02:54.7456812 with 413 total tokens under the revised 600-second deadline. Multi-profile switching and unavailable-runtime GUI checks remain unverified.
 
 ## Next slice
-- S9 - Context injection (NOT started; awaits S8.4 acceptance and explicit authorization)
+- S10 - Headless programmatic AI access (not started)
 
 ## Blockers / pending
 - KI-001: .NET 10 SDK not installed system-wide; local .dotnet/ SDK workaround used (gitignored).
 - KI-003: cold unload verification via `/api/ps` can report `unverified` when the model remains listed (evidence limitation).
 - KI-004: streaming reasoning live path not exercised by baseline `qwen2.5:7b`; covered deterministically.
 - No S7.1 build-environment blocker remains. The Windows SDK metadata issue was reproduced and approved elevated execution was used; no permissions or SDK targets were changed. Profile management UI and live reasoning remain outside this slice.
+- S9 is implemented and pending external review; do not start S10.

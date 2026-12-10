@@ -1,4 +1,5 @@
 using LocalAI.Core.Abstractions;
+using LocalAI.Core.Context;
 using LocalAI.Core.Conversation;
 using LocalAI.Core.Models;
 using LocalAI.Core.Persistence;
@@ -350,6 +351,27 @@ public sealed class SqliteConversationStoreTests : IDisposable
         Assert.Equal("system", restored.History[0].Content);
         Assert.Equal("hello", restored.History[1].Content);
         Assert.Equal("answer", restored.History[2].Content);
+    }
+
+    [Fact]
+    public async Task InjectedContextIsNotPersistedOrReplayedAfterRestore()
+    {
+        using var store = CreateStore();
+        using var provider = new FakeStreamingProvider();
+        using var conversation = await ChatConversation.CreateAsync(provider, store);
+        conversation.ReplaceContext([
+            new HostContextItem { Id = Guid.NewGuid(), Source = "synthetic", Content = "HOST_ALPHA" }
+        ]);
+
+        await conversation.SendAsync("first");
+        var persisted = await store.GetConversationAsync(conversation.ConversationId!.Value);
+        Assert.DoesNotContain("HOST_ALPHA", string.Join("\n", persisted.Turns.Select(turn => turn.UserMessage + turn.AssistantMessage)));
+
+        using var restored = await ChatConversation.RestoreAsync(provider, store, conversation.ConversationId.Value);
+        await restored.SendAsync("second");
+
+        Assert.DoesNotContain("HOST_ALPHA", string.Join("\n", provider.Requests[^1].Messages.Select(message => message.Content)));
+        Assert.Equal(2, restored.History.Count(message => message.Role == ChatRole.User));
     }
 
     [Fact]

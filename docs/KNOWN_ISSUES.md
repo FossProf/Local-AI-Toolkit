@@ -100,3 +100,10 @@
 - **Severity:** Low (environment limitation)
 - **Description:** Un-elevated solution build/restore can fail with `MSB4184` when the SDK probes `C:\Users\AnthonyWintergerst\AppData\Local\Microsoft SDKs`. Approved elevated restore/build/test verification succeeds; no permissions, security controls, or SDK targets were changed.
 - **Status:** Open as an environment limitation.
+
+## KI-018 - S9 context budget and trust limitations
+
+- **Observed:** 2026-12-10 (S9)
+- **Severity:** Design limitation
+- **Description:** Host context uses a deterministic character budget; Core makes no exact token-count claim. Context is explicitly untrusted reference data, so injection resistance is not implied. Context is not retrieved implicitly and is not persisted.
+- **Status:** Documented; broader token-aware budgeting, retrieval, and prompt-injection defenses remain out of scope.

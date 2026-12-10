@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Windows.Input;
 using LocalAI.Core.Abstractions;
+using LocalAI.Core.Context;
 using LocalAI.Core.Conversation;
 using LocalAI.Core.Models;
 using LocalAI.Core.Persistence;
@@ -261,6 +262,21 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     public bool IsBusy => _initializing || IsGenerating || _coordinator.IsBusy;
     public bool CanSend => !_disposed && !IsBusy && State != ChatViewState.PersistenceFaulted && !string.IsNullOrWhiteSpace(InputText) && _conversation is not null;
     public Guid? ConversationId => _conversation?.ConversationId;
+
+    public async Task ReplaceContextAsync(IEnumerable<HostContextItem> context, ContextBudget? budget = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        using var operation = await EnterOperationAsync(cancellationToken);
+        var conversation = _conversation ?? throw new InvalidOperationException("The conversation is not initialized.");
+        conversation.ReplaceContext(context, budget);
+    }
+
+    public async Task RemoveContextAsync(Guid contextId, CancellationToken cancellationToken = default)
+    {
+        using var operation = await EnterOperationAsync(cancellationToken);
+        var conversation = _conversation ?? throw new InvalidOperationException("The conversation is not initialized.");
+        conversation.RemoveContext(contextId);
+    }
 
     private async Task RefreshProviderAsync()
     {

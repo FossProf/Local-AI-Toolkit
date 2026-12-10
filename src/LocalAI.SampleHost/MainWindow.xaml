@@ -5,5 +5,12 @@
         Title="LocalAI Toolkit — Sample Host"
         Height="450" Width="800"
         WindowStartupLocation="CenterScreen">
-  <Grid><chat:ChatControl x:Name="Chat"/></Grid>
+  <DockPanel>
+    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8">
+      <TextBlock Text="Synthetic host context:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+      <Button Content="HOST_ALPHA" Click="SetAlpha" Margin="0,0,6,0" Padding="8,2"/>
+      <Button Content="HOST_BETA" Click="SetBeta" Padding="8,2"/>
+    </StackPanel>
+    <chat:ChatControl x:Name="Chat"/>
+  </DockPanel>
 </Window>

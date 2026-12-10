@@ -396,6 +396,13 @@
 #### Message action styling addendum
 
 - Refined the reusable message action into a transparent, fixed-size three-dot Grid overlay anchored in the bubble header. Text wrapping retains the available body width; hover/focus feedback and the existing native context menu remain intact.
+
+### S9 - Host context injection (pending external review)
+
+- Added provider-neutral host context contracts with stable identity, provenance, scope, deterministic order, immutable snapshots, and validated character budgets.
+- Added explicit conversation replacement/removal and request-scoped composition. Context is untrusted user-role reference data, excluded from persistent history and restored inference, and captured immutably for in-flight requests.
+- Added WPF host APIs and a synthetic SampleHost HOST_ALPHA/HOST_BETA demonstration.
+- Approved elevated restore, Debug/Release builds, and deterministic Release tests passed 227/227. No S10 work started.
 # S8 - Standalone application management (pending external review)
 
 - Replaced the minimal Standalone window with a resizable conversation-management shell: recent conversation sidebar, title search, open/new/rename/delete actions with confirmation, active-chat restoration, and the existing reusable `ChatControl` as the main surface.

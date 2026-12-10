@@ -3,21 +3,21 @@
 Entry point for a fresh agent session. Read this first, then load only the docs relevant to the current slice. This file is a pointer and status snapshot, not a duplicate of architecture/history (see `docs/ARCHITECTURE.md`, `docs/CHANGELOG.md`, `docs/DECISIONS.md`).
 
 ## Latest accepted baseline
-- S8.3.1: **Externally accepted** (commit `862ea05`, `fix: enforce shared host chat operation ownership`).
+- S8.6.1: **Externally accepted**. Final S8 user acceptance was 9/9 passed; deterministic baseline was 220 tests.
 - S0/S0.1/S1/S1.1/S2/S2.1/S2.2/S3/S3.1: **externally accepted** (S3.1 baseline commit `c3e4af6`, `fix: resolve S3 provider reliability review findings`).
 - S4/S4.1: **externally accepted** (S4.1 baseline commit `5f4cfb4`, `fix: resolve S4 streaming lifecycle review findings`).
 - S5/S5.1/S5.2: **externally accepted** (S5.2 baseline commit `dc76735`, `fix: resolve remaining persistence consistency races`).
-- S8.2: **externally accepted** (commit `8f4b7e4`, `fix: close core conversation lifecycle debt`). S8/S8.1 remain conditionally accepted.
+- S8.2: **externally accepted** (commit `8f4b7e4`, `fix: close core conversation lifecycle debt`). S8/S8.1/S8.3/S8.4/S8.5/S8.6/S8.6.1 are now externally accepted.
 - S4.1 deterministic tests: 132 passed / 0 failed (Core 35, Ollama 82 `Category!=Live`, Benchmarks 15).
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S8.6 - Final standalone corrections.**
-- **Status:** S8.6.1 implemented; **pending external review** (no self-approval).
-- Scope: compact reusable message actions, cancellation publication integrity, persistent turn evidence consistency, and standalone deletion/navigation commit handling. No S9 context injection, agents, tools, structured output, or remote synchronization.
+- **S9 - Host context injection.**
+- **Status:** Implemented; **pending external review** (no self-approval).
+- Scope: provider-neutral, explicitly scoped host context with immutable request snapshots, bounded deterministic composition, WPF host integration, and a synthetic SampleHost demonstration. No S10 work.
 
 ## Immediate objectives
-1. External review of S8.6; do not start S9.
+1. External review of S9; do not start S10.
 2. Keep `LocalAI.Core` provider/UI/storage-independent; Storage may reference Core only.
 3. Preserve non-streaming `IChatProvider`/benchmark behavior and prior live baseline evidence.
 
@@ -69,7 +69,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Profile-backed conversations persist the fully resolved system/model/options plus profile ID/revision as an immutable snapshot. Editing or deleting a profile does not alter an existing conversation. Imports validate atomically, reject overwrite/default changes unless opted in, and support import-as-copy. Existing non-profile creation remains unchanged.
 
 ## Outstanding findings / tech debt
-- S0-S7 are externally accepted; S8/S8.1/S8.3/S8.4/S8.5/S8.6/S8.6.1 remain implemented and pending external review (no self-approval).
+- S0-S8.6.1 are externally accepted; S9 remains implemented and pending external review (no self-approval).
 - Phase A closes the remaining UI-gate corrections: normalized model fallback and explicit host validation, owner release for disposed idle faulted conversations, authoritative finalization preservation, and focused resolver/persistence regression coverage. Persistence faults remain explicit and require recovery; no persistence failure is suppressed.
 - SQLite files are not encrypted at rest; local machine/account protection is the current boundary.
 - Streaming reasoning separation remains deterministic-only with baseline `qwen2.5:7b` (KI-004).
@@ -110,16 +110,23 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 
 ## Deferred functionality
 - S8.6 UI enhancements deferred: top-level application menu, collapsible sidebars, draggable GridSplitters, broader fixed-size controls, expanding central chat workspace, configurable themes/typography, persistent workspace preferences, host-controlled appearance, and configurable assistant identity.
-- S8 standalone management UX, context injection (S9), higher-level headless API (S10), structured output (S11), sample management integration (S12), tools/agents/permissions/audit (S13-S17), attachments/dictation (S18), hardening/packaging (S19-S21), FieldNote integration (S22).
+- S8 standalone management UX, higher-level headless API (S10), structured output (S11), sample management integration (S12), tools/agents/permissions/audit (S13-S17), attachments/dictation (S18), hardening/packaging (S19-S21), FieldNote integration (S22).
 
 ## Next action / acceptance gate
 - S8.4 verification: focused WPF regressions pass 30/30. Release Standalone restored saved conversations/profile provenance, completed the fresh synthetic qwen2.5:7b request in 00:00:57.7739143 with 125 tokens, and closed cleanly. SampleHost launched after Standalone released the exclusive database. Full ten-step management workflow remains unverified.
-- External review of S8.4. The slice is pending review and is not self-accepted; do not start S9.
 - S8.5 verification: focused cancellation/context regressions and the full deterministic suite pass after restore and Debug/Release builds. Release Standalone showed a long `S85_MARKER_A` stream, cancellation with visible partial evidence marked `Incomplete — cancelled`, then a separate exact `S85_RECOVERY_OK` response. A patched relaunch was attempted, but the desktop session exited before restored partial evidence and repeated recovery could be captured; that restore-specific live check remains unverified. Settings persistence was not retested; no live request-content logging was enabled.
 - S8.5 addendum verification: WPF presentation regression passed; full deterministic Release suite passed 215/215 after Debug/Release builds. Desktop visual acceptance for the addendum was not separately run.
-- External review of S8.5. The slice is pending review and is not self-accepted; do not start S9.
 - If a fresh session must continue pre-acceptance work, read this file plus `docs/PROJECT_STATE.md`, `docs/ARCHITECTURE.md` (S8.4 section), and `docs/TESTING.md` (S8.4 section).
 - S8.6 verification: restore passed; Debug/Release builds passed with 0 errors; deterministic Release tests passed 218/218 (Core 41, Ollama 83, Benchmarks 15, Storage 45, WPF 34). Release Standalone showed compact message actions, native copy menu, role/alignment/wrapping metadata, and restored incomplete status; actual clipboard paste of `what is your primary focus?` succeeded. Desktop settings save/restart and SampleHost launch were not rerun.
-- S8.6 is pending external review. Do not start S9.
-- S8.6.1 verification: Debug/Release builds passed with 0 errors in the approved elevated environment; deterministic Release tests passed 220/220 (Core 41, Ollama 83, Benchmarks 15, Storage 45, WPF 36). Un-elevated SDK metadata access remains an environment limitation recorded as KI-017. S8.6.1 is pending external review; do not start S9.
+- S8.6.1 verification: Debug/Release builds passed with 0 errors in the approved elevated environment; deterministic Release tests passed 220/220 (Core 41, Ollama 83, Benchmarks 15, Storage 45, WPF 36). Un-elevated SDK metadata access remains an environment limitation recorded as KI-017.
 - Styling addendum verification: focused WPF Debug/Release builds passed with 0 errors and focused WPF tests passed 36/36. No broader UI redesign was introduced.
+
+# S9 - Host context injection
+
+S0-S8.6.1 are externally accepted. S9 is implemented and pending external review; do not start S10. Final S8 user acceptance was 9/9 passed with no additional observations; the deterministic S8 baseline was 220 tests. Deferred UI enhancements and residual application-management hardening remain documented and unchanged.
+
+Core now exposes `LocalAI.Core.Context.HostContextItem`, `HostContextScope`, `ContextBudget`, and immutable `HostContextSnapshot`. `ChatConversation` supports explicit conversation context replacement/removal/clear and optional request-scoped context on `SendAsync`/`StreamAsync`; `ChatViewModel` exposes coordinated async replacement/removal. SampleHost demonstrates synthetic `HOST_ALPHA` and `HOST_BETA` replacement.
+
+Semantics: context is host-supplied only, isolated per conversation, deterministically ordered, character-budgeted, and captured before inference. It is rendered as untrusted user-role reference data after resolved system/profile instructions and completed history, before current input. It is never a system instruction, user-history entry, turn-evidence field, or persistent/restored inference context. Request-scoped context expires after that request; conversation context remains only until explicit replacement/removal or conversation disposal. No filesystem/database retrieval, global mutable context, exact token budget, or prompt-injection guarantee is provided.
+
+Verification: approved elevated restore, Debug/Release builds, and deterministic Release tests passed 227/227 (Core 47, Ollama 83, Benchmarks 15, Storage 46, WPF 36). The un-elevated Windows SDK metadata access failure remains KI-017. Release SampleHost launched and displayed the HOST_ALPHA/HOST_BETA controls and existing chat surface; no live context inference was run, so outgoing live prompts and model instruction-following remain unverified. No S10 work started.

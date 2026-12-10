@@ -217,6 +217,15 @@ User-confirmed desktop launch verification completed for both shells (KI-002 res
 - User cards are right-aligned with a distinct background; assistant cards are left-aligned; reasoning cards remain separate and visually distinct. Long content wraps in selectable read-only text boxes, and copy remains available.
 - Persistent restoration maps `ConversationTurnRecord.CreatedAtUtc`, `CompletedAtUtc`, and `Model` when present. Missing historical metadata remains blank; no values are fabricated. Cancelled/failed partial evidence retains its incomplete status.
 - The new presentation regression `MessagePresentationUsesExplicitRoleAndResponseMetadata` passed. WPF tests passed 32/32; full deterministic Release tests passed **215/215** (Core 41, Ollama 83, Benchmarks 15, Storage 44, WPF 32). Debug/Release builds passed with 0 errors. A separate desktop visual acceptance run was not performed for this addendum.
+
+## S9 host context injection
+
+- Restore: PASS in the approved elevated environment.
+- Debug/Release solution builds: PASS, 0 errors. Un-elevated build reproduced KI-017 (`MSB4184`, denied access to `C:\Users\AnthonyWintergerst\AppData\Local\Microsoft SDKs`).
+- Deterministic Release suite: PASS 227/227: Core 47, Ollama 83, Benchmarks 15, Storage 46, WPF 36.
+- New Core regressions: `NoContextPreservesExistingRequestShape`, `ContextIsOrderedAndComposedAfterCompletedHistory`, `RequestContextExpiresAndConversationContextCanBeReplacedOrRemoved`, `ContextSnapshotIsImmutableForCapturedRequest`, `ContextIsIsolatedAcrossConversations`, and `ContextBudgetRejectsOverflowWithoutOmission` (6/6). Storage coverage adds `InjectedContextIsNotPersistedOrReplayedAfterRestore`.
+- Request capture verifies deterministic system/history/context/current-input ordering. Context replacement/removal, isolation, in-flight immutability, budget rejection, and persistence exclusion are behavioral tests; no source-text substitutes are used.
+- No qwen2.5:7b live inference or desktop context demonstration was run in this verification pass; no live evidence is claimed. SampleHost contains the synthetic HOST_ALPHA/HOST_BETA demonstration for external/manual verification.
 # S8.6 verification
 
 - Restore: PASS.
