@@ -120,6 +120,39 @@ public sealed class ChatViewModelTests
         Assert.Equal("Unavailable", viewModel.ModelAvailability);
     }
 
+    [Fact]
+    public async Task ProfileSelectionIsRejectedDuringGeneration()
+    {
+        using var provider = new FakeProvider(block: true);
+        var first = Profile("First", "first-system", "first-model");
+        var second = Profile("Second", "second-system", "second-model");
+        await using var viewModel = new ChatViewModel(provider, profileStore: new FakeProfileStore(first, second));
+        await viewModel.InitializeAsync();
+        viewModel.InputText = "one";
+        var send = viewModel.SendAsync();
+        await provider.Started.Task;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => viewModel.SelectProfileAsync(second));
+        Assert.Equal(first.Id, viewModel.SelectedProfile!.Id);
+        viewModel.Cancel();
+        await send;
+    }
+
+    [Fact]
+    public async Task RefreshProfilesDoesNotCreateOrReplaceConversation()
+    {
+        using var provider = new FakeProvider();
+        var first = Profile("First", "first-system", "first-model");
+        await using var viewModel = new ChatViewModel(provider, profileStore: new FakeProfileStore(first));
+        await viewModel.InitializeAsync();
+        var conversationId = viewModel.ConversationId;
+
+        await viewModel.RefreshProfilesAsync();
+
+        Assert.Equal(conversationId, viewModel.ConversationId);
+        Assert.Equal(first.Id, viewModel.SelectedProfile!.Id);
+    }
+
     private static AiProfile Profile(string name, string instruction, string model) => new()
     {
         Id = Guid.NewGuid(), Name = name, SystemInstruction = instruction, Model = model,

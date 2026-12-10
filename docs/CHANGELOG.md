@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed (S8.3 - Standalone operation coordination; pending external review)
+- Standalone and reusable chat operation admission now rejects conflicting work instead of queueing stale intent, exposes effective busy state, and rejects overlapping sends explicitly.
+- Replacement conversations publish selection only after chat preparation succeeds; refresh-driven selection events are suppressed; failed deletion persists before disposing the active chat and retains it on failure.
+- Added deterministic WPF/Standalone behavioral coverage for generation/navigation conflicts, failed replacement, busy mutation rejection, and profile refresh immutability.
+- Verification: restore, Debug/Release builds, and 195 deterministic Release tests passed. No new desktop or live inference verification was performed.
+- User independently verified the S8.1 basic launch path as PASS (open, saved conversations displayed, normal close); full management workflow remains unverified.
+
 ### Fixed (S8.2 - Core lifecycle closure; pending external review)
 - Finalization now publishes committed assistant history and revision together with active-turn release and `Idle` state after the authoritative persistence commit.
 - Disposal during a finalization failure releases only the disposed conversation's owner marker after cleanup, preserving recoverable evidence and protecting live owners.

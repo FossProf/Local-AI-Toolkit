@@ -168,6 +168,17 @@ User-confirmed desktop launch verification completed for both shells (KI-002 res
 - Focused S8.2 regressions: 4 passed / 0 failed. Approved elevated restore passed; Debug and Release solution builds passed with 0 errors; full deterministic Release suite passed 191/191 (Core 39, Ollama 83, Benchmarks 15, Storage 43, WPF 11). Existing analyzer/style warnings remain.
 - No desktop automation, live inference, benchmark rerun, or model installation was performed for this Core-only slice.
 
+# S8.3 verification (pending external review)
+
+- Operation coordination: `ProfileSelectionIsRejectedDuringGeneration` verifies that a profile replacement is rejected while generation owns the chat operation; `BusyProbeRejectsMutationWithoutQueueingIt` verifies standalone management rejects a busy mutation without queueing it. `SendAsync` now rejects overlapping generation calls explicitly.
+- Selection/replacement: `FailedReplacementRetainsExistingSelection` verifies a failed chat replacement leaves the existing selected conversation intact. Standalone replacement selection is published only after chat creation succeeds.
+- Profile refresh: `RefreshProfilesDoesNotCreateOrReplaceConversation` verifies profile refresh preserves the active conversation identity and does not create a conversation.
+- Deletion/navigation safety: the host captures the deletion target before confirmation and persists deletion before disposing the active chat, so a failed delete retains a usable chat. Refresh-driven selection events are suppressed while the management collection is refreshed.
+- Focused WPF/Standalone behavioral tests: 15 passed / 0 failed.
+- Approved elevated verification: restore passed; Debug and Release solution builds passed with 0 errors; full deterministic Release suite passed 195/195 (Core 39, Ollama 83, Benchmarks 15, Storage 43, WPF 15). Existing analyzer/style warnings remain.
+- Desktop launch was not repeated for S8.3; no result is inferred. User verification of the S8.1 basic launch gap is recorded as PASS: application opens, saved conversations display, and application closes normally. The complete management workflow remains unverified.
+- No live inference, benchmark rerun, or model installation was performed.
+
 # S8.1 verification (pending external review)
 
 - Source corrections: new standalone conversations use the selected/default profile plus complete host defaults; persisted configuration remains a snapshot. Navigation and destructive mutations are admitted through the standalone lifecycle gate and use captured IDs. Profile refresh does not rewrite an active conversation. Settings validation is loopback-only and persistence uses atomic same-directory replacement. Both WPF hosts share a single idempotent shutdown task; ChatControl has an explicit readiness refresh.

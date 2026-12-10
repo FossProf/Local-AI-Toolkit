@@ -93,6 +93,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     private Task? _activeSendTask;
     private Task? _shutdownTask;
     private bool _initializing;
+    private int _activeOperations;
     private string _providerStatus = "Not checked";
     private string _modelAvailability = "Unknown";
     private UsageMetrics? _lastUsage;
@@ -202,7 +203,8 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     public string? RestoredProfileProvenance { get; private set; }
     public bool IsInitializing => _initializing;
     public bool IsGenerating => State is ChatViewState.Generating or ChatViewState.Cancelling;
-    public bool CanSend => !_disposed && State != ChatViewState.PersistenceFaulted && !IsGenerating && !string.IsNullOrWhiteSpace(InputText) && _conversation is not null;
+    public bool IsBusy => _initializing || IsGenerating || _activeOperations != 0;
+    public bool CanSend => !_disposed && !IsBusy && State != ChatViewState.PersistenceFaulted && !string.IsNullOrWhiteSpace(InputText) && _conversation is not null;
     public Guid? ConversationId => _conversation?.ConversationId;
 
     private async Task RefreshProviderAsync()
@@ -215,6 +217,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     {
         using var operation = await EnterOperationAsync(cancellationToken);
         _initializing = true;
+        OnPropertyChanged(nameof(IsBusy));
         try
         {
             await PublishAsync(() => ErrorMessage = null);
@@ -267,6 +270,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         finally
         {
             _initializing = false;
+            OnPropertyChanged(nameof(IsBusy));
         }
     }
 
@@ -319,7 +323,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         ThrowIfDisposed();
         lock (_lifecycleGate)
         {
-            if (_activeSendTask is not null) return _activeSendTask;
+            if (_activeSendTask is not null) throw new InvalidOperationException("A generation is already in progress.");
             _activeSendTask = SendCoreAsync();
             return ObserveSendAsync(_activeSendTask);
         }
@@ -621,10 +625,15 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         var acquired = false;
         try
         {
-            await _operationGate.WaitAsync(linked.Token).ConfigureAwait(false);
+            if (!await _operationGate.WaitAsync(0, linked.Token).ConfigureAwait(false))
+            {
+                throw new InvalidOperationException("Another conversation operation is already in progress.");
+            }
             acquired = true;
             ThrowIfDisposed();
-            return new OperationAdmission(_operationGate, linked);
+            lock (_lifecycleGate) _activeOperations++;
+            OnPropertyChanged(nameof(IsBusy));
+            return new OperationAdmission(this, _operationGate, linked);
         }
         catch
         {
@@ -648,11 +657,18 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
 
     private sealed class OperationAdmission : IDisposable
     {
+        private readonly ChatViewModel _owner;
         private readonly SemaphoreSlim _gate;
         private readonly CancellationTokenSource _linked;
-        public OperationAdmission(SemaphoreSlim gate, CancellationTokenSource linked) { _gate = gate; _linked = linked; Token = linked.Token; }
+        public OperationAdmission(ChatViewModel owner, SemaphoreSlim gate, CancellationTokenSource linked) { _owner = owner; _gate = gate; _linked = linked; Token = linked.Token; }
         public CancellationToken Token { get; }
-        public void Dispose() { _linked.Dispose(); _gate.Release(); }
+        public void Dispose()
+        {
+            _linked.Dispose();
+            lock (_owner._lifecycleGate) _owner._activeOperations--;
+            _owner.OnPropertyChanged(nameof(ChatViewModel.IsBusy));
+            _gate.Release();
+        }
     }
     public event PropertyChangedEventHandler? PropertyChanged;
 

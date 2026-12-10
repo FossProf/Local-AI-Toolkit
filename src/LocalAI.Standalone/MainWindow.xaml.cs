@@ -66,14 +66,14 @@ public partial class MainWindow : Window
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
-        try { _suppressSelection = true; await _management.InitializeAsync(); var current = _management.Conversations.FirstOrDefault(); _chat = current is null ? await _management.CreateNewAsync() : await _management.OpenAsync(current.Id); Chat.DataContext = _chat; if (_startupWarning is not null) ShowError(new InvalidDataException(_startupWarning)); }
+        try { _suppressSelection = true; await _management.InitializeAsync(); var current = _management.Conversations.FirstOrDefault(); _chat = current is null ? await _management.CreateNewAsync() : await _management.OpenAsync(current.Id); _management.SetChatBusyProbe(() => _chat?.IsBusy == true); Chat.DataContext = _chat; if (_startupWarning is not null) ShowError(new InvalidDataException(_startupWarning)); }
         catch (Exception ex) { ShowError(ex); }
         finally { _suppressSelection = false; }
     }
 
     private async void ConversationSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
-        if (_suppressSelection || _switching || _management.IsShuttingDown || e.AddedItems.Count == 0 || e.AddedItems[0] is not ConversationSummary summary) return;
+        if (_suppressSelection || _switching || _management.IsRefreshing || _management.IsShuttingDown || e.AddedItems.Count == 0 || e.AddedItems[0] is not ConversationSummary summary) return;
         if (_chat?.IsGenerating == true) { MessageBox.Show(this, "Cancel or complete the active response before switching conversations.", "Generation active", MessageBoxButton.OK, MessageBoxImage.Information); return; }
         try { _switching = true; var replacement = await _management.OpenAsync(summary.Id); var previous = _chat; _chat = replacement; Chat.DataContext = replacement; if (previous is not null) await previous.DisposeAsync(); }
         catch (Exception ex) { ShowError(ex); }
@@ -90,10 +90,10 @@ public partial class MainWindow : Window
 
     private async void DeleteConversation(object sender, RoutedEventArgs e)
     {
-        if (_management.SelectedConversation is null || MessageBox.Show(this, "Delete this saved conversation permanently?", "Confirm deletion", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        var targetId = _management.SelectedConversation?.Id;
+        if (targetId is null || MessageBox.Show(this, "Delete this saved conversation permanently?", "Confirm deletion", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         if (_chat?.IsGenerating == true) { MessageBox.Show(this, "Cancel or complete the active response first."); return; }
-        var targetId = _management.SelectedConversation.Id;
-        try { if (_chat is not null) await _chat.DisposeAsync(); await _management.DeleteAsync(targetId); var next = _management.Conversations.FirstOrDefault(); _chat = next is null ? await _management.CreateNewAsync() : await _management.OpenAsync(next.Id); Chat.DataContext = _chat; } catch (Exception ex) { ShowError(ex); }
+        try { await _management.DeleteAsync(targetId.Value); if (_chat is not null) await _chat.DisposeAsync(); var next = _management.Conversations.FirstOrDefault(); _chat = next is null ? await _management.CreateNewAsync() : await _management.OpenAsync(next.Id); Chat.DataContext = _chat; } catch (Exception ex) { ShowError(ex); }
     }
 
     private void NewProfile(object sender, RoutedEventArgs e) { _management.PrepareNewProfile(); }

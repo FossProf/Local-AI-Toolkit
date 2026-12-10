@@ -42,6 +42,8 @@ public sealed class StandaloneViewModel : INotifyPropertyChanged, IAsyncDisposab
     private string _settingsKeepAlive;
     private bool _settingsDirty;
     private int _activeOperations;
+    private bool _refreshing;
+    private Func<bool>? _chatBusy;
 
     public StandaloneViewModel(IConversationStore store, IAiProfileStore profiles, StandaloneSettings settings,
         Func<Guid?, Task<ChatViewModel>> createChat, Func<ChatViewModel, Task> disposeChat,
@@ -88,6 +90,7 @@ public sealed class StandaloneViewModel : INotifyPropertyChanged, IAsyncDisposab
     public bool SettingsDirty { get => _settingsDirty; private set => Set(ref _settingsDirty, value); }
     public bool IsBusy => _activeOperations != 0;
     public bool IsShuttingDown => _disposed;
+    public bool IsRefreshing => _refreshing;
     public string ProfileRevisionText => SelectedProfile is null ? "No profile selected" : $"Saved revision {SelectedProfile.Revision}";
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
@@ -105,22 +108,38 @@ public sealed class StandaloneViewModel : INotifyPropertyChanged, IAsyncDisposab
 
     private async Task RefreshCoreAsync(CancellationToken cancellationToken)
     {
-        var conversations = await _store.ListConversationsAsync(cancellationToken);
-        var profiles = await _profiles.ListProfilesAsync(cancellationToken);
-        Conversations.Clear(); foreach (var item in conversations) Conversations.Add(item);
-        Profiles.Clear(); foreach (var item in profiles) Profiles.Add(item);
-        RefreshVisibleConversations();
-        if (SelectedProfile is null) SelectedProfile = Profiles.FirstOrDefault(p => p.IsDefault) ?? Profiles.FirstOrDefault();
-        if (SelectedConversation is not null) SelectedConversation = Conversations.FirstOrDefault(c => c.Id == SelectedConversation.Id);
+        _refreshing = true;
+        OnPropertyChanged(nameof(IsRefreshing));
+        try
+        {
+            var conversations = await _store.ListConversationsAsync(cancellationToken);
+            var profiles = await _profiles.ListProfilesAsync(cancellationToken);
+            Conversations.Clear(); foreach (var item in conversations) Conversations.Add(item);
+            Profiles.Clear(); foreach (var item in profiles) Profiles.Add(item);
+            RefreshVisibleConversations();
+            if (SelectedProfile is null) SelectedProfile = Profiles.FirstOrDefault(p => p.IsDefault) ?? Profiles.FirstOrDefault();
+            if (SelectedConversation is not null) SelectedConversation = Conversations.FirstOrDefault(c => c.Id == SelectedConversation.Id);
+        }
+        finally
+        {
+            _refreshing = false;
+            OnPropertyChanged(nameof(IsRefreshing));
+        }
     }
+
+    public void SetChatBusyProbe(Func<bool> probe) => _chatBusy = probe ?? throw new ArgumentNullException(nameof(probe));
 
     private async Task<OperationLease> EnterOperationAsync(CancellationToken cancellationToken)
     {
         lock (_lifecycleGate) if (_disposed) throw new ObjectDisposedException(nameof(StandaloneViewModel));
-        await _operations.WaitAsync(cancellationToken);
+        if (!await _operations.WaitAsync(0, cancellationToken))
+        {
+            throw new InvalidOperationException("Another standalone operation is already in progress.");
+        }
         lock (_lifecycleGate)
         {
             if (_disposed) { _operations.Release(); throw new ObjectDisposedException(nameof(StandaloneViewModel)); }
+            if (_chatBusy?.Invoke() == true) { _operations.Release(); throw new InvalidOperationException("The active conversation is busy."); }
             _activeOperations++;
             OnPropertyChanged(nameof(IsBusy));
         }
