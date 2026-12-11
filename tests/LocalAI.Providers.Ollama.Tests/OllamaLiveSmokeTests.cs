@@ -38,8 +38,12 @@ public class OllamaLiveSmokeTests
             },
             new HeadlessAiRequest
             {
-                Input = "Synthetic observations: a 100 mm steel bar spans two supports with 2 mm measured sag. State the reinforcement size and spacing as a concise engineering observation, without claiming a code check.",
-                Defaults = defaults
+                Input = "Vertical reinforcement consisted of #5 bars spaced at 12 inches on center. State the observed bar size and spacing.",
+                Defaults = defaults,
+                Overrides = new LocalAI.Core.Profiles.ProfileResolutionOverrides
+                {
+                    SystemInstruction = "Extract only explicitly supplied facts. Do not recommend reinforcement or invent missing information."
+                }
             },
             new HeadlessAiRequest
             {
@@ -68,9 +72,51 @@ public class OllamaLiveSmokeTests
             Console.WriteLine($"HEADLESS_COMPLETION_TOKENS={result.Usage?.CompletionTokenCount}");
             Console.WriteLine($"HEADLESS_TOTAL_MS={result.Timing?.TotalDuration?.TotalMilliseconds}");
             Console.WriteLine($"HEADLESS_WALL_MS={stopwatch.Elapsed.TotalMilliseconds}");
-            Assert.NotEqual(HeadlessExecutionOutcome.Failed, result.Outcome);
+            Assert.Equal(HeadlessExecutionOutcome.Completed, result.Outcome);
             Assert.False(string.IsNullOrWhiteSpace(result.Content));
+            var quality = task.Input.StartsWith("Respond with exactly", StringComparison.Ordinal)
+                ? string.Equals(result.Content.Trim(), "HEADLESS_OK", StringComparison.Ordinal)
+                : task.Input.StartsWith("Vertical reinforcement", StringComparison.Ordinal)
+                    ? result.Content.Contains("#5", StringComparison.OrdinalIgnoreCase)
+                        && result.Content.Contains("12 inches", StringComparison.OrdinalIgnoreCase)
+                    : result.Content.Contains("HOST_HEADLESS_ALPHA", StringComparison.Ordinal);
+            Console.WriteLine($"HEADLESS_EXPECTED_CONTENT_QUALITY={quality}");
         }
+
+        var streamStopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var streamUpdates = await service.ExecuteStreamingAsync(new HeadlessAiRequest
+        {
+            Input = "Respond with exactly: HEADLESS_STREAM_OK",
+            Defaults = defaults
+        }).ToListAsync();
+        streamStopwatch.Stop();
+        var streamResult = Assert.IsType<HeadlessAiCompleted>(streamUpdates[^1]).Result;
+        Console.WriteLine($"HEADLESS_STREAM_INPUT=Respond with exactly: HEADLESS_STREAM_OK");
+        Console.WriteLine($"HEADLESS_STREAM_OUTPUT={streamResult.Content}");
+        Console.WriteLine($"HEADLESS_STREAM_STATUS={streamResult.Outcome}");
+        Console.WriteLine($"HEADLESS_STREAM_MODEL={streamResult.Model}");
+        Console.WriteLine($"HEADLESS_STREAM_PROMPT_TOKENS={streamResult.Usage?.PromptTokenCount}");
+        Console.WriteLine($"HEADLESS_STREAM_COMPLETION_TOKENS={streamResult.Usage?.CompletionTokenCount}");
+        Console.WriteLine($"HEADLESS_STREAM_TOTAL_MS={streamResult.Timing?.TotalDuration?.TotalMilliseconds}");
+        Console.WriteLine($"HEADLESS_STREAM_WALL_MS={streamStopwatch.Elapsed.TotalMilliseconds}");
+        Assert.Equal(HeadlessExecutionOutcome.Completed, streamResult.Outcome);
+
+        var recoveryStopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var recovery = await service.ExecuteAsync(new HeadlessAiRequest
+        {
+            Input = "Respond with exactly: HEADLESS_RECOVERY_OK",
+            Defaults = defaults
+        });
+        recoveryStopwatch.Stop();
+        Console.WriteLine($"HEADLESS_RECOVERY_INPUT=Respond with exactly: HEADLESS_RECOVERY_OK");
+        Console.WriteLine($"HEADLESS_RECOVERY_OUTPUT={recovery.Content}");
+        Console.WriteLine($"HEADLESS_RECOVERY_STATUS={recovery.Outcome}");
+        Console.WriteLine($"HEADLESS_RECOVERY_MODEL={recovery.Model}");
+        Console.WriteLine($"HEADLESS_RECOVERY_PROMPT_TOKENS={recovery.Usage?.PromptTokenCount}");
+        Console.WriteLine($"HEADLESS_RECOVERY_COMPLETION_TOKENS={recovery.Usage?.CompletionTokenCount}");
+        Console.WriteLine($"HEADLESS_RECOVERY_TOTAL_MS={recovery.Timing?.TotalDuration?.TotalMilliseconds}");
+        Console.WriteLine($"HEADLESS_RECOVERY_WALL_MS={recoveryStopwatch.Elapsed.TotalMilliseconds}");
+        Assert.Equal(HeadlessExecutionOutcome.Completed, recovery.Outcome);
     }
 
     [SkippableFact]

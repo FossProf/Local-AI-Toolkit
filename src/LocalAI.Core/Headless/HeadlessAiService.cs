@@ -30,11 +30,18 @@ public sealed class HeadlessAiService
         }
     }
 
-    public async IAsyncEnumerable<HeadlessAiStreamUpdate> ExecuteStreamingAsync(
+    public IAsyncEnumerable<HeadlessAiStreamUpdate> ExecuteStreamingAsync(
         HeadlessAiRequest request,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default)
     {
         var snapshot = CreateSnapshot(request);
+        return ExecuteStreamingCoreAsync(snapshot, cancellationToken);
+    }
+
+    private async IAsyncEnumerable<HeadlessAiStreamUpdate> ExecuteStreamingCoreAsync(
+        ExecutionSnapshot snapshot,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
         if (_provider is not IStreamingChatProvider streamingProvider)
         {
             yield return new HeadlessAiCompleted
@@ -55,72 +62,100 @@ public sealed class HeadlessAiService
         var reasoning = new StringBuilder();
         IAsyncEnumerator<ChatStreamEvent>? enumerator = null;
         Exception? failure = null;
+        HeadlessAiResult? terminal = null;
+        Exception? cleanupFailure = null;
         try
         {
-            enumerator = streamingProvider.StreamChatAsync(snapshot.Request, cancellationToken).GetAsyncEnumerator(cancellationToken);
-        }
-        catch (Exception ex) when (ex is AiProviderException or OperationCanceledException)
-        {
-            failure = ex;
-        }
-
-        if (failure is null && enumerator is not null)
-        {
-            while (true)
+            try
             {
-                ChatStreamEvent? update = null;
-                bool hasNext;
+                enumerator = streamingProvider.StreamChatAsync(snapshot.Request, cancellationToken).GetAsyncEnumerator(cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+
+            if (failure is null && enumerator is not null)
+            {
+                while (true)
+                {
+                    bool hasNext;
+                    try
+                    {
+                        hasNext = await enumerator.MoveNextAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        failure = ex;
+                        break;
+                    }
+
+                    if (!hasNext)
+                    {
+                        terminal = new HeadlessAiResult
+                        {
+                            Content = content.ToString(),
+                            ReasoningContent = reasoning.Length == 0 ? null : reasoning.ToString(),
+                            Model = snapshot.Request.Model,
+                            Outcome = HeadlessExecutionOutcome.Failed,
+                            CompletionStatus = ChatCompletionStatus.Failed,
+                            ErrorCategory = AiProviderErrorCategory.MalformedResponse,
+                            ErrorMessage = "The provider ended a stream without a completion event."
+                        };
+                        break;
+                    }
+
+                    var update = enumerator.Current;
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        failure = new AiProviderException(AiProviderErrorCategory.Cancelled, "Headless stream cancellation was requested.");
+                        break;
+                    }
+
+                    if (update is ChatStreamDelta delta)
+                    {
+                        if (!string.IsNullOrEmpty(delta.Content)) content.Append(delta.Content);
+                        if (!string.IsNullOrEmpty(delta.Reasoning)) reasoning.Append(delta.Reasoning);
+                        yield return new HeadlessAiDelta { Content = delta.Content, Reasoning = delta.Reasoning };
+                    }
+                    else if (update is ChatStreamCompleted completed)
+                    {
+                        terminal = FromCompleted(completed, content.ToString(), reasoning.ToString());
+                        break;
+                    }
+                    else
+                    {
+                        failure = new AiProviderException(AiProviderErrorCategory.MalformedResponse, "The provider returned an unknown stream event.");
+                        break;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            if (enumerator is not null)
+            {
                 try
                 {
-                    hasNext = await enumerator.MoveNextAsync();
-                }
-                catch (Exception ex) when (ex is AiProviderException or OperationCanceledException or ObjectDisposedException)
-                {
-                    failure = ex;
-                    break;
-                }
-
-                if (!hasNext) break;
-                update = enumerator.Current;
-                if (update is ChatStreamDelta delta)
-                {
-                    if (!string.IsNullOrEmpty(delta.Content)) content.Append(delta.Content);
-                    if (!string.IsNullOrEmpty(delta.Reasoning)) reasoning.Append(delta.Reasoning);
-                    yield return new HeadlessAiDelta { Content = delta.Content, Reasoning = delta.Reasoning };
-                }
-                else if (update is ChatStreamCompleted completed)
-                {
-                    yield return new HeadlessAiCompleted { Result = FromCompleted(completed, content.ToString(), reasoning.ToString()) };
                     await enumerator.DisposeAsync();
-                    yield break;
+                }
+                catch (Exception ex)
+                {
+                    cleanupFailure = ex;
                 }
             }
         }
 
-        if (enumerator is not null)
+        if (cleanupFailure is not null)
         {
-            await enumerator.DisposeAsync();
+            terminal = FromFailure(cleanupFailure, snapshot.Request.Model, content.ToString(), reasoning.ToString());
+        }
+        else if (failure is not null)
+        {
+            terminal = FromFailure(failure, snapshot.Request.Model, content.ToString(), reasoning.ToString());
         }
 
-        if (failure is null)
-        {
-            yield return new HeadlessAiCompleted
-            {
-                Result = new HeadlessAiResult
-                {
-                    Content = content.ToString(),
-                    ReasoningContent = reasoning.Length == 0 ? null : reasoning.ToString(),
-                    Model = snapshot.Request.Model,
-                    Outcome = HeadlessExecutionOutcome.Failed,
-                    ErrorCategory = AiProviderErrorCategory.MalformedResponse,
-                    ErrorMessage = "The provider ended a stream without a completion event."
-                }
-            };
-        }
-        else
-        {
-            yield return new HeadlessAiCompleted { Result = FromFailure(failure, snapshot.Request.Model, content.ToString(), reasoning.ToString()) };
-        }
+        yield return new HeadlessAiCompleted { Result = terminal! };
     }
 
     private static ExecutionSnapshot CreateSnapshot(HeadlessAiRequest request)
@@ -210,7 +245,8 @@ public sealed class HeadlessAiService
         {
             AiProviderException providerException => providerException.Category,
             ObjectDisposedException => AiProviderErrorCategory.Disposed,
-            _ => AiProviderErrorCategory.Cancelled
+            OperationCanceledException => AiProviderErrorCategory.Cancelled,
+            _ => AiProviderErrorCategory.ProviderRejected
         };
         var outcome = category switch
         {

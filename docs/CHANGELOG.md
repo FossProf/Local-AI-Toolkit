@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed (S10.1 - Headless execution lifecycle integrity; pending external review)
+- Captured streaming request snapshots at public API invocation and guaranteed borrowed provider-enumerator disposal through natural completion, early abandonment, cancellation, provider failure, malformed EOF, and post-terminal consumer disposal.
+- Delayed terminal publication until cleanup completed; cleanup failures now replace would-be success with typed failure while preserving accumulated content/reasoning. Late fragments after cancellation are rejected and subsequent execution remains available.
+- Added controlled stream lifecycle regressions and corrected live assertions to require Completed infrastructure outcomes while reporting extraction/content quality independently.
+
 ### Added (S10 - Headless programmatic AI requests; pending external review)
 - Added `LocalAI.Core.Headless.HeadlessAiService`, immutable request/result/update contracts, profile/default/override resolution, stateless structured context composition, non-streaming and streaming execution, cancellation, typed failure outcomes, reasoning separation, usage, and timing.
 - Preserved borrowed provider ownership: the service never constructs or disposes providers, persists requests, reuses history, or retries. Added `ChatViewModel.ClearContextAsync` and zero-cost empty-context handling.

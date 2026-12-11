@@ -120,4 +120,4 @@
 - **Observed:** 2026-12-10 (S10)
 - **Severity:** Scope limitation
 - **Description:** Headless execution returns provider text, separate reasoning, completion outcome, usage, timing, and typed failure data. It does not validate schemas or guarantee factual/semantic quality.
-- **Status:** Documented and intentional; structured output is deferred to S11.
+- **Status:** Documented and intentional; structured output is deferred to S11. S10.1 live extraction quality passed for the authorized synthetic input, but this does not establish general factual or semantic quality.

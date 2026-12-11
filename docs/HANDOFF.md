@@ -13,12 +13,12 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S10 - Headless programmatic AI requests.**
+- **S10.1 - Headless execution lifecycle integrity.**
 - **Status:** Implemented; **pending external review** (no self-approval).
-- Scope: provider/UI/storage-independent stateless execution over borrowed Core provider contracts, with profile/context composition, streaming/non-streaming results, typed outcomes, and cancellation. No S11 work.
+- Scope: provider/UI/storage-independent stateless execution over borrowed Core provider contracts, with profile/context composition, streaming/non-streaming results, typed outcomes, cancellation, and guaranteed stream-enumerator cleanup. No S11 work.
 
 ## Immediate objectives
-1. External review of S10; do not start S11.
+1. External review of S10.1; do not start S11.
 2. Keep `LocalAI.Core` provider/UI/storage-independent; Storage may reference Core only.
 3. Preserve non-streaming `IChatProvider`/benchmark behavior and prior live baseline evidence.
 
@@ -142,6 +142,14 @@ S9.1 focused tests pass 10/10 (Core 8, WPF 1, Storage 1); full deterministic Rel
 
 ## S10 headless programmatic AI requests
 
+This section supersedes the historical S9 note above that says no S10 work had started.
+
 S10 is implemented and pending external review. `LocalAI.Core.Headless.HeadlessAiService` accepts immutable stateless requests, resolves optional profiles with existing precedence, composes explicit context and input without history, and calls a borrowed `IChatProvider` or `IStreamingChatProvider`. It never constructs/disposes providers, persists, retries, or reuses mutable context. Results preserve content, separate reasoning, completion outcome, usage, timing, and typed provider failure information; `ChatViewModel.ClearContextAsync` is a convenience for explicit UI context removal.
+
+## S10.1 headless execution lifecycle integrity
+
+S10.1 is implemented and pending external review. The public streaming wrapper captures the immutable request before enumeration. The private iterator disposes only the provider enumerator in a `finally`, including early abandonment, cancellation, provider failure, malformed EOF, natural completion, and consumer disposal after terminal delivery. Cleanup completes before terminal publication; cleanup failure downgrades a would-be success while retaining partial content/reasoning. Cancellation is checked before accepting deltas or terminal success, and the borrowed provider is never disposed.
+
+Focused lifecycle tests pass 12/12; the full deterministic Release suite passes 245/245 (Core 62, Ollama 83, Benchmarks 15, Storage 47, WPF 38). Corrected qwen2.5:7b live A/B/C, streaming, and recovery results are recorded in `docs/TESTING.md`; extraction quality passed and is reported separately from completion status. No S11 work started.
 
 Restore, Debug/Release builds, and deterministic Release tests passed: **239/239** (Core 56, Ollama 83, Benchmarks 15, Storage 47, WPF 38). Opt-in qwen2.5:7b headless live checks A/B/C completed; exact inputs, outputs, metrics, and limitations are recorded in `docs/TESTING.md`. No structured-output validation or S11 work started.

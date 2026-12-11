@@ -201,3 +201,11 @@
 - **Decision:** Expose stateless headless execution through `LocalAI.Core.Headless.HeadlessAiService`. Requests are immutable snapshots composed from resolved profile/instruction settings, authorized context, and one explicit input. The service calls a borrowed provider, supports non-streaming and streaming results, and reports typed outcomes, reasoning, metrics, and failures without persistence, hidden history, retries, provider construction, or disposal.
 - **Rationale:** Provides reusable application-directed execution without coupling Core to WPF, SQLite, Ollama, agents, or structured-output infrastructure.
 - **Impact:** Hosts retain provider lifetime and decide output retention/privacy. Structured output, server/CLI hosting, retrieval, and autonomous behavior remain future scope.
+
+## D-033 - S10.1 headless stream lifecycle boundary
+
+- **Date:** 2026-12-11
+- **Status:** Implemented (pending external review)
+- **Decision:** Capture headless streaming requests in the public wrapper, own only the provider enumerator, and dispose it in a `finally` before publishing one terminal result. Cleanup failures downgrade success and preserve partial evidence; cancellation wins over late deltas. The borrowed provider remains caller-owned.
+- **Rationale:** Aligns headless streaming with the established conversation lifecycle without introducing provider ownership or persistence into Core.
+- **Impact:** Early-abandoned streams have cleanup guarantees but cannot publish a terminal result to a consumer that has stopped consuming. Structured output and semantic quality validation remain out of scope.
