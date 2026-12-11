@@ -148,3 +148,7 @@
 - **Severity:** Scope limitation
 - **Description:** Structured validation intentionally supports only the documented primitive/object/array subset. Numeric values are bounded by `decimal`; validation limits apply after complete provider receipt and do not replace provider transport limits. Schema validity does not establish factual or semantic correctness.
 - **Status:** Documented; pending external review.
+# S12.1 verification limitations
+
+- Desktop SampleHost/Standalone launch and qwen2.5:7b project-review observations are not claimed for this slice unless executed in the approved desktop environment. The deterministic host-path evidence is authoritative for composition and lifecycle behavior; model semantic quality remains a separate live concern.
+- SampleHost source revisions, pending/accepted review workflow state, and active project selection are session-only. Persistent conversations and profile snapshots remain durable; the host does not provide a saved project-management browser or secure erasure of previously generated content.

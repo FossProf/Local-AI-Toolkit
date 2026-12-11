@@ -229,3 +229,8 @@
 - **Decision:** Keep structured validation provider-independent and dependency-free using an explicitly bounded JSON Schema 2020-12 subset. Preflight rejects unsupported or malformed schemas before provider admission; semantic JSON comparison uses parsed values, decimal numeric equality, object order independence, and array order preservation.
 - **Rationale:** This enforces every advertised keyword without implying unsupported dialect coverage or introducing a broad validation dependency.
 - **Impact:** Numeric validation is limited to the .NET decimal range, validation is bounded to depth 64/128 diagnostics, and post-receipt response limits are reported separately from provider completion.
+# S12.1 decisions
+
+- SampleHost receives current observations through explicit, untrusted conversation context. Context is refreshed under the same operation lease as project/conversation publication; no implicit retrieval or raw context persistence is added.
+- Stable project GUIDs, conversation GUID mappings, and the inspection profile GUID are stored in a host-only identity index beside a dedicated SampleHost database. Display names remain non-authoritative, and malformed index metadata is rebuilt without destructive database reset.
+- Review acceptance is a separate derived-data action. A proposal is bound to project, exact source revision/snapshot, and execution identity; source edits, cancellation, failure, or shutdown invalidate it.

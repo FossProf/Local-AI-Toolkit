@@ -13,12 +13,12 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S12 - Independent application integration.**
+- **S12.1 - Independent host integration integrity.**
 - **Status:** Implemented; **pending external review** (no self-approval).
-- Scope: public-contract SampleHost composition of embedded chat, headless text/structured execution, synthetic project context, profiles, and separate persisted project conversations. No S13 work.
+- Scope: integrity hardening for the public-contract SampleHost composition, current synthetic project context, atomic project/conversation transitions, review proposal freshness, persistent host identity, cancellation, and shutdown. No S13 work.
 
 ## Immediate objectives
-1. External review of S12; do not start S13.
+1. External review of S12.1; do not start S13.
 2. Keep `LocalAI.Core` provider/UI/storage-independent; Storage may reference Core only.
 3. Preserve non-streaming `IChatProvider`/benchmark behavior and prior live baseline evidence.
 
@@ -64,13 +64,20 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - S8.6.1 message styling addendum: the reusable `ChatControl` uses a fixed 26x24 transparent three-dot button in a Grid overlay at the message bubble's upper-right header. Only header clearance is reserved; wrapped body content retains available width. Hover/focus feedback, native context menu, copy, accessibility, and selection are preserved.
 - Local-only data. SQLite is not encrypted at rest by this slice; do not claim secure forensic deletion. DB artifacts are gitignored and no prompt/response content is added to diagnostics.
 
+## S12.1 host-integrity semantics
+- SampleHost supplies stable project GUIDs, stable markers, current observation text and revision, and accepted derived review data only when it matches the current revision. All injected host data is explicitly untrusted conversation-scoped context; it is not implicitly retrieved or persisted as a user turn.
+- SampleHost uses a dedicated `%LOCALAPPDATA%\Local AI Toolkit\SampleHost\conversations.db` and `identity.json`; Standalone storage is not touched. The identity file maps stable project GUIDs to conversation GUIDs and stores the inspection profile GUID. Identity JSON is an index, not authoritative conversation content: malformed/missing identity is safely rebuilt while existing database rows remain intact. Older synthetic demo data is not migrated automatically and remains untouched.
+- Host project selection restores the conversation, assigns fresh context, and publishes the active project/UI state under one borrowed `OperationCoordinator.OperationLease`. The embedded `ChatViewModel` refreshes current context under the same lease immediately before send, preventing stale observations from being used.
+- Reviews capture project ID, exact source text/revision, and execution ID. Starting a review clears an older proposal; source edits invalidate it; only a completed, validated, current proposal can be accepted. Reject preserves original observations and acceptance stores only derived review data in the host session. Cancellation and shutdown retain admission through result publication and cleanup; failed/cancelled work cannot publish a stale proposal.
+- SampleHost workflow state (source revisions, pending proposals, accepted derived reviews, and active project selection) is session-only. Persistent conversation/profile snapshots and conversation history survive restart. The host does not claim secure deletion or information erasure from prior generated responses.
+
 ## S6 profile semantics snapshot
 - `AiProfile` is provider-independent configuration: stable ID, name/description, optional system instruction/model, nullable inference options, UTC timestamps, revision, and default designation. Explicit overrides win over profile values; persistent construction additionally requires explicit host-supplied provider-neutral defaults and stores a fully resolved snapshot.
 - SQLite migration `20261209120000_AddAiProfiles` adds `AiProfiles`, a filtered unique default index, and nullable conversation profile provenance. Initialization creates one generic default assistant profile if none exists; the default cannot be deleted until another is selected. CRUD, duplication, default changes, import/export, and updates use the existing exclusive store owner and mutation gate; stale revisions conflict and imports never overwrite existing IDs.
 - Profile-backed conversations persist the fully resolved system/model/options plus profile ID/revision as an immutable snapshot. Editing or deleting a profile does not alter an existing conversation. Imports validate atomically, reject overwrite/default changes unless opted in, and support import-as-copy. Existing non-profile creation remains unchanged.
 
 ## Outstanding findings / tech debt
-- S0-S11.2 are externally accepted; S12 remains implemented and pending external review (no self-approval).
+- S0-S11.2 are externally accepted; S12.1 remains implemented and pending external review (no self-approval).
 - Phase A closes the remaining UI-gate corrections: normalized model fallback and explicit host validation, owner release for disposed idle faulted conversations, authoritative finalization preservation, and focused resolver/persistence regression coverage. Persistence faults remain explicit and require recovery; no persistence failure is suppressed.
 - SQLite files are not encrypted at rest; local machine/account protection is the current boundary.
 - Streaming reasoning separation remains deterministic-only with baseline `qwen2.5:7b` (KI-004).
@@ -124,7 +131,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 
 # S9 - Host context injection
 
-S0-S11.2 are externally accepted. S12 is implemented and pending external review; do not start S13. Final S8 user acceptance was 9/9 passed with no additional observations; the deterministic S8 baseline was 220 tests. Deferred UI enhancements and residual application-management hardening remain documented and unchanged.
+S0-S11.2 are externally accepted. S12.1 is implemented and pending external review; do not start S13. Final S8 user acceptance was 9/9 passed with no additional observations; the deterministic S8 baseline was 220 tests. Deferred UI enhancements and residual application-management hardening remain documented and unchanged.
 
 Core now exposes `LocalAI.Core.Context.HostContextItem`, `HostContextScope`, `ContextBudget`, and immutable `HostContextSnapshot`. `ChatConversation` supports explicit conversation context replacement/removal/clear and optional request-scoped context on `SendAsync`/`StreamAsync`; `ChatViewModel` exposes coordinated async replacement/removal. SampleHost demonstrates synthetic `HOST_ALPHA` and `HOST_BETA` replacement.
 
@@ -152,7 +159,7 @@ S10.1 is externally accepted. The public streaming wrapper captures the immutabl
 
 Focused lifecycle tests pass 12/12; S10.1 is externally accepted. Its qwen2.5:7b evidence remains in `docs/TESTING.md`.
 
-S0-S11.2 are externally accepted. S12 is implemented and pending external review; do not start S13.
+S0-S11.2 are externally accepted. S12.1 is implemented and pending external review; do not start S13.
 
 ## S12 independent application integration
 

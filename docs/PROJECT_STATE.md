@@ -1,7 +1,7 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S12 - Independent application integration
+- **Slice:** S12.1 - Independent host integration integrity
 - **Status:** Implemented (pending external review; no self-approval)
 
 ## S0/S0.1/S1/S2 status
@@ -12,6 +12,11 @@
 - S4/S4.1: **Externally accepted** (S4.1 baseline commit `5f4cfb4`).
 - S5/S5.1/S5.2: **Externally accepted** (S5.2 commit `dc76735`).
 - S8/S8.1/S8.3/S8.4/S8.5/S8.6/S8.6.1: **Externally accepted**. Final S8 user acceptance was 9/9 passed; deterministic baseline was 220 tests.
+
+## S12.1 implementation status
+- SampleHost now uses stable project/profile/conversation identities in a dedicated database and host identity index. Current observations are revisioned and assigned as untrusted transient context under the same shared lease as conversation restoration and publication.
+- Review proposals carry project, exact source snapshot/revision, and execution identity. Source edits and new reviews invalidate prior proposals; failed/cancelled/stale proposals cannot be accepted. Cancellation remains recoverable and provider ownership remains borrowed.
+- Focused SampleHost regressions cover current-context freshness, stale acceptance, identity restoration, cancellation/recovery, independent project markers, and validated review acceptance. S12.1 remains pending external review.
 
 ## Implementation status
 - S0: Solution structure, build config, minimal WPF shells, governance docs.
@@ -85,25 +90,25 @@
 - S7.2 desktop verification: both Release hosts opened and closed cleanly; Standalone restored a persisted conversation and displayed saved profile provenance. A synthetic qwen2.5:7b inspection request completed in 00:02:54.7456812 with 413 total tokens under the revised 600-second deadline. Multi-profile switching and unavailable-runtime GUI checks remain unverified.
 
 ## Next slice
-- S12 - Independent application integration: implemented, pending external review.
+- S12 - Independent application integration: completed as the accepted base; S12.1 integrity corrections are implemented and pending external review.
 
 ## S12 independent application integration
 
 - `LocalAI.SampleHost` now composes one host-owned Ollama provider, SQLite conversation store, shared operation coordinator, embedded `ChatViewModel`, and `HeadlessAiService` using public contracts. The host does not reference `LocalAI.Standalone` and does not create an additional provider for reviews.
 - The sample workflow contains two synthetic projects with editable observations, separate persisted conversation identities, project-scoped context, a dedicated structured review profile, validated result preview, and explicit accept/reject behavior. Source observations remain unchanged until acceptance; rejected results are discarded.
-- S12 is implemented and pending external review. Five deterministic SampleHost public-path regressions are included; the final Release suite passed 263/263. No real project information, automatic report generation, agents, tools, retrieval, or FieldNote/SPINgen integration was added.
+- S12.1 is implemented and pending external review. Nine focused SampleHost public-path regressions are included; the final Release suite passed 267/267. No real project information, automatic report generation, agents, tools, retrieval, or FieldNote/SPINgen integration was added.
 
 ## S11.2 exact numeric validation
 
 - Structured numeric validation now uses bounded exact decimal normalization rather than trusting `TryGetDecimal`. The contract is at most 29 significant digits, scale 0-28, bounded exponent lexemes, and no rounding, underflow, overflow, or unbounded expansion.
 - The restriction is applied to schema numeric preflight, bounds, integer classification, enum/const equality, and unconstrained nested response numbers. `LastStreamCleanupFailure` remains service-level diagnostic evidence; request correlation is deferred.
-- S11.2 is externally accepted. S12 is implemented and pending external review; do not start S13.
+- S11.2 is externally accepted. S12.1 is implemented and pending external review; do not start S13.
 
 ## S11.1 structured validation integrity
 
 - S11.1 extends the accepted structured execution path with recursive schema preflight and enforcement for the restricted documented 2020-12 subset. Bounds, enum/const semantic equality, duplicate properties, Unicode lengths, decimal-range numeric semantics, depth and diagnostic limits are deterministic; unsupported schema features are rejected before provider execution.
 - Completed inference remains `Completed` when a fully received response exceeds the post-receipt validation limit; raw output and metrics are preserved while validation reports `ResourceLimit`. Stream abandonment cleanup failures remain observable and borrowed providers remain caller-owned.
-- S11.1 and S11.2 are externally accepted; S12 is implemented and pending external review; do not start S13.
+- S11.1 and S11.2 are externally accepted; S12.1 is implemented and pending external review; do not start S13.
 
 ## S11 structured AI output
 
@@ -117,4 +122,4 @@
 - KI-003: cold unload verification via `/api/ps` can report `unverified` when the model remains listed (evidence limitation).
 - KI-004: streaming reasoning live path not exercised by baseline `qwen2.5:7b`; covered deterministically.
 - No S7.1 build-environment blocker remains. The Windows SDK metadata issue was reproduced and approved elevated execution was used; no permissions or SDK targets were changed. Profile management UI and live reasoning remain outside this slice.
-- S10.1, S11, S11.1 and S11.2 are externally accepted; S12 is implemented and pending external review; do not start S13.
+- S10.1, S11, S11.1 and S11.2 are externally accepted; S12.1 is implemented and pending external review; do not start S13.

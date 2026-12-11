@@ -448,3 +448,10 @@
 - Added host-owned profile management for create/edit/duplicate/delete/default/import/export, revision display, validated inference fields, and an optional synthetic inspection profile template. Existing conversation snapshots remain storage-owned and immutable.
 - Added persistent application-local JSON settings for loopback Ollama endpoint, model, deadlines, and inference defaults. Settings are validated and restart-gated; no remote inference or provider logic moved into UI.
 - Added deterministic settings/default round-trip tests. S8 remains pending external review.
+# S12.1 - Independent host integration integrity
+
+- Hardened SampleHost project context with stable project identity, marker, current observation revision, and untrusted conversation-scoped context.
+- Coordinated conversation restoration, context assignment, and active-project publication under one borrowed shared operation lease; ChatViewModel refreshes host context under that lease before send.
+- Added review proposal identity/source/execution metadata, stale-source invalidation, explicit cancellation, recovery, and acceptance checks that preserve original observations.
+- Added dedicated SampleHost SQLite/identity storage and stable restart mappings without touching Standalone data. Malformed identity indexes rebuild without destructive reset.
+- Added focused behavioral regressions for context freshness, stale acceptance, identity restoration, cancellation/recovery, project isolation, and validated review handling.

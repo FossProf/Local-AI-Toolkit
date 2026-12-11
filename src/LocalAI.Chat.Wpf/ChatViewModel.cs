@@ -143,6 +143,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     private readonly Func<CancellationToken, Task>? _hostNewConversation;
     private readonly Func<AiProfile, CancellationToken, Task>? _hostProfileSelection;
     private readonly Func<CancellationToken, Task>? _conversationChanged;
+    private readonly Func<OperationCoordinator.OperationLease, Task>? _hostBeforeSend;
 
     public ChatViewModel(
         IStreamingChatProvider provider,
@@ -152,7 +153,8 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         OperationCoordinator? coordinator = null,
         Func<CancellationToken, Task>? hostNewConversation = null,
         Func<AiProfile, CancellationToken, Task>? hostProfileSelection = null,
-        Func<CancellationToken, Task>? conversationChanged = null)
+        Func<CancellationToken, Task>? conversationChanged = null,
+        Func<OperationCoordinator.OperationLease, Task>? hostBeforeSend = null)
     {
         _provider = provider ?? throw new ArgumentNullException(nameof(provider));
         _store = store;
@@ -163,6 +165,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         _hostNewConversation = hostNewConversation;
         _hostProfileSelection = hostProfileSelection;
         _conversationChanged = conversationChanged;
+        _hostBeforeSend = hostBeforeSend;
         _uiContext = SynchronizationContext.Current ?? new SynchronizationContext();
         _coordinator.PropertyChanged += CoordinatorPropertyChanged;
 
@@ -271,6 +274,20 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         conversation.ReplaceContext(context, budget);
     }
 
+    /// <summary>Assigns context while the caller retains the shared host operation lease.</summary>
+    public Task ReplaceContextAsync(
+        IEnumerable<HostContextItem> context,
+        OperationCoordinator.OperationLease operation,
+        ContextBudget? budget = null)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(operation);
+        _coordinator.ValidateLease(operation);
+        var conversation = _conversation ?? throw new InvalidOperationException("The conversation is not initialized.");
+        conversation.ReplaceContext(context, budget);
+        return Task.CompletedTask;
+    }
+
     public async Task RemoveContextAsync(Guid contextId, CancellationToken cancellationToken = default)
     {
         using var operation = await EnterOperationAsync(cancellationToken);
@@ -348,10 +365,15 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
                     : ChatConversation.FromProfile(_provider, SelectedProfile);
             }
 
+            var previousConversation = _conversation;
             _conversation = conversation;
             await PublishAsync(() => ApplyRestoredProfileProvenance(conversation));
             await PublishAsync(RefreshFromConversation);
             await RefreshProviderStatusAsync(cancellationToken);
+            if (previousConversation is not null && !ReferenceEquals(previousConversation, conversation))
+            {
+                previousConversation.Dispose();
+            }
         }
         finally
         {
@@ -454,6 +476,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     {
         ThrowIfDisposed();
         using var operation = await EnterOperationAsync(cancellationToken);
+        if (_hostBeforeSend is not null) await _hostBeforeSend(operation.Lease).ConfigureAwait(false);
         var conversation = _conversation ?? throw new InvalidOperationException("The conversation is not initialized.");
         var userText = InputText.Trim();
         if (userText.Length == 0 || IsGenerating) return;
@@ -873,6 +896,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         private readonly CancellationTokenSource _linked;
         public OperationAdmission(OperationCoordinator.OperationLease lease, CancellationTokenSource linked) { _lease = lease; _linked = linked; Token = lease.Token; }
         public CancellationToken Token { get; }
+        public OperationCoordinator.OperationLease Lease => _lease;
         public void Dispose()
         {
             _linked.Dispose();

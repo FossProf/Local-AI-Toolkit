@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.IO;
 using System.Text.Json;
 using System.Windows;
 using LocalAI.Chat.Wpf;
@@ -27,7 +28,12 @@ public partial class MainWindow : Window
         InitializeComponent();
         var options = OllamaOptions.Default;
         _provider = new OllamaChatProvider(options);
-        _store = new SqliteConversationStore();
+        var sampleDataDirectory = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "LocalAI Toolkit",
+            "SampleHost");
+        Directory.CreateDirectory(sampleDataDirectory);
+        _store = new SqliteConversationStore(Path.Combine(sampleDataDirectory, "conversations.db"));
         _coordinator = new OperationCoordinator();
         var defaults = new ProfileResolutionDefaults
         {
@@ -40,8 +46,19 @@ public partial class MainWindow : Window
                 KeepAlive = options.Defaults.KeepAlive
             }
         };
-        _workflow = new SyntheticInspectionWorkflow(_provider, _store, _coordinator, defaults);
-        _viewModel = new ChatViewModel(_provider, _store, _store, defaults, _coordinator);
+        _workflow = new SyntheticInspectionWorkflow(
+            _provider,
+            _store,
+            _coordinator,
+            defaults,
+            Path.Combine(sampleDataDirectory, "identity.json"));
+        _viewModel = new ChatViewModel(
+            _provider,
+            _store,
+            _store,
+            defaults,
+            _coordinator,
+            hostBeforeSend: RefreshActiveProjectContextAsync);
         Chat.DataContext = _viewModel;
         Loaded += OnLoaded;
         Closing += OnClosing;
@@ -76,6 +93,7 @@ public partial class MainWindow : Window
         if (_viewModel.IsGenerating || _workflow.IsReviewing) throw new InvalidOperationException("Finish or cancel the active operation before switching projects.");
         using var lease = await _coordinator.EnterAsync();
         await _viewModel.InitializeAsync(conversationId, lease.Token, lease);
+        await _viewModel.ReplaceContextAsync(_workflow.ContextFor(project), lease);
         _activeProject = project;
         await Dispatcher.InvokeAsync(() =>
         {
@@ -86,8 +104,6 @@ public partial class MainWindow : Window
             ReviewOutput.Text = project.AcceptedReview is null ? "No accepted review." : FormatReview(project.AcceptedReview);
             _suppressProjectSelection = false;
         });
-        lease.Dispose();
-        await _viewModel.ReplaceContextAsync(_workflow.ContextFor(project));
     }
 
     private async void RefreshContext(object sender, RoutedEventArgs e)
@@ -98,30 +114,50 @@ public partial class MainWindow : Window
 
     private void ObservationsChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
     {
-        if (_activeProject is not null && !_suppressProjectSelection) _activeProject.Observations = Observations.Text;
+        if (_activeProject is not null && !_suppressProjectSelection)
+        {
+            _activeProject.Observations = Observations.Text;
+            ReviewOutput.Text = "Pending review invalidated by source observation change.";
+        }
     }
 
     private async void RunReview(object sender, RoutedEventArgs e)
     {
         if (_activeProject is null) return;
         ReviewButton.IsEnabled = false;
+        CancelReviewButton.IsEnabled = true;
+        AcceptReviewButton.IsEnabled = false;
+        RejectReviewButton.IsEnabled = false;
         ProjectSelector.IsEnabled = false;
         try
         {
             var result = await _workflow.ReviewAsync(_activeProject);
             ReviewOutput.Text = result.IsStructuredSuccess
-                ? FormatReview(_activeProject.PendingReview!)
+                ? FormatReview(_activeProject.PendingReview!.Review)
                 : $"Review not accepted as application data.\nInference: {result.InferenceOutcome}\nValidation: {result.ValidationOutcome}\n{result.ErrorMessage}";
         }
         catch (Exception ex) { ShowError(ex, "Structured review failed"); }
-        finally { ReviewButton.IsEnabled = true; ProjectSelector.IsEnabled = true; }
+        finally
+        {
+            ReviewButton.IsEnabled = true;
+            CancelReviewButton.IsEnabled = false;
+            AcceptReviewButton.IsEnabled = _activeProject?.PendingReview is not null;
+            RejectReviewButton.IsEnabled = _activeProject?.PendingReview is not null;
+            ProjectSelector.IsEnabled = true;
+        }
     }
+
+    private void CancelReview(object sender, RoutedEventArgs e) => _workflow.CancelReview();
 
     private void AcceptReview(object sender, RoutedEventArgs e)
     {
         if (_activeProject?.PendingReview is null) return;
-        _workflow.Accept(_activeProject);
-        ReviewOutput.Text = FormatReview(_activeProject.AcceptedReview!);
+        try
+        {
+            _workflow.Accept(_activeProject);
+            ReviewOutput.Text = FormatReview(_activeProject.AcceptedReview!);
+        }
+        catch (Exception ex) { ShowError(ex, "Review acceptance failed"); }
     }
 
     private void RejectReview(object sender, RoutedEventArgs e)
@@ -129,6 +165,13 @@ public partial class MainWindow : Window
         if (_activeProject is null) return;
         _workflow.Reject(_activeProject);
         ReviewOutput.Text = "Review rejected; source observations were preserved.";
+    }
+
+    private Task RefreshActiveProjectContextAsync(OperationCoordinator.OperationLease operation)
+    {
+        return _activeProject is null
+            ? Task.CompletedTask
+            : _viewModel.ReplaceContextAsync(_workflow.ContextFor(_activeProject), operation);
     }
 
     private void RestoreProjectSelection()

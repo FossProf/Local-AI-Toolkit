@@ -47,6 +47,100 @@ public sealed class SampleHostIntegrationTests
     }
 
     [Fact]
+    public void ContextFor_TracksCurrentObservationRevision()
+    {
+        using var store = new SqliteConversationStore(Path.Combine(Path.GetTempPath(), $"localai-s12-{Guid.NewGuid():N}.db"));
+        using var provider = new FakeProvider();
+        using var coordinator = new OperationCoordinator();
+        var workflow = new SyntheticInspectionWorkflow(provider, store, coordinator, Defaults());
+        var project = workflow.Projects[0];
+
+        project.Observations = "Current observation HOST_A";
+
+        Assert.Contains($"revision {project.ObservationRevision}", workflow.ContextFor(project)[0].Content, StringComparison.Ordinal);
+        Assert.Contains("Current observation HOST_A", workflow.ContextFor(project)[0].Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SourceEdit_InvalidatesPendingReviewAndRejectsStaleAcceptance()
+    {
+        using var store = new SqliteConversationStore(Path.Combine(Path.GetTempPath(), $"localai-s12-{Guid.NewGuid():N}.db"));
+        using var provider = new FakeProvider();
+        using var coordinator = new OperationCoordinator();
+        var workflow = new SyntheticInspectionWorkflow(provider, store, coordinator, Defaults());
+        var project = workflow.Projects[0];
+        project.PendingReview = new InspectionReviewProposal
+        {
+            ProjectId = project.Id,
+            SourceObservationRevision = project.ObservationRevision,
+            SourceObservations = project.Observations,
+            ExecutionId = Guid.NewGuid(),
+            Review = new InspectionReview { ReinforcementDesignation = "#5" }
+        };
+
+        project.Observations = "Edited source observation";
+
+        Assert.Null(project.PendingReview);
+        Assert.Throws<InvalidOperationException>(() => workflow.Accept(project));
+    }
+
+    [Fact]
+    public async Task IdentityMapping_RestoresStableProjectAndProfileIds()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"localai-s12-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var databasePath = Path.Combine(directory, "conversations.db");
+        var identityPath = Path.Combine(directory, "identity.json");
+        Guid[] projectConversationIds;
+        Guid profileId;
+        using (var firstStore = new SqliteConversationStore(databasePath))
+        using (var firstProvider = new FakeProvider())
+        using (var firstCoordinator = new OperationCoordinator())
+        {
+            var first = new SyntheticInspectionWorkflow(firstProvider, firstStore, firstCoordinator, Defaults(), identityPath);
+            await first.InitializeAsync();
+            projectConversationIds = first.Projects.Select(project => project.ConversationId!.Value).ToArray();
+            profileId = first.InspectionProfile!.Id;
+            foreach (var id in projectConversationIds)
+                Assert.Equal(profileId, (await firstStore.GetConversationAsync(id)).ProfileId);
+        }
+
+        using var secondStore = new SqliteConversationStore(databasePath);
+        using var secondProvider = new FakeProvider();
+        using var secondCoordinator = new OperationCoordinator();
+        Assert.Contains(projectConversationIds[0].ToString(), await File.ReadAllTextAsync(identityPath), StringComparison.OrdinalIgnoreCase);
+        await secondStore.InitializeAsync();
+        foreach (var id in projectConversationIds)
+            Assert.Equal(profileId, (await secondStore.GetConversationAsync(id)).ProfileId);
+        var second = new SyntheticInspectionWorkflow(secondProvider, secondStore, secondCoordinator, Defaults(), identityPath);
+        await second.InitializeAsync();
+
+        Assert.Equal(profileId, second.InspectionProfile!.Id);
+        Assert.Equal(projectConversationIds, second.Projects.Select(project => project.ConversationId!.Value));
+    }
+
+    [Fact]
+    public async Task CancelledReview_ReleasesAdmissionAndAllowsRecovery()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"localai-s12-{Guid.NewGuid():N}.db");
+        using var store = new SqliteConversationStore(path);
+        using var provider = new FakeProvider("{\"reinforcementDesignation\":\"#5\",\"spacing\":12,\"unit\":\"inches\",\"onCenter\":true,\"deficiencies\":[],\"missingInformation\":[]}", blockFirstStructured: true);
+        using var coordinator = new OperationCoordinator();
+        var workflow = new SyntheticInspectionWorkflow(provider, store, coordinator, Defaults());
+        await workflow.InitializeAsync();
+
+        var reviewTask = workflow.ReviewAsync(workflow.Projects[0]);
+        await provider.StructuredStarted.Task;
+        workflow.CancelReview();
+        var cancelled = await reviewTask;
+        Assert.Equal(HeadlessExecutionOutcome.Cancelled, cancelled.InferenceOutcome);
+        Assert.Null(workflow.Projects[0].PendingReview);
+        var recovered = await workflow.ReviewAsync(workflow.Projects[0]);
+
+        Assert.True(recovered.IsStructuredSuccess);
+    }
+
+    [Fact]
     public void RejectedReview_DoesNotModifySourceObservations()
     {
         using var store = new SqliteConversationStore(Path.Combine(Path.GetTempPath(), $"localai-s12-{Guid.NewGuid():N}.db"));
@@ -55,7 +149,14 @@ public sealed class SampleHostIntegrationTests
         var workflow = new SyntheticInspectionWorkflow(provider, store, coordinator, Defaults());
         var project = workflow.Projects[0];
         var original = project.Observations;
-        project.PendingReview = new InspectionReview { ReinforcementDesignation = "#5" };
+        project.PendingReview = new InspectionReviewProposal
+        {
+            ProjectId = project.Id,
+            SourceObservationRevision = project.ObservationRevision,
+            SourceObservations = project.Observations,
+            ExecutionId = Guid.NewGuid(),
+            Review = new InspectionReview { ReinforcementDesignation = "#5" }
+        };
 
         workflow.Reject(project);
 
@@ -107,10 +208,25 @@ public sealed class SampleHostIntegrationTests
     private sealed class FakeProvider : IStreamingChatProvider, IStructuredChatProvider
     {
         private readonly string _structuredContent;
-        public FakeProvider(string structuredContent = "{}") => _structuredContent = structuredContent;
+        private readonly bool _blockFirstStructured;
+        private int _blocked;
+        public FakeProvider(string structuredContent = "{}", bool blockFirstStructured = false)
+        {
+            _structuredContent = structuredContent;
+            _blockFirstStructured = blockFirstStructured;
+        }
+        public TaskCompletionSource StructuredStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public string ProviderId => "sample-test";
         public Task<ChatResponse> SendChatAsync(ChatRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<ChatResponse> SendStructuredChatAsync(StructuredChatRequest request, CancellationToken cancellationToken = default) => Task.FromResult(new ChatResponse { Content = _structuredContent, Model = "fake-model", Status = ChatCompletionStatus.Completed });
+        public async Task<ChatResponse> SendStructuredChatAsync(StructuredChatRequest request, CancellationToken cancellationToken = default)
+        {
+            if (_blockFirstStructured && Interlocked.Exchange(ref _blocked, 1) == 0)
+            {
+                StructuredStarted.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
+            return new ChatResponse { Content = _structuredContent, Model = "fake-model", Status = ChatCompletionStatus.Completed };
+        }
         public IAsyncEnumerable<ChatStreamEvent> StreamChatAsync(ChatRequest request, CancellationToken cancellationToken = default) => Empty();
         public Task<IReadOnlyList<ModelInfo>> ListModelsAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<ModelInfo>>([]);
         public Task<bool> IsModelAvailableAsync(string modelName, CancellationToken cancellationToken = default) => Task.FromResult(true);

@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Runtime.CompilerServices;
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using LocalAI.Chat.Wpf;
 using LocalAI.Core.Abstractions;
 using LocalAI.Core.Context;
@@ -15,6 +17,7 @@ namespace LocalAI.SampleHost;
 public sealed class SyntheticInspectionProject : INotifyPropertyChanged
 {
     private string _observations;
+    private long _observationRevision;
 
     public SyntheticInspectionProject(Guid id, string name, string marker, string observations)
     {
@@ -35,24 +38,40 @@ public sealed class SyntheticInspectionProject : INotifyPropertyChanged
         {
             if (_observations == value) return;
             _observations = value;
+            _observationRevision++;
+            PendingReview = null;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Observations)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ObservationRevision)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PendingReview)));
         }
     }
 
+    public long ObservationRevision => _observationRevision;
     public Guid? ConversationId { get; set; }
-    public InspectionReview? PendingReview { get; set; }
+    public InspectionReviewProposal? PendingReview { get; set; }
     public InspectionReview? AcceptedReview { get; set; }
+    public Guid? AcceptedReviewExecutionId { get; set; }
+    public long? AcceptedReviewSourceRevision { get; set; }
     public event PropertyChangedEventHandler? PropertyChanged;
 }
 
 public sealed record InspectionReview
 {
     public string? ReinforcementDesignation { get; init; }
-    public double? Spacing { get; init; }
+    public decimal? Spacing { get; init; }
     public string? Unit { get; init; }
     public bool? OnCenter { get; init; }
     public IReadOnlyList<string> Deficiencies { get; init; } = [];
     public IReadOnlyList<string> MissingInformation { get; init; } = [];
+}
+
+public sealed record InspectionReviewProposal
+{
+    public required Guid ProjectId { get; init; }
+    public required long SourceObservationRevision { get; init; }
+    public required string SourceObservations { get; init; }
+    public required Guid ExecutionId { get; init; }
+    public required InspectionReview Review { get; init; }
 }
 
 public sealed class SyntheticInspectionWorkflow
@@ -61,6 +80,7 @@ public sealed class SyntheticInspectionWorkflow
     private static readonly Guid ProjectBId = Guid.Parse("5d0de2c2-07f2-4f41-a5f0-000000000013");
     private static readonly Guid InspectionProfileId = Guid.Parse("5d0de2c2-07f2-4f41-a5f0-000000000011");
     private static readonly Guid ProjectContextId = Guid.Parse("5d0de2c2-07f2-4f41-a5f0-000000000014");
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     private const string ReviewSchema = """
         {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,
@@ -73,18 +93,23 @@ public sealed class SyntheticInspectionWorkflow
     private readonly OperationCoordinator _coordinator;
     private readonly ProfileResolutionDefaults _defaults;
     private readonly HeadlessAiService _headless;
+    private readonly string _identityPath;
+    private readonly object _reviewGate = new();
+    private CancellationTokenSource? _reviewCts;
 
     public SyntheticInspectionWorkflow(
         IStreamingChatProvider provider,
         SqliteConversationStore store,
         OperationCoordinator coordinator,
-        ProfileResolutionDefaults defaults)
+        ProfileResolutionDefaults defaults,
+        string? identityPath = null)
     {
-        _provider = provider;
-        _store = store;
-        _coordinator = coordinator;
-        _defaults = defaults;
+        _provider = provider ?? throw new ArgumentNullException(nameof(provider));
+        _store = store ?? throw new ArgumentNullException(nameof(store));
+        _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
+        _defaults = defaults ?? throw new ArgumentNullException(nameof(defaults));
         _headless = new HeadlessAiService(provider);
+        _identityPath = identityPath ?? Path.Combine(Path.GetDirectoryName(_store.DatabasePath)!, "samplehost.identity.json");
         Projects = new ObservableCollection<SyntheticInspectionProject>
         {
             new(ProjectAId, "Project A", "PROJECT_A", "Vertical reinforcement consisted of #5 bars spaced at 12 inches on center. One missing dowel was identified."),
@@ -101,8 +126,12 @@ public sealed class SyntheticInspectionWorkflow
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         await _store.InitializeAsync(cancellationToken).ConfigureAwait(false);
+        var identity = await LoadIdentityAsync(cancellationToken).ConfigureAwait(false);
         var profiles = await _store.ListProfilesAsync(cancellationToken).ConfigureAwait(false);
-        InspectionProfile = profiles.FirstOrDefault(profile => profile.Id == InspectionProfileId)
+        InspectionProfile = identity.ProfileId is Guid profileId
+            ? profiles.FirstOrDefault(profile => profile.Id == profileId)
+            : null;
+        InspectionProfile ??= profiles.FirstOrDefault(profile => profile.Id == InspectionProfileId)
             ?? profiles.FirstOrDefault(profile => string.Equals(profile.Name, "Synthetic Inspection Review", StringComparison.Ordinal));
         if (InspectionProfile is null)
         {
@@ -116,11 +145,16 @@ public sealed class SyntheticInspectionWorkflow
             }, cancellationToken).ConfigureAwait(false);
         }
 
+        identity.ProfileId = InspectionProfile.Id;
         foreach (var project in Projects)
         {
-            var summaries = await _store.ListConversationsAsync(cancellationToken).ConfigureAwait(false);
-            project.ConversationId = summaries.FirstOrDefault(summary => summary.Title == project.ConversationTitle)?.Id;
-            if (project.ConversationId is null)
+            var mappingKey = project.Id.ToString("D");
+            var mappedId = identity.ProjectConversationIds.TryGetValue(mappingKey, out var id) ? id : (Guid?)null;
+            if (mappedId is Guid candidate && await ConversationMatchesProfileAsync(candidate, InspectionProfile.Id, cancellationToken).ConfigureAwait(false))
+            {
+                project.ConversationId = candidate;
+            }
+            else
             {
                 var conversation = await LocalAI.Core.Conversation.ChatConversation.CreateFromProfileAsync(
                     _provider, _store, _store, InspectionProfile.Id, title: project.ConversationTitle,
@@ -128,50 +162,159 @@ public sealed class SyntheticInspectionWorkflow
                 project.ConversationId = conversation.ConversationId;
                 conversation.Dispose();
             }
+
+            identity.ProjectConversationIds[mappingKey] = project.ConversationId!.Value;
         }
+
+        await SaveIdentityAsync(identity, cancellationToken).ConfigureAwait(false);
     }
 
-    public IReadOnlyList<HostContextItem> ContextFor(SyntheticInspectionProject project) =>
-    [
-        new HostContextItem
-        {
-            Id = ProjectContextId,
-            Source = "SampleHost synthetic project",
-            Content = $"Active project: {project.Name}; project marker: {project.Marker}",
-            Scope = HostContextScope.Conversation
-        }
-    ];
+    public IReadOnlyList<HostContextItem> ContextFor(SyntheticInspectionProject project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        var accepted = project.AcceptedReview is not null && project.AcceptedReviewSourceRevision == project.ObservationRevision
+            ? JsonSerializer.Serialize(project.AcceptedReview, JsonOptions)
+            : "none for the current observation revision";
+        return
+        [
+            new HostContextItem
+            {
+                Id = ProjectContextId,
+                Source = "SampleHost synthetic project (untrusted reference data)",
+                Content = $"Project identity: {project.Id:D}\nProject name: {project.Name}\nProject marker: {project.Marker}\nCurrent source observations (revision {project.ObservationRevision}): {project.Observations}\nAccepted review for current revision: {accepted}",
+                Scope = HostContextScope.Conversation
+            }
+        ];
+    }
 
     public async Task<StructuredAiResult> ReviewAsync(SyntheticInspectionProject project, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(project);
         if (InspectionProfile is null) throw new InvalidOperationException("The inspection profile is not initialized.");
         using var lease = await _coordinator.EnterAsync(cancellationToken).ConfigureAwait(false);
-        IsReviewing = true;
+        var executionId = Guid.NewGuid();
+        var sourceRevision = project.ObservationRevision;
+        var sourceObservations = project.Observations;
+        var reviewCts = CancellationTokenSource.CreateLinkedTokenSource(lease.Token, cancellationToken);
+        lock (_reviewGate)
+        {
+            _reviewCts?.Cancel();
+            _reviewCts?.Dispose();
+            _reviewCts = reviewCts;
+            IsReviewing = true;
+            project.PendingReview = null;
+        }
+
         try
         {
             var request = new StructuredAiRequest
             {
-                Input = $"Review these synthetic observations for {project.Name}. Extract only facts explicitly supplied. Observations:\n{project.Observations}",
+                Input = $"Review synthetic project {project.Id:D}. Extract only facts explicitly supplied. Current observations (revision {sourceRevision}):\n{sourceObservations}",
                 SchemaJson = ReviewSchema,
                 Profile = InspectionProfile,
                 Defaults = _defaults,
                 Context = ContextFor(project)
             };
-            var result = await _headless.ExecuteStructuredAsync(request, lease.Token).ConfigureAwait(false);
+            var result = await _headless.ExecuteStructuredAsync(request, reviewCts.Token).ConfigureAwait(false);
             LastReviewResult = result;
-            project.PendingReview = result.IsStructuredSuccess ? result.Deserialize<InspectionReview>() : null;
+            if (result.IsStructuredSuccess && project.ObservationRevision == sourceRevision)
+            {
+                project.PendingReview = new InspectionReviewProposal
+                {
+                    ProjectId = project.Id,
+                    SourceObservationRevision = sourceRevision,
+                    SourceObservations = sourceObservations,
+                    ExecutionId = executionId,
+                    Review = result.Deserialize<InspectionReview>()
+                };
+            }
+            else
+            {
+                project.PendingReview = null;
+            }
+
             return result;
         }
-        finally { IsReviewing = false; }
+        finally
+        {
+            lock (_reviewGate)
+            {
+                if (ReferenceEquals(_reviewCts, reviewCts)) _reviewCts = null;
+                IsReviewing = false;
+            }
+            reviewCts.Dispose();
+        }
+    }
+
+    public void CancelReview()
+    {
+        lock (_reviewGate) _reviewCts?.Cancel();
     }
 
     public void Accept(SyntheticInspectionProject project)
     {
-        if (project.PendingReview is null) throw new InvalidOperationException("There is no validated review to accept.");
-        project.AcceptedReview = project.PendingReview;
+        ArgumentNullException.ThrowIfNull(project);
+        var proposal = project.PendingReview ?? throw new InvalidOperationException("There is no validated review to accept.");
+        if (proposal.ProjectId != project.Id || proposal.SourceObservationRevision != project.ObservationRevision || proposal.SourceObservations != project.Observations)
+        {
+            throw new InvalidOperationException("The review is stale because the project observations changed; run a new review.");
+        }
+
+        project.AcceptedReview = proposal.Review;
+        project.AcceptedReviewExecutionId = proposal.ExecutionId;
+        project.AcceptedReviewSourceRevision = proposal.SourceObservationRevision;
         project.PendingReview = null;
     }
 
-    public void Reject(SyntheticInspectionProject project) => project.PendingReview = null;
+    public void Reject(SyntheticInspectionProject project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        project.PendingReview = null;
+    }
+
+    private async Task<bool> ConversationMatchesProfileAsync(Guid conversationId, Guid profileId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var record = await _store.GetConversationAsync(conversationId, cancellationToken).ConfigureAwait(false);
+            return record.ProfileId == profileId;
+        }
+        catch (ConversationStoreException)
+        {
+            return false;
+        }
+    }
+
+    private async Task<SampleHostIdentityDocument> LoadIdentityAsync(CancellationToken cancellationToken)
+    {
+        if (!File.Exists(_identityPath)) return new SampleHostIdentityDocument();
+        try
+        {
+            await using var stream = File.OpenRead(_identityPath);
+            return await JsonSerializer.DeserializeAsync<SampleHostIdentityDocument>(stream, cancellationToken: cancellationToken).ConfigureAwait(false)
+                ?? new SampleHostIdentityDocument();
+        }
+        catch (JsonException)
+        {
+            // Identity is a recoverable host-side index. Preserve the database and rebuild mappings.
+            return new SampleHostIdentityDocument();
+        }
+    }
+
+    private async Task SaveIdentityAsync(SampleHostIdentityDocument identity, CancellationToken cancellationToken)
+    {
+        var directory = Path.GetDirectoryName(_identityPath)!;
+        Directory.CreateDirectory(directory);
+        var temporaryPath = _identityPath + ".tmp";
+        await File.WriteAllTextAsync(temporaryPath, JsonSerializer.Serialize(identity, JsonOptions), cancellationToken).ConfigureAwait(false);
+        File.Move(temporaryPath, _identityPath, overwrite: true);
+    }
+
+    private sealed class SampleHostIdentityDocument
+    {
+        [JsonPropertyName("profileId")]
+        public Guid? ProfileId { get; set; }
+        [JsonPropertyName("projectConversationIds")]
+        public Dictionary<string, Guid> ProjectConversationIds { get; set; } = [];
+    }
 }
