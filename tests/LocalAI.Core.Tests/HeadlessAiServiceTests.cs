@@ -204,6 +204,7 @@ public sealed class HeadlessAiServiceTests
         Assert.Equal(HeadlessExecutionOutcome.Failed, result.Outcome);
         Assert.Equal("partial", result.Content);
         Assert.Equal(AiProviderErrorCategory.ProviderRejected, result.ErrorCategory);
+        Assert.Equal("stream cleanup failed", result.CleanupErrorMessage);
     }
 
     [Fact]

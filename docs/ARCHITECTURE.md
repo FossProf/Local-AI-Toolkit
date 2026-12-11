@@ -177,6 +177,14 @@ var result = await service.ExecuteAsync(new HeadlessAiRequest
 For streaming, consume `ExecuteStreamingAsync` and handle `HeadlessAiDelta` content/reasoning separately before processing the terminal `HeadlessAiCompleted`. The service has no persistence boundary; hosts decide whether outputs are retained, and transient injected context is not automatically stored.
 
 S10.1 captures the request synchronously in the public streaming wrapper, before the returned iterator is enumerated. The private iterator owns only the borrowed provider enumerator. A `finally` disposes that enumerator on natural completion, early consumer disposal, cancellation, provider failure, malformed termination, and consumer disposal after terminal publication; the provider itself is never disposed. Terminal publication occurs only after enumerator cleanup. Cleanup failure replaces a would-be success with a typed failure while retaining accumulated content/reasoning. A consumed stream emits exactly one terminal result; an abandoned stream cannot fabricate a terminal result after its consumer has stopped.
+
+## S11 structured headless execution
+
+`HeadlessAiService.ExecuteStructuredAsync` validates the supplied schema before provider admission, reuses the normal profile/context request snapshot, and calls optional provider-neutral `IStructuredChatProvider` implementations. It never persists, retries, repairs, extracts JSON from prose, creates providers, or disposes borrowed providers. Providers without the capability return `UnsupportedProvider` explicitly.
+
+The supported local dialect is a bounded subset of JSON Schema 2020-12: primitive/object/array types, primitive unions, properties, required, boolean `additionalProperties`, items, enum, const, and basic string/array size constraints. `$ref`, external retrieval, unsupported keywords, malformed schemas, schemas over 64 KiB, and responses over 1 MiB are rejected. Complete response text is preserved; JSON and schema validation run only after a Completed inference outcome, and typed deserialization is available only after validation succeeds. Schema validity does not establish factual or semantic correctness.
+
+Ollama maps the immutable schema element to its native `/api/chat` `format` property. Ordinary text requests retain their existing payload shape.
 ## S8.5 cancellation and inference context
 
 `ChatConversation` maintains separate display/evidence history and model inference history. User input is retained for audit and cancelled, failed, or incomplete turns retain available partial assistant evidence; only the system instruction and turns with a committed assistant outcome (`Completed`, plus legacy records without an outcome) enter subsequent inference requests. Cancelled exchanges are not replayed after a new send or persistent restoration. No historical records are deleted.

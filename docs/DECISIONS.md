@@ -209,3 +209,9 @@
 - **Decision:** Capture headless streaming requests in the public wrapper, own only the provider enumerator, and dispose it in a `finally` before publishing one terminal result. Cleanup failures downgrade success and preserve partial evidence; cancellation wins over late deltas. The borrowed provider remains caller-owned.
 - **Rationale:** Aligns headless streaming with the established conversation lifecycle without introducing provider ownership or persistence into Core.
 - **Impact:** Early-abandoned streams have cleanup guarantees but cannot publish a terminal result to a consumer that has stopped consuming. Structured output and semantic quality validation remain out of scope.
+
+## D-034 - S11 structured output boundary
+
+- **Decision:** Add an optional `IStructuredChatProvider` capability and keep structured execution in `HeadlessAiService`. Core validates a bounded local JSON Schema 2020-12 subset before inference; providers opt into native schema transport.
+- **Rationale:** This preserves ordinary text behavior and Core/provider boundaries while making inference completion, schema validity, raw evidence, and semantic quality distinct facts.
+- **Impact:** Structured requests are stateless and nonpersistent. No schema references, network retrieval, retries, repair, or arbitrary JSON extraction are allowed. Ollama owns only native serialization.

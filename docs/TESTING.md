@@ -251,6 +251,12 @@ User-confirmed desktop launch verification completed for both shells (KI-002 res
 - C input `What synthetic host marker is authorized for this request?` with request context `HOST_HEADLESS_ALPHA`; output identified `HOST_HEADLESS_ALPHA`; Completed; 124/16 tokens; provider total `12392.8308 ms`; wall `12425.4361 ms`; content-quality flag `True`.
 - Streaming input `Respond with exactly: HEADLESS_STREAM_OK` produced `HEADLESS_STREAM_OK`; Completed; 37/5 tokens; provider total `2623.4191 ms`; wall `2653.2556 ms`. Subsequent recovery input `Respond with exactly: HEADLESS_RECOVERY_OK` produced `HEADLESS_RECOVERY_OK`; Completed; 38/6 tokens; provider total `2831.2332 ms`; wall `2834.2544 ms`.
 - All live checks used synthetic data and qwen2.5:7b. Completion status is treated as infrastructure evidence; content-quality flags are reported separately. No model installation, benchmark rerun, Ollama shutdown, or structured-output claim was made.
+
+## S11 structured AI output
+
+- Focused deterministic tests pass **5/5** across Core and Ollama: valid response and typed deserialization, raw malformed/schema-invalid preservation, invalid schema pre-inference, unsupported-provider behavior, length-limited rejection, and native Ollama `format` serialization. An existing lifecycle regression also asserts cleanup-failure evidence preservation.
+- Restore passed; sequential Debug/Release solution builds passed with 0 errors. Full deterministic Release suite passed **250/250**: Core 66, Ollama 84, Benchmarks 15, Storage 47, WPF 38. Six opt-in live tests were skipped in that suite.
+- Opt-in qwen2.5:7b structured A/B/C completed with Completed/Valid/deserialization success. A output `{"marker": "STRUCTURED_OK"}` (45/9 tokens; provider 38899.7672 ms; wall 39236.3799 ms). B output `{\"barSize\":\"#5\",\"spacing\":12,\"unit\":\"inches\",\"onCenter\":true}` (69/34; provider 16521.6492 ms; wall 16527.4242 ms). C output included `spacing: null` (73/31; provider 13697.1512 ms; wall 13707.9795 ms); model-filled omitted `unit` and `onCenter` are semantic-quality limitations, not validation failures.
 # S8.6 verification
 
 - Restore: PASS.

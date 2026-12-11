@@ -1,7 +1,7 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S10.1 - Headless execution lifecycle integrity
+- **Slice:** S11 - Structured AI output
 - **Status:** Implemented (pending external review; no self-approval)
 
 ## S0/S0.1/S1/S2 status
@@ -85,11 +85,18 @@
 - S7.2 desktop verification: both Release hosts opened and closed cleanly; Standalone restored a persisted conversation and displayed saved profile provenance. A synthetic qwen2.5:7b inspection request completed in 00:02:54.7456812 with 413 total tokens under the revised 600-second deadline. Multi-profile switching and unavailable-runtime GUI checks remain unverified.
 
 ## Next slice
-- S11 - Structured output (not started)
+- S11 - Structured output: implemented, pending external review.
+
+## S11 structured AI output
+
+- Added `IStructuredChatProvider`, `StructuredAiRequest`, and `StructuredAiResult` on the provider/UI/storage-independent Core surface. Structured execution is stateless, nonpersistent, preserves raw output, separates inference completion from validation success, and supports typed deserialization only after validation.
+- JSON Schema 2020-12 is supported locally for primitive/object/array types, properties, required, boolean `additionalProperties`, items, enum/const, and basic size constraints. `$ref`, external retrieval, unsupported keywords, malformed schemas, and oversized schema/response payloads are rejected explicitly.
+- Ollama uses its native `format` schema field; ordinary text requests remain unchanged. Focused S11 tests pass 5/5; an existing lifecycle regression now also asserts cleanup-failure evidence. Restore, sequential Debug/Release builds, and the full deterministic Release suite pass 250/250 (Core 66, Ollama 84, Benchmarks 15, Storage 47, WPF 38).
+- Opt-in qwen2.5:7b structured A/B/C completed. A returned `{"marker":"STRUCTURED_OK"}` (45/9 tokens; provider 38899.7672 ms; wall 39236.3799 ms). B returned `#5`, `12`, `inches`, `true` (69/34; provider 16521.6492 ms; wall 16527.4242 ms). C returned valid JSON with `spacing: null` (73/31; provider 13697.1512 ms; wall 13707.9795 ms); omitted `unit` and `onCenter` were model-filled and are recorded as semantic-quality limitations.
 
 ## Blockers / pending
 - KI-001: .NET 10 SDK not installed system-wide; local .dotnet/ SDK workaround used (gitignored).
 - KI-003: cold unload verification via `/api/ps` can report `unverified` when the model remains listed (evidence limitation).
 - KI-004: streaming reasoning live path not exercised by baseline `qwen2.5:7b`; covered deterministically.
 - No S7.1 build-environment blocker remains. The Windows SDK metadata issue was reproduced and approved elevated execution was used; no permissions or SDK targets were changed. Profile management UI and live reasoning remain outside this slice.
-- S10.1 is implemented and pending external review; do not start S11.
+- S10.1 is externally accepted; S11 is implemented and pending external review; do not start S12.

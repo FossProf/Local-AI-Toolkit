@@ -17,7 +17,7 @@ Status legend: **[C]** current slice scope / implemented foundation, **[F]** fut
   - Injected payload is transient and never persisted as context; derived assistant information may be persisted and replayed. Context removal is not information erasure, and project isolation requires separate conversations.
   - Reject invalid or over-budget rendered context before persistence/inference; no silent truncation or prompt-injection immunity is claimed.
 - **FR-09 [C/S10]** Support headless programmatic AI access through `LocalAI.Core.Headless`, with immutable stateless requests, profile/instruction resolution, scoped context, non-streaming and streaming execution, cancellation, typed outcomes, reasoning, usage, and timing. Streaming must dispose borrowed provider enumerators on every execution path before terminal publication, without disposing the borrowed provider. No implicit history or persistence.
-- **FR-10 [F/S11]** Support structured output.
+- **FR-10 [C/S11]** Support stateless structured headless execution with explicit JSON Schema validation, raw response preservation, typed deserialization after validation, separate inference/validation outcomes, and explicit unsupported-provider behavior. Core remains provider-independent; Ollama may use native schema formatting.
 - **FR-11 [F/S13-16]** Support agent tools with permission enforcement and approval flow.
 - **FR-12 [F/S17]** Support audit logging.
 - **FR-13 [F/S18]** Support attachments.

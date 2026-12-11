@@ -13,12 +13,12 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S10.1 - Headless execution lifecycle integrity.**
+- **S11 - Structured AI output.**
 - **Status:** Implemented; **pending external review** (no self-approval).
-- Scope: provider/UI/storage-independent stateless execution over borrowed Core provider contracts, with profile/context composition, streaming/non-streaming results, typed outcomes, cancellation, and guaranteed stream-enumerator cleanup. No S11 work.
+- Scope: provider/UI/storage-independent structured headless execution over borrowed Core provider contracts, explicit bounded JSON Schema validation, raw/validated results, typed deserialization, separate inference/validation outcomes, and native Ollama schema formatting. No S12 work.
 
 ## Immediate objectives
-1. External review of S10.1; do not start S11.
+1. External review of S11; do not start S12.
 2. Keep `LocalAI.Core` provider/UI/storage-independent; Storage may reference Core only.
 3. Preserve non-streaming `IChatProvider`/benchmark behavior and prior live baseline evidence.
 
@@ -124,7 +124,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 
 # S9 - Host context injection
 
-S0-S9.1 are externally accepted. S10 is implemented and pending external review; do not start S11. Final S8 user acceptance was 9/9 passed with no additional observations; the deterministic S8 baseline was 220 tests. Deferred UI enhancements and residual application-management hardening remain documented and unchanged.
+S0-S10.1 are externally accepted. S11 is implemented and pending external review; do not start S12. Final S8 user acceptance was 9/9 passed with no additional observations; the deterministic S8 baseline was 220 tests. Deferred UI enhancements and residual application-management hardening remain documented and unchanged.
 
 Core now exposes `LocalAI.Core.Context.HostContextItem`, `HostContextScope`, `ContextBudget`, and immutable `HostContextSnapshot`. `ChatConversation` supports explicit conversation context replacement/removal/clear and optional request-scoped context on `SendAsync`/`StreamAsync`; `ChatViewModel` exposes coordinated async replacement/removal. SampleHost demonstrates synthetic `HOST_ALPHA` and `HOST_BETA` replacement.
 
@@ -150,6 +150,6 @@ S10 is implemented and pending external review. `LocalAI.Core.Headless.HeadlessA
 
 S10.1 is implemented and pending external review. The public streaming wrapper captures the immutable request before enumeration. The private iterator disposes only the provider enumerator in a `finally`, including early abandonment, cancellation, provider failure, malformed EOF, natural completion, and consumer disposal after terminal delivery. Cleanup completes before terminal publication; cleanup failure downgrades a would-be success while retaining partial content/reasoning. Cancellation is checked before accepting deltas or terminal success, and the borrowed provider is never disposed.
 
-Focused lifecycle tests pass 12/12; the full deterministic Release suite passes 245/245 (Core 62, Ollama 83, Benchmarks 15, Storage 47, WPF 38). Corrected qwen2.5:7b live A/B/C, streaming, and recovery results are recorded in `docs/TESTING.md`; extraction quality passed and is reported separately from completion status. No S11 work started.
+Focused lifecycle tests pass 12/12; S10.1 is externally accepted. Its qwen2.5:7b evidence remains in `docs/TESTING.md`.
 
-Restore, Debug/Release builds, and deterministic Release tests passed: **239/239** (Core 56, Ollama 83, Benchmarks 15, Storage 47, WPF 38). Opt-in qwen2.5:7b headless live checks A/B/C completed; exact inputs, outputs, metrics, and limitations are recorded in `docs/TESTING.md`. No structured-output validation or S11 work started.
+S11 restore, sequential Debug/Release builds, and deterministic Release tests pass 250/250. Structured qwen2.5:7b A/B/C evidence, including the C semantic-quality limitation, is recorded in `docs/TESTING.md`. S11 is pending external review; do not start S12.

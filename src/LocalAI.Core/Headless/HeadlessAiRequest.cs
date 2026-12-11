@@ -35,6 +35,8 @@ public sealed record HeadlessAiResult
     public TimingMetrics? Timing { get; init; }
     public AiProviderErrorCategory? ErrorCategory { get; init; }
     public string? ErrorMessage { get; init; }
+    public string? PrimaryErrorMessage { get; init; }
+    public string? CleanupErrorMessage { get; init; }
     public bool IsSuccess => Outcome == HeadlessExecutionOutcome.Completed;
 }
 

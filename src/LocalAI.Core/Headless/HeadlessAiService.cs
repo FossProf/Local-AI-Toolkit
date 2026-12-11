@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Json;
 using LocalAI.Core.Abstractions;
 using LocalAI.Core.Context;
 using LocalAI.Core.Models;
@@ -15,6 +16,86 @@ public sealed class HeadlessAiService
     {
         _provider = provider ?? throw new ArgumentNullException(nameof(provider));
     }
+
+    public async Task<StructuredAiResult> ExecuteStructuredAsync(StructuredAiRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        JsonDocument? schema = null;
+        try
+        {
+            schema = StructuredSchema.ParseAndValidate(request.SchemaJson, request.MaxSchemaCharacters);
+            var snapshot = CreateSnapshot(new HeadlessAiRequest
+            {
+                Input = request.Input, Profile = request.Profile, Overrides = request.Overrides,
+                Defaults = request.Defaults, Context = request.Context, ContextBudget = request.ContextBudget
+            });
+            if (_provider is not IStructuredChatProvider structuredProvider)
+                return StructuredFailure(string.Empty, snapshot.Request.Model, HeadlessExecutionOutcome.Failed, StructuredValidationOutcome.UnsupportedProvider, "The configured provider does not support native structured output.");
+
+            ChatResponse response;
+            try
+            {
+                response = await structuredProvider.SendStructuredChatAsync(new StructuredChatRequest { Chat = snapshot.Request, Schema = schema.RootElement.Clone() }, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is AiProviderException or OperationCanceledException or ObjectDisposedException)
+            {
+                return StructuredFailure(string.Empty, snapshot.Request.Model, OutcomeForFailure(ex), StructuredValidationOutcome.NotAttempted, ex.Message, ErrorFor(ex));
+            }
+
+            if (response.Status != ChatCompletionStatus.Completed)
+                return StructuredFailure(response.Content, response.Model, OutcomeFor(response.Status), StructuredValidationOutcome.NotAttempted, "Structured validation was not attempted because inference did not complete.", null, response);
+            if (response.Content.Length > request.MaxResponseCharacters)
+                return StructuredFailure(response.Content, response.Model, HeadlessExecutionOutcome.LengthLimited, StructuredValidationOutcome.ResourceLimit, "Response exceeds the configured character limit.", null, response);
+            JsonDocument result;
+            try { result = JsonDocument.Parse(response.Content); }
+            catch (JsonException ex) { return StructuredFailure(response.Content, response.Model, HeadlessExecutionOutcome.Completed, StructuredValidationOutcome.MalformedJson, "The completed response is not valid JSON.", null, response, [ex.Message]); }
+            using (result)
+            {
+                var diagnostics = StructuredSchema.Validate(result.RootElement, schema.RootElement);
+                if (diagnostics.Count > 0) return StructuredFailure(response.Content, response.Model, HeadlessExecutionOutcome.Completed, StructuredValidationOutcome.SchemaViolation, "The completed JSON does not satisfy the supplied schema.", null, response, diagnostics);
+                using var validatedDocument = JsonDocument.Parse(response.Content);
+                return BaseResult(response) with { ValidationOutcome = StructuredValidationOutcome.Valid, ValidatedJson = validatedDocument.RootElement.Clone() };
+            }
+        }
+        catch (StructuredSchemaException ex)
+        {
+            return StructuredFailure(string.Empty, null, HeadlessExecutionOutcome.Failed, ex.Outcome, ex.Message);
+        }
+        catch (ArgumentException ex)
+        {
+            return StructuredFailure(string.Empty, null, HeadlessExecutionOutcome.Failed, StructuredValidationOutcome.InvalidRequest, ex.Message);
+        }
+        finally { schema?.Dispose(); }
+    }
+
+    private static StructuredAiResult BaseResult(ChatResponse response) => new()
+    {
+        RawResponse = response.Content, ReasoningContent = response.ReasoningContent, Model = response.Model,
+        InferenceOutcome = OutcomeFor(response.Status), CompletionStatus = response.Status, Usage = response.Usage, Timing = response.Timing
+    };
+
+    private static StructuredAiResult StructuredFailure(string raw, string? model, HeadlessExecutionOutcome outcome, StructuredValidationOutcome validation, string message, AiProviderErrorCategory? category = null, ChatResponse? response = null, IReadOnlyList<string>? diagnostics = null) => new()
+    {
+        RawResponse = raw, Model = model ?? response?.Model, ReasoningContent = response?.ReasoningContent,
+        InferenceOutcome = outcome, CompletionStatus = response?.Status, ValidationOutcome = validation,
+        ErrorMessage = message, ErrorCategory = category, Usage = response?.Usage, Timing = response?.Timing,
+        Diagnostics = diagnostics ?? [message]
+    };
+
+    private static HeadlessExecutionOutcome OutcomeForFailure(Exception ex) => ex switch
+    {
+        AiProviderException { Category: AiProviderErrorCategory.Cancelled } or OperationCanceledException => HeadlessExecutionOutcome.Cancelled,
+        AiProviderException { Category: AiProviderErrorCategory.Timeout } => HeadlessExecutionOutcome.TimedOut,
+        _ => HeadlessExecutionOutcome.Failed
+    };
+
+    private static AiProviderErrorCategory? ErrorFor(Exception ex) => ex switch
+    {
+        AiProviderException provider => provider.Category,
+        OperationCanceledException => AiProviderErrorCategory.Cancelled,
+        ObjectDisposedException => AiProviderErrorCategory.Disposed,
+        _ => AiProviderErrorCategory.ProviderRejected
+    };
 
     public async Task<HeadlessAiResult> ExecuteAsync(HeadlessAiRequest request, CancellationToken cancellationToken = default)
     {
@@ -148,7 +229,7 @@ public sealed class HeadlessAiService
 
         if (cleanupFailure is not null)
         {
-            terminal = FromFailure(cleanupFailure, snapshot.Request.Model, content.ToString(), reasoning.ToString());
+            terminal = FromFailure(cleanupFailure, snapshot.Request.Model, content.ToString(), reasoning.ToString(), failure?.Message, cleanupFailure.Message);
         }
         else if (failure is not null)
         {
@@ -239,7 +320,7 @@ public sealed class HeadlessAiService
         Timing = completed.Timing
     };
 
-    private static HeadlessAiResult FromFailure(Exception exception, string? model, string content = "", string reasoning = "")
+    private static HeadlessAiResult FromFailure(Exception exception, string? model, string content = "", string reasoning = "", string? primaryErrorMessage = null, string? cleanupErrorMessage = null)
     {
         var category = exception switch
         {
@@ -262,7 +343,9 @@ public sealed class HeadlessAiService
             Outcome = outcome,
             CompletionStatus = ChatCompletionStatus.Failed,
             ErrorCategory = category,
-            ErrorMessage = exception.Message
+            ErrorMessage = exception.Message,
+            PrimaryErrorMessage = primaryErrorMessage,
+            CleanupErrorMessage = cleanupErrorMessage
         };
     }
 

@@ -120,4 +120,10 @@
 - **Observed:** 2026-12-10 (S10)
 - **Severity:** Scope limitation
 - **Description:** Headless execution returns provider text, separate reasoning, completion outcome, usage, timing, and typed failure data. It does not validate schemas or guarantee factual/semantic quality.
-- **Status:** Documented and intentional; structured output is deferred to S11. S10.1 live extraction quality passed for the authorized synthetic input, but this does not establish general factual or semantic quality.
+- **Status:** Historical S10 limitation addressed by S11 structured validation. S10.1 live extraction quality passed for the authorized synthetic input, but this does not establish general factual or semantic quality.
+
+## KI-021 - S11 structured dialect and semantic limits
+
+- **Observed:** S11 implementation.
+- **Description:** Structured execution validates complete JSON against a bounded local JSON Schema 2020-12 subset. `$ref`, external retrieval, unsupported keywords, and oversized payloads are rejected. Schema validity does not establish factual or semantic correctness.
+- **Status:** Documented; pending external review.

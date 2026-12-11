@@ -10,6 +10,52 @@ public class OllamaLiveSmokeTests
 {
     [SkippableFact]
     [Trait("Category", "Live")]
+    public async Task LiveStructuredExecution_WhenOptedIn()
+    {
+        Skip.IfNot(Environment.GetEnvironmentVariable("LOCALAI_RUN_LIVE_TESTS") == "1",
+            "Set LOCALAI_RUN_LIVE_TESTS=1 and run with --filter FullyQualifiedName~LiveStructuredExecution.");
+
+        using var provider = new OllamaChatProvider(new OllamaOptions { DefaultModel = "qwen2.5:7b" });
+        var service = new HeadlessAiService(provider);
+        var defaults = new LocalAI.Core.Profiles.ProfileResolutionDefaults
+        {
+            Model = "qwen2.5:7b",
+            Options = new ChatRequestOptions { Temperature = 0.1, ContextWindow = 4096, MaxOutputTokens = 128, KeepAlive = TimeSpan.FromMinutes(15) }
+        };
+        const string markerSchema = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"marker\":{\"type\":\"string\"}},\"required\":[\"marker\"],\"additionalProperties\":false}";
+        const string extractionSchema = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"barSize\":{\"type\":\"string\"},\"spacing\":{\"type\":\"number\"},\"unit\":{\"type\":\"string\"},\"onCenter\":{\"type\":\"boolean\"}},\"required\":[\"barSize\",\"spacing\",\"unit\",\"onCenter\"],\"additionalProperties\":false}";
+        const string nullableSchema = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"barSize\":{\"type\":\"string\"},\"spacing\":{\"type\":[\"number\",\"null\"]},\"unit\":{\"type\":\"string\"},\"onCenter\":{\"type\":\"boolean\"}},\"required\":[\"barSize\",\"spacing\",\"unit\",\"onCenter\"],\"additionalProperties\":false}";
+        var requests = new[]
+        {
+            ("A", "Respond with exactly one JSON object with marker STRUCTURED_OK and no other properties.", markerSchema),
+            ("B", "Extract the supplied facts as JSON. Vertical reinforcement consisted of #5 bars spaced at 12 inches on center. Use barSize, spacing, unit, and onCenter. Do not invent facts.", extractionSchema),
+            ("C", "Extract the supplied facts as JSON. Vertical reinforcement consisted of #5 bars. Spacing was not observed. Use null for spacing; do not invent it. Use barSize, spacing, unit, and onCenter only.", nullableSchema)
+        };
+
+        foreach (var (label, input, schema) in requests)
+        {
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            var result = await service.ExecuteStructuredAsync(new StructuredAiRequest { Input = input, SchemaJson = schema, Defaults = defaults });
+            stopwatch.Stop();
+            Console.WriteLine($"STRUCTURED_CASE={label}");
+            Console.WriteLine($"STRUCTURED_INPUT={input}");
+            Console.WriteLine($"STRUCTURED_SCHEMA={schema}");
+            Console.WriteLine($"STRUCTURED_OUTPUT={result.RawResponse}");
+            Console.WriteLine($"STRUCTURED_INFERENCE={result.InferenceOutcome}");
+            Console.WriteLine($"STRUCTURED_VALIDATION={result.ValidationOutcome}");
+            Console.WriteLine($"STRUCTURED_DESERIALIZATION={result.IsStructuredSuccess}");
+            Console.WriteLine($"STRUCTURED_MODEL={result.Model}");
+            Console.WriteLine($"STRUCTURED_PROMPT_TOKENS={result.Usage?.PromptTokenCount}");
+            Console.WriteLine($"STRUCTURED_COMPLETION_TOKENS={result.Usage?.CompletionTokenCount}");
+            Console.WriteLine($"STRUCTURED_PROVIDER_MS={result.Timing?.TotalDuration?.TotalMilliseconds}");
+            Console.WriteLine($"STRUCTURED_WALL_MS={stopwatch.Elapsed.TotalMilliseconds}");
+            Assert.Equal(HeadlessExecutionOutcome.Completed, result.InferenceOutcome);
+            Assert.Equal(StructuredValidationOutcome.Valid, result.ValidationOutcome);
+        }
+    }
+
+    [SkippableFact]
+    [Trait("Category", "Live")]
     public async Task LiveHeadlessExecution_WhenOptedIn()
     {
         Skip.IfNot(Environment.GetEnvironmentVariable("LOCALAI_RUN_LIVE_TESTS") == "1",

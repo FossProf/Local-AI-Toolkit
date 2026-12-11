@@ -11,7 +11,7 @@ using LocalAI.Core.Models;
 
 namespace LocalAI.Providers.Ollama;
 
-public sealed class OllamaChatProvider : IStreamingChatProvider
+public sealed class OllamaChatProvider : IStreamingChatProvider, IStructuredChatProvider
 {
     private readonly HttpClient _httpClient;
     private readonly OllamaOptions _options;
@@ -89,13 +89,22 @@ public sealed class OllamaChatProvider : IStreamingChatProvider
     private bool IsDisposed => Volatile.Read(ref _disposed) == 1;
 
     public async Task<ChatResponse> SendChatAsync(ChatRequest request, CancellationToken cancellationToken = default)
+        => await SendChatCoreAsync(request, format: null, cancellationToken).ConfigureAwait(false);
+
+    public async Task<ChatResponse> SendStructuredChatAsync(StructuredChatRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return await SendChatCoreAsync(request.Chat, request.Schema.Clone(), cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<ChatResponse> SendChatCoreAsync(ChatRequest request, JsonElement? format, CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(request);
         ValidateRequest(request);
 
         var model = ResolveModel(request.Model);
-        var payload = BuildChatPayload(request, model, stream: false);
+        var payload = BuildChatPayload(request, model, stream: false, format);
         var correlationId = Guid.NewGuid().ToString("N");
         const string operation = "chat";
         var sw = Stopwatch.StartNew();
@@ -1045,7 +1054,7 @@ public sealed class OllamaChatProvider : IStreamingChatProvider
         return model.Trim();
     }
 
-    private Dictionary<string, object?> BuildChatPayload(ChatRequest request, string model, bool stream)
+    private Dictionary<string, object?> BuildChatPayload(ChatRequest request, string model, bool stream, JsonElement? format = null)
     {
         var options = request.Options;
         var temperature = options?.Temperature ?? _options.Defaults.Temperature ?? ChatRequestOptions.Default.Temperature;
@@ -1070,6 +1079,11 @@ public sealed class OllamaChatProvider : IStreamingChatProvider
             },
             ["keep_alive"] = FormatKeepAlive(keepAlive)
         };
+
+        if (format is { } schema)
+        {
+            payload["format"] = schema;
+        }
 
         return payload;
     }

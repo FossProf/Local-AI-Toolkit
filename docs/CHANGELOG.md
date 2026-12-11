@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added (S11 - Structured AI output; pending external review)
+- Added provider-independent structured headless contracts and execution with bounded JSON Schema validation, raw/validated results, typed deserialization, diagnostics, metrics, cancellation, and separate inference/validation outcomes.
+- Added explicit unsupported-provider behavior and native Ollama `format` schema serialization without changing ordinary text requests. No references, network retrieval, repair, extraction, retries, or persistence are introduced.
+- Added deterministic Core and Ollama capability tests.
+- Retained primary and cleanup failure evidence on headless stream terminal results without changing borrowed-provider ownership.
+
 ### Fixed (S10.1 - Headless execution lifecycle integrity; pending external review)
 - Captured streaming request snapshots at public API invocation and guaranteed borrowed provider-enumerator disposal through natural completion, early abandonment, cancellation, provider failure, malformed EOF, and post-terminal consumer disposal.
 - Delayed terminal publication until cleanup completed; cleanup failures now replace would-be success with typed failure while preserving accumulated content/reasoning. Late fragments after cancellation are rejected and subsequent execution remains available.
