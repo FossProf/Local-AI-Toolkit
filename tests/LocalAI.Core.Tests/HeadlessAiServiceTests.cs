@@ -208,6 +208,24 @@ public sealed class HeadlessAiServiceTests
     }
 
     [Fact]
+    public async Task AbandonedStreamCleanupFailureRemainsVisibleToCaller()
+    {
+        using var provider = new TrackedStreamingProvider
+        {
+            ThrowOnDispose = true,
+            Streams = [[new ChatStreamDelta { Content = "partial" }]]
+        };
+        var service = new HeadlessAiService(provider);
+        await using (var stream = service.ExecuteStreamingAsync(new HeadlessAiRequest { Input = "abandon" }).GetAsyncEnumerator())
+        {
+            Assert.True(await stream.MoveNextAsync());
+        }
+
+        Assert.Equal("stream cleanup failed", service.LastStreamCleanupFailure?.Message);
+        Assert.False(provider.ProviderDisposed);
+    }
+
+    [Fact]
     public async Task CancellationRejectsLateProviderFragmentsAndAllowsSubsequentExecution()
     {
         using var provider = new TrackedStreamingProvider

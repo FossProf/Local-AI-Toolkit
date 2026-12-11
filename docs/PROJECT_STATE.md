@@ -1,7 +1,7 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S11 - Structured AI output
+- **Slice:** S11.1 - Structured validation integrity
 - **Status:** Implemented (pending external review; no self-approval)
 
 ## S0/S0.1/S1/S2 status
@@ -87,6 +87,12 @@
 ## Next slice
 - S11 - Structured output: implemented, pending external review.
 
+## S11.1 structured validation integrity
+
+- S11.1 extends the accepted structured execution path with recursive schema preflight and enforcement for the restricted documented 2020-12 subset. Bounds, enum/const semantic equality, duplicate properties, Unicode lengths, decimal-range numeric semantics, depth and diagnostic limits are deterministic; unsupported schema features are rejected before provider execution.
+- Completed inference remains `Completed` when a fully received response exceeds the post-receipt validation limit; raw output and metrics are preserved while validation reports `ResourceLimit`. Stream abandonment cleanup failures remain observable and borrowed providers remain caller-owned.
+- S11.1 is implemented and pending external review; do not start S12.
+
 ## S11 structured AI output
 
 - Added `IStructuredChatProvider`, `StructuredAiRequest`, and `StructuredAiResult` on the provider/UI/storage-independent Core surface. Structured execution is stateless, nonpersistent, preserves raw output, separates inference completion from validation success, and supports typed deserialization only after validation.
@@ -99,4 +105,4 @@
 - KI-003: cold unload verification via `/api/ps` can report `unverified` when the model remains listed (evidence limitation).
 - KI-004: streaming reasoning live path not exercised by baseline `qwen2.5:7b`; covered deterministically.
 - No S7.1 build-environment blocker remains. The Windows SDK metadata issue was reproduced and approved elevated execution was used; no permissions or SDK targets were changed. Profile management UI and live reasoning remain outside this slice.
-- S10.1 is externally accepted; S11 is implemented and pending external review; do not start S12.
+- S10.1 is externally accepted; S11 is conditionally accepted and S11.1 is implemented and pending external review; do not start S12.

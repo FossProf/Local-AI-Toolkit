@@ -24,12 +24,12 @@ public class OllamaLiveSmokeTests
         };
         const string markerSchema = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"marker\":{\"type\":\"string\"}},\"required\":[\"marker\"],\"additionalProperties\":false}";
         const string extractionSchema = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"barSize\":{\"type\":\"string\"},\"spacing\":{\"type\":\"number\"},\"unit\":{\"type\":\"string\"},\"onCenter\":{\"type\":\"boolean\"}},\"required\":[\"barSize\",\"spacing\",\"unit\",\"onCenter\"],\"additionalProperties\":false}";
-        const string nullableSchema = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"barSize\":{\"type\":\"string\"},\"spacing\":{\"type\":[\"number\",\"null\"]},\"unit\":{\"type\":\"string\"},\"onCenter\":{\"type\":\"boolean\"}},\"required\":[\"barSize\",\"spacing\",\"unit\",\"onCenter\"],\"additionalProperties\":false}";
+        const string nullableSchema = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"barSize\":{\"type\":\"string\"},\"spacing\":{\"type\":[\"number\",\"null\"]},\"unit\":{\"type\":[\"string\",\"null\"]},\"onCenter\":{\"type\":[\"boolean\",\"null\"]}},\"required\":[\"barSize\",\"spacing\",\"unit\",\"onCenter\"],\"additionalProperties\":false}";
         var requests = new[]
         {
             ("A", "Respond with exactly one JSON object with marker STRUCTURED_OK and no other properties.", markerSchema),
             ("B", "Extract the supplied facts as JSON. Vertical reinforcement consisted of #5 bars spaced at 12 inches on center. Use barSize, spacing, unit, and onCenter. Do not invent facts.", extractionSchema),
-            ("C", "Extract the supplied facts as JSON. Vertical reinforcement consisted of #5 bars. Spacing was not observed. Use null for spacing; do not invent it. Use barSize, spacing, unit, and onCenter only.", nullableSchema)
+            ("C", "Extract only explicitly supplied facts as JSON. Use null for every fact not supplied. Do not infer or assume missing values. Vertical reinforcement consisted of #5 bars. Spacing, unit, and onCenter were not observed. Use barSize, spacing, unit, and onCenter only.", nullableSchema)
         };
 
         foreach (var (label, input, schema) in requests)
@@ -49,6 +49,14 @@ public class OllamaLiveSmokeTests
             Console.WriteLine($"STRUCTURED_COMPLETION_TOKENS={result.Usage?.CompletionTokenCount}");
             Console.WriteLine($"STRUCTURED_PROVIDER_MS={result.Timing?.TotalDuration?.TotalMilliseconds}");
             Console.WriteLine($"STRUCTURED_WALL_MS={stopwatch.Elapsed.TotalMilliseconds}");
+            if (label == "C" && result.ValidatedJson is { } missing)
+            {
+                var quality = missing.GetProperty("barSize").GetString() == "#5"
+                    && missing.GetProperty("spacing").ValueKind == System.Text.Json.JsonValueKind.Null
+                    && missing.GetProperty("unit").ValueKind == System.Text.Json.JsonValueKind.Null
+                    && missing.GetProperty("onCenter").ValueKind == System.Text.Json.JsonValueKind.Null;
+                Console.WriteLine($"STRUCTURED_SEMANTIC_QUALITY={quality}");
+            }
             Assert.Equal(HeadlessExecutionOutcome.Completed, result.InferenceOutcome);
             Assert.Equal(StructuredValidationOutcome.Valid, result.ValidationOutcome);
         }

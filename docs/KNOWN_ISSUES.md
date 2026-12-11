@@ -127,3 +127,10 @@
 - **Observed:** S11 implementation.
 - **Description:** Structured execution validates complete JSON against a bounded local JSON Schema 2020-12 subset. `$ref`, external retrieval, unsupported keywords, and oversized payloads are rejected. Schema validity does not establish factual or semantic correctness.
 - **Status:** Documented; pending external review.
+
+## KI-022 - S11.1 restricted structured validation
+
+- **Observed:** S11.1 implementation.
+- **Severity:** Scope limitation
+- **Description:** Structured validation intentionally supports only the documented primitive/object/array subset. Numeric values are bounded by `decimal`; validation limits apply after complete provider receipt and do not replace provider transport limits. Schema validity does not establish factual or semantic correctness.
+- **Status:** Documented; pending external review.

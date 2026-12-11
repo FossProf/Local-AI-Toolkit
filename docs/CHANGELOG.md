@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed (S11.1 - Structured validation integrity; pending external review)
+- Enforced the documented restricted schema subset recursively, including size and numeric bounds, unique metadata arrays, duplicate schema/response properties, semantic enum/const comparison, Unicode lengths, decimal-range numeric semantics, validation depth, and diagnostic limits.
+- Preserved Completed inference status independently from post-receipt validation resource limits and exposed abandoned stream cleanup failures without disposing borrowed providers.
+- Added focused malformed-schema, semantic-equality, resource-outcome, and abandonment-cleanup regressions; corrected the live missing-information fixture to permit and request null for every omitted field.
+
 ### Added (S11 - Structured AI output; pending external review)
 - Added provider-independent structured headless contracts and execution with bounded JSON Schema validation, raw/validated results, typed deserialization, diagnostics, metrics, cancellation, and separate inference/validation outcomes.
 - Added explicit unsupported-provider behavior and native Ollama `format` schema serialization without changing ordinary text requests. No references, network retrieval, repair, extraction, retries, or persistence are introduced.

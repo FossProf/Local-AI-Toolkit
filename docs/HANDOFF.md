@@ -152,4 +152,4 @@ S10.1 is implemented and pending external review. The public streaming wrapper c
 
 Focused lifecycle tests pass 12/12; S10.1 is externally accepted. Its qwen2.5:7b evidence remains in `docs/TESTING.md`.
 
-S11 restore, sequential Debug/Release builds, and deterministic Release tests pass 250/250. Structured qwen2.5:7b A/B/C evidence, including the C semantic-quality limitation, is recorded in `docs/TESTING.md`. S11 is pending external review; do not start S12.
+S11 restore, sequential Debug/Release builds, and deterministic Release tests passed 250/250. S11.1 is the current authorized slice: enforce the restricted schema subset recursively, preserve semantic JSON equality and independent inference/validation outcomes, expose abandonment cleanup failures, update the nullable missing-information live fixture, and verify the complete matrix. S11.1 is pending external review; do not start S12.

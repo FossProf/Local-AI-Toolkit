@@ -215,3 +215,10 @@
 - **Decision:** Add an optional `IStructuredChatProvider` capability and keep structured execution in `HeadlessAiService`. Core validates a bounded local JSON Schema 2020-12 subset before inference; providers opt into native schema transport.
 - **Rationale:** This preserves ordinary text behavior and Core/provider boundaries while making inference completion, schema validity, raw evidence, and semantic quality distinct facts.
 - **Impact:** Structured requests are stateless and nonpersistent. No schema references, network retrieval, retries, repair, or arbitrary JSON extraction are allowed. Ollama owns only native serialization.
+
+## D-035 - S11.1 restricted validation semantics
+
+- **Status:** Implemented (pending external review)
+- **Decision:** Keep structured validation provider-independent and dependency-free using an explicitly bounded JSON Schema 2020-12 subset. Preflight rejects unsupported or malformed schemas before provider admission; semantic JSON comparison uses parsed values, decimal numeric equality, object order independence, and array order preservation.
+- **Rationale:** This enforces every advertised keyword without implying unsupported dialect coverage or introducing a broad validation dependency.
+- **Impact:** Numeric validation is limited to the .NET decimal range, validation is bounded to depth 64/128 diagnostics, and post-receipt response limits are reported separately from provider completion.

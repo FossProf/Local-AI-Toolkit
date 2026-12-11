@@ -11,15 +11,22 @@ namespace LocalAI.Core.Headless;
 public sealed class HeadlessAiService
 {
     private readonly IChatProvider _provider;
+    private Exception? _lastStreamCleanupFailure;
 
     public HeadlessAiService(IChatProvider provider)
     {
         _provider = provider ?? throw new ArgumentNullException(nameof(provider));
     }
 
+    /// <summary>Gets the most recent stream cleanup failure, including failures from an abandoned consumer.</summary>
+    public Exception? LastStreamCleanupFailure => Volatile.Read(ref _lastStreamCleanupFailure);
+
     public async Task<StructuredAiResult> ExecuteStructuredAsync(StructuredAiRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (request.MaxSchemaCharacters <= 0 || request.MaxSchemaCharacters > StructuredAiLimits.DefaultMaxSchemaCharacters ||
+            request.MaxResponseCharacters <= 0 || request.MaxResponseCharacters > StructuredAiLimits.DefaultMaxResponseCharacters)
+            return StructuredFailure(string.Empty, null, HeadlessExecutionOutcome.Failed, StructuredValidationOutcome.InvalidRequest, "Configured structured resource limits must be positive and within the supported maximums.");
         JsonDocument? schema = null;
         try
         {
@@ -45,7 +52,7 @@ public sealed class HeadlessAiService
             if (response.Status != ChatCompletionStatus.Completed)
                 return StructuredFailure(response.Content, response.Model, OutcomeFor(response.Status), StructuredValidationOutcome.NotAttempted, "Structured validation was not attempted because inference did not complete.", null, response);
             if (response.Content.Length > request.MaxResponseCharacters)
-                return StructuredFailure(response.Content, response.Model, HeadlessExecutionOutcome.LengthLimited, StructuredValidationOutcome.ResourceLimit, "Response exceeds the configured character limit.", null, response);
+                return StructuredFailure(response.Content, response.Model, HeadlessExecutionOutcome.Completed, StructuredValidationOutcome.ResourceLimit, "Response exceeds the configured post-receipt validation character limit.", null, response);
             JsonDocument result;
             try { result = JsonDocument.Parse(response.Content); }
             catch (JsonException ex) { return StructuredFailure(response.Content, response.Model, HeadlessExecutionOutcome.Completed, StructuredValidationOutcome.MalformedJson, "The completed response is not valid JSON.", null, response, [ex.Message]); }
@@ -173,7 +180,12 @@ public sealed class HeadlessAiService
 
                     if (!hasNext)
                     {
-                        terminal = new HeadlessAiResult
+                        failure = cancellationToken.IsCancellationRequested
+                            ? new AiProviderException(AiProviderErrorCategory.Cancelled, "Headless stream cancellation was requested.")
+                            : null;
+                        terminal = failure is not null
+                            ? null
+                            : new HeadlessAiResult
                         {
                             Content = content.ToString(),
                             ReasoningContent = reasoning.Length == 0 ? null : reasoning.ToString(),
@@ -183,6 +195,7 @@ public sealed class HeadlessAiService
                             ErrorCategory = AiProviderErrorCategory.MalformedResponse,
                             ErrorMessage = "The provider ended a stream without a completion event."
                         };
+                        if (failure is not null) break;
                         break;
                     }
 
@@ -223,6 +236,7 @@ public sealed class HeadlessAiService
                 catch (Exception ex)
                 {
                     cleanupFailure = ex;
+                    Volatile.Write(ref _lastStreamCleanupFailure, ex);
                 }
             }
         }

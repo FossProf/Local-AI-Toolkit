@@ -60,6 +60,70 @@ public sealed class StructuredAiServiceTests
         Assert.False(result.IsStructuredSuccess);
     }
 
+    [Fact]
+    public async Task EnforcesNumericBoundsUnicodeLengthsAndSemanticEnumConstEquality()
+    {
+        using var provider = new FakeStructuredProvider
+        {
+            Response = "{\"number\":1.0,\"text\":\"😀\",\"object\":{\"b\":2,\"a\":1}}"
+        };
+        const string schema = "{\"type\":\"object\",\"properties\":{\"number\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1,\"enum\":[1]},\"text\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":1},\"object\":{\"const\":{\"a\":1,\"b\":2}}},\"required\":[\"number\",\"text\",\"object\"],\"additionalProperties\":false}";
+        var valid = await new HeadlessAiService(provider).ExecuteStructuredAsync(new StructuredAiRequest { Input = "x", SchemaJson = schema });
+        Assert.Equal(StructuredValidationOutcome.Valid, valid.ValidationOutcome);
+
+        provider.Response = "{\"number\":2,\"text\":\"😀\",\"object\":{\"a\":1,\"b\":2}}";
+        var invalid = await new HeadlessAiService(provider).ExecuteStructuredAsync(new StructuredAiRequest { Input = "x", SchemaJson = schema });
+        Assert.Equal(StructuredValidationOutcome.SchemaViolation, invalid.ValidationOutcome);
+        Assert.Contains("maximum", string.Join(" ", invalid.Diagnostics), StringComparison.OrdinalIgnoreCase);
+
+        provider.Response = "0";
+        const string boundsSchema = "{\"type\":\"number\",\"minimum\":1,\"maximum\":2}";
+        var belowMinimum = await new HeadlessAiService(provider).ExecuteStructuredAsync(new StructuredAiRequest { Input = "x", SchemaJson = boundsSchema });
+        Assert.Equal(StructuredValidationOutcome.SchemaViolation, belowMinimum.ValidationOutcome);
+        Assert.Contains("minimum", string.Join(" ", belowMinimum.Diagnostics), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task RejectsMalformedKeywordValuesDuplicatePropertiesAndDoesNotCallProvider()
+    {
+        using var provider = new FakeStructuredProvider();
+        var invalidSchemas = new[]
+        {
+            "{\"type\":\"string\",\"minLength\":-1}",
+            "{\"type\":\"string\",\"minLength\":2,\"maxLength\":1}",
+            "{\"type\":[\"string\",\"string\"]}",
+            "{\"type\":\"object\",\"required\":[\"a\",\"a\"]}",
+            "{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"string\"},\"a\":{\"type\":\"number\"}}}",
+            "{\"type\":\"string\",\"minimum\":\"one\"}"
+        };
+        foreach (var schema in invalidSchemas)
+        {
+            var result = await new HeadlessAiService(provider).ExecuteStructuredAsync(new StructuredAiRequest { Input = "x", SchemaJson = schema });
+            Assert.True(result.ValidationOutcome == StructuredValidationOutcome.InvalidSchema,
+                $"Schema {schema} returned {result.ValidationOutcome}.");
+        }
+        Assert.Null(provider.Request);
+    }
+
+    [Fact]
+    public async Task CompletedOversizedResponseRemainsCompletedButFailsValidationResourceLimit()
+    {
+        using var provider = new FakeStructuredProvider { Response = "{\"marker\":\"12345\"}" };
+        var result = await new HeadlessAiService(provider).ExecuteStructuredAsync(new StructuredAiRequest { Input = "x", SchemaJson = ObjectSchema, MaxResponseCharacters = 5 });
+        Assert.Equal(HeadlessExecutionOutcome.Completed, result.InferenceOutcome);
+        Assert.Equal(StructuredValidationOutcome.ResourceLimit, result.ValidationOutcome);
+        Assert.Equal("{\"marker\":\"12345\"}", result.RawResponse);
+    }
+
+    [Fact]
+    public async Task InvalidConfiguredLimitsAreInvalidRequestsBeforeProviderCall()
+    {
+        using var provider = new FakeStructuredProvider();
+        var result = await new HeadlessAiService(provider).ExecuteStructuredAsync(new StructuredAiRequest { Input = "x", SchemaJson = ObjectSchema, MaxSchemaCharacters = 0 });
+        Assert.Equal(StructuredValidationOutcome.InvalidRequest, result.ValidationOutcome);
+        Assert.Null(provider.Request);
+    }
+
     private sealed record MarkerDto(string Marker);
 
     private class TextOnlyProvider : IChatProvider

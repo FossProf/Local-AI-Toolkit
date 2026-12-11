@@ -252,6 +252,14 @@ User-confirmed desktop launch verification completed for both shells (KI-002 res
 - Streaming input `Respond with exactly: HEADLESS_STREAM_OK` produced `HEADLESS_STREAM_OK`; Completed; 37/5 tokens; provider total `2623.4191 ms`; wall `2653.2556 ms`. Subsequent recovery input `Respond with exactly: HEADLESS_RECOVERY_OK` produced `HEADLESS_RECOVERY_OK`; Completed; 38/6 tokens; provider total `2831.2332 ms`; wall `2834.2544 ms`.
 - All live checks used synthetic data and qwen2.5:7b. Completion status is treated as infrastructure evidence; content-quality flags are reported separately. No model installation, benchmark rerun, Ollama shutdown, or structured-output claim was made.
 
+## S11.1 structured validation integrity
+
+- Restore: PASS. Sequential Debug and Release solution builds: PASS, 0 errors (existing analyzer warnings remain). The first un-elevated full-test attempt reproduced the known Windows SDK metadata access denial; the approved elevated rerun passed.
+- Full deterministic Release suite: PASS **255/255**: Core 71, Ollama 84 plus 4 opt-in live tests skipped, Benchmarks 15, Storage 47 plus 2 opt-in live tests skipped, WPF 38. Five added Core regressions cover recursive malformed-keyword/duplicate-property preflight, semantic numeric/object/Unicode validation, response resource outcome preservation, configured-limit rejection, and abandoned cleanup-failure visibility.
+- Focused structured Core tests: PASS **8/8**. No new dependency was added.
+- Opt-in live structured verification with qwen2.5:7b: A returned `{"marker": "STRUCTURED_OK"}` — Completed/Valid/deserialized, 45 prompt / 9 completion tokens, provider 29190.3625 ms, wall 29526.5645 ms. B returned `#5`, `12`, `inches`, `true` — Completed/Valid/deserialized, 69/34, provider 15876.5533 ms, wall 15881.2209 ms. C used nullable `spacing`, `unit`, and `onCenter` and explicitly requested null for every omitted fact; output was `barSize="#5"`, `spacing=null`, `unit=null`, `onCenter=null` — Completed/Valid/deserialized, 86/31, provider 16490.2608 ms, wall 16503.3908 ms, semantic-quality flag True.
+- Live evidence records exact prompts, schemas, outputs, completion/validation/deserialization results, model, usage, and timings. Semantic quality remains separate from validator/infrastructure success. No model installation, benchmark rerun, Ollama shutdown, external schema retrieval, or S12 work occurred.
+
 ## S11 structured AI output
 
 - Focused deterministic tests pass **5/5** across Core and Ollama: valid response and typed deserialization, raw malformed/schema-invalid preservation, invalid schema pre-inference, unsupported-provider behavior, length-limited rejection, and native Ollama `format` serialization. An existing lifecycle regression also asserts cleanup-failure evidence preservation.
