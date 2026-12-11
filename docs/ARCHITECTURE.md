@@ -222,7 +222,7 @@ The message action is a fixed-size transparent WPF `Button` in a `Grid` overlay,
 `LocalAI.SampleHost` is an application-bound demonstration that consumes only public contracts from Core, Storage, Ollama, and Chat.Wpf. It owns exactly one provider, store, operation coordinator, embedded chat view model, and headless service. Chat and structured review share the provider and coordinator; the host closes admission and drains operations before disposing those resources.
 
 The sample defines two synthetic project identities at the host boundary. Each maps to a separate persistent conversation created from a dedicated inspection profile and receives a separate conversation-scoped context item. Structured review uses the Core `HeadlessAiService` and `IStructuredChatProvider` path with native Ollama schema support. Review output is pending until validated/deserialized and explicit accept; rejection never mutates source observations. No context retrieval, implicit persistence, automatic report generation, or production application dependency is introduced.
-# S12.2 host integration boundary
+# S12.3 host integration boundary
 
 SampleHost composes the existing provider, SQLite store, `OperationCoordinator`, `ChatViewModel`, and `HeadlessAiService`; it does not duplicate AI infrastructure. The host owns stable synthetic project IDs and a dedicated identity index mapping projects to persisted conversation IDs and the inspection profile ID. The identity index is recoverable metadata, not a replacement for database ownership or conversation records.
 

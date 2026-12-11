@@ -10,6 +10,10 @@
 - Synchronized observation snapshots, publication, acceptance, and rejection; late noncooperative completions cannot publish stale proposals.
 - Added desktop admission-failure handling and focused cancellation, publication-race, and conflicting-rejection regressions.
 
+### Added (S12.3 - Acceptance reconciliation and chat scrolling; pending external review)
+- Recorded the user-confirmed S12 desktop acceptance and retained untested recovery, restart, shutdown, and Standalone scenarios as verification debt.
+- Added coalesced reusable ChatControl auto-follow behavior for prompt submission, near-bottom streaming, bottom resume, and history restoration without provider or persistence changes.
+
 ### Added (S12 - Independent application integration; pending external review)
 - Extended `LocalAI.SampleHost` with two synthetic project identities, editable observations, separate persisted project conversations, project-scoped context, embedded chat, a dedicated structured inspection profile, on-demand validated review, and explicit accept/reject controls.
 - Reused one host-owned Ollama provider, SQLite store, operation coordinator, and headless service; no provider is created per operation and no Standalone/SPINgen/FieldNote dependency was introduced.

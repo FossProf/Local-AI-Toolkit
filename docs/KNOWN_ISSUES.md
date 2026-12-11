@@ -5,6 +5,7 @@
 - Successful model inference does not imply a current application proposal; publication requires current identity, source revision, cancellation, validation, and deserialization checks.
 - Exceptional navigation recovery remains limited: an unexpected partial replacement failure is surfaced for explicit reinitialization rather than presented as automatic rollback.
 - S11 structured follow-up debt remains documented for explicit timeout, array item/length, and response numeric-precision boundary review coverage.
+- S12 user acceptance did not test cancellation recovery, restart restoration, shutdown during inference, or Standalone regression. Overall AI output quality was not assessed.
 
 ## KI-001 - .NET 10 SDK not installed system-wide (environment)
 - **Observed:** 2026-12-07

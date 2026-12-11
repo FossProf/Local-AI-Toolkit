@@ -37,6 +37,12 @@ Live tests are `[SkippableFact]` and skip when `LOCALAI_RUN_LIVE_TESTS!=1`; defa
 - Added controlled regressions `CancelReview_ConcurrentWithCancellationSourceDisposal_IsSafe`, `NonCooperativeProviderCompletionAfterCancellation_CannotPublishProposal`, `ConcurrentSourceEditAndPublication_UsesOneRevisionSnapshot`, and `RejectDuringActiveReview_IsRejectedAndDoesNotClearReviewState`.
 - Documentation records the actual SampleHost path, malformed identity rejection, the exceptional navigation recovery limitation, and the remaining S11 structured timeout/array/numeric-boundary review debt.
 
+## S12.3 acceptance and scrolling
+- User acceptance recorded as PASS: application launch; Project A conversational accuracy; Project B conversational accuracy; project isolation; structured extraction; missing-information preservation; reject review; accept review; source revision integrity; review cancellation.
+- User acceptance remains NOT TESTED for cancellation recovery, restart restoration, shutdown during inference, and Standalone regression. Inference speed was acceptable but slow; overall AI output quality was not assessed.
+- `ChatControl` scrolling is implemented in `ChatControl.xaml.cs`: prompt insertion and restored/reset history force one deferred scroll-to-end; content/status changes coalesce a follow-up while follow mode is active; upward user scrolling disables follow mode until the bottom is reached or a new prompt is submitted. No provider or persistence behavior changed.
+- No additional live inference was required; the accepted deterministic baseline remains 277/277.
+
 ## S12.1 host-integrity verification
 - Focused `SampleHostIntegrationTests` cover current observation revision/context, stale proposal rejection, stable project/profile identity restoration through a second store instance, cancellation followed by recovery, project marker isolation, source-preserving rejection, validated acceptance, and invalid structured output handling.
 - Identity persistence is tested with an isolated temporary SQLite database and separate `identity.json`; the test verifies the same project conversation GUIDs and inspection profile GUID after reopening. The identity file uses explicit JSON property names and malformed identity is treated as a rebuildable host index without destructive database reset.

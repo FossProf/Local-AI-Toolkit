@@ -49,7 +49,7 @@ Status legend: **[C]** current slice scope / implemented foundation, **[F]** fut
 ## S12 independent application integration
 
 The SampleHost demonstration consumes public Core, Storage, provider, and reusable-chat contracts. It may contain synthetic application-bound project models and workflow state, but reusable libraries remain application-agnostic. Project conversations and context are isolated by identity; transient injected context is not persisted as a user turn. Structured review results are not application data until inference completion, schema validation, and typed deserialization succeed, and explicit accept/reject controls define the mutation boundary.
-# S12.2 requirements closure
+# S12.3 requirements closure
 
 - Embedded host context must identify the current project and observation revision without becoming a privileged instruction or persisted user turn.
 - Project transition must be atomic at the host operation boundary: restore conversation, assign current context, and publish active UI state under one shared lease.

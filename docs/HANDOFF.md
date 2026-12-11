@@ -13,12 +13,12 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S12.2.1 - Final host stabilization.**
+- **S12.3 - Acceptance reconciliation and chat scrolling.**
 - **Status:** Implemented; **pending external review** (no self-approval).
-- Scope: final cancellation/disposal, revision/publication, approval admission, and documentation corrections on the accepted S12.2 host boundary. No S13 work.
+- Scope: record S12 desktop acceptance and add reusable ChatControl automatic latest-message following. No provider/storage changes and no S13 work.
 
 ## Immediate objectives
-1. External review of S12.2.1; do not start S13.
+1. External review of S12.3; do not start S13.
 2. Keep `LocalAI.Core` provider/UI/storage-independent; Storage may reference Core only.
 3. Preserve non-streaming `IChatProvider`/benchmark behavior and prior live baseline evidence.
 
@@ -81,6 +81,8 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - S12.2.1 synchronizes observation snapshots and proposal publication, protects cancellation-source disposal, and catches approval/rejection admission failures in the desktop handlers. Exceptional navigation recovery remains a limitation: if replacement preparation fails after an unexpected partial host transition, the host reports the error and requires explicit reinitialization rather than claiming automatic rollback.
 - S0-S11.2 are externally accepted; S12.2 remains implemented and pending external review (no self-approval).
 - The S11 structured test-debt note remains: structured timeout, array item/length, and response numeric-precision boundary coverage must remain visible in future review reconciliation even though the existing structured suite covers the implemented validator paths.
+- S12 desktop acceptance was user-confirmed for launch, both synthetic project conversations, isolation, structured extraction, missing-information preservation, reject, accept, source-revision integrity, and review cancellation. Cancellation recovery, restart restoration, shutdown during inference, and Standalone regression remain untested; speed was acceptable but slow and overall AI quality was not assessed.
+- ChatControl follows the latest message after prompt submission, while streaming only when the user remains near the bottom. Upward user scrolling suspends following; returning to the bottom or submitting a new prompt resumes it. History reset/restoration schedules one coalesced scroll after layout.
 - Phase A closes the remaining UI-gate corrections: normalized model fallback and explicit host validation, owner release for disposed idle faulted conversations, authoritative finalization preservation, and focused resolver/persistence regression coverage. Persistence faults remain explicit and require recovery; no persistence failure is suppressed.
 - SQLite files are not encrypted at rest; local machine/account protection is the current boundary.
 - Streaming reasoning separation remains deterministic-only with baseline `qwen2.5:7b` (KI-004).
