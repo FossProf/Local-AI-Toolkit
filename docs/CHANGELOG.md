@@ -5,6 +5,11 @@
 - Added controlled regressions for source edits during review, failed review, cancellation/shutdown, conflicting acceptance, duplicate identity mappings, and mismatched project/conversation sends.
 - Validated persistent host identity mappings and documented the dedicated SampleHost database path without altering Standalone storage.
 
+### Fixed (S12.2.1 - Final host stabilization; pending external review)
+- Protected review cancellation against concurrent CTS disposal without invoking cancellation callbacks under workflow state locks.
+- Synchronized observation snapshots, publication, acceptance, and rejection; late noncooperative completions cannot publish stale proposals.
+- Added desktop admission-failure handling and focused cancellation, publication-race, and conflicting-rejection regressions.
+
 ### Added (S12 - Independent application integration; pending external review)
 - Extended `LocalAI.SampleHost` with two synthetic project identities, editable observations, separate persisted project conversations, project-scoped context, embedded chat, a dedicated structured inspection profile, on-demand validated review, and explicit accept/reject controls.
 - Reused one host-owned Ollama provider, SQLite store, operation coordinator, and headless service; no provider is created per operation and no Standalone/SPINgen/FieldNote dependency was introduced.

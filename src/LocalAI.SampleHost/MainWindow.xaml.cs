@@ -131,6 +131,7 @@ public partial class MainWindow : Window
         CancelReviewButton.IsEnabled = true;
         AcceptReviewButton.IsEnabled = false;
         RejectReviewButton.IsEnabled = false;
+        ReviewOutput.Text = "Review in progress...";
         ProjectSelector.IsEnabled = false;
         try
         {
@@ -145,13 +146,16 @@ public partial class MainWindow : Window
         {
             ReviewButton.IsEnabled = true;
             CancelReviewButton.IsEnabled = false;
-            AcceptReviewButton.IsEnabled = _activeProject?.PendingReview is not null;
-            RejectReviewButton.IsEnabled = _activeProject?.PendingReview is not null;
+            RefreshReviewControls();
             ProjectSelector.IsEnabled = true;
         }
     }
 
-    private void CancelReview(object sender, RoutedEventArgs e) => _workflow.CancelReview();
+    private void CancelReview(object sender, RoutedEventArgs e)
+    {
+        try { _workflow.CancelReview(); }
+        catch (Exception ex) { ShowError(ex, "Review cancellation failed"); }
+    }
 
     private void AcceptReview(object sender, RoutedEventArgs e)
     {
@@ -159,16 +163,30 @@ public partial class MainWindow : Window
         try
         {
             _workflow.Accept(_activeProject);
-            ReviewOutput.Text = FormatReview(_activeProject.AcceptedReview!);
+            ReviewOutput.Text = _activeProject.AcceptedReview is { } accepted ? FormatReview(accepted) : "Review accepted.";
+            RefreshReviewControls();
         }
-        catch (Exception ex) { ShowError(ex, "Review acceptance failed"); }
+        catch (Exception ex) { ShowError(ex, "Review acceptance failed"); RefreshReviewControls(); }
     }
 
     private void RejectReview(object sender, RoutedEventArgs e)
     {
         if (_activeProject is null) return;
-        _workflow.Reject(_activeProject);
-        ReviewOutput.Text = "Review rejected; source observations were preserved.";
+        try
+        {
+            _workflow.Reject(_activeProject);
+            ReviewOutput.Text = "Review rejected; source observations were preserved.";
+        }
+        catch (Exception ex) { ShowError(ex, "Review rejection failed"); }
+        finally { RefreshReviewControls(); }
+    }
+
+    private void RefreshReviewControls()
+    {
+        var hasProposal = _activeProject?.PendingReview is not null;
+        AcceptReviewButton.IsEnabled = hasProposal && !_workflow.IsReviewing;
+        RejectReviewButton.IsEnabled = hasProposal && !_workflow.IsReviewing;
+        CancelReviewButton.IsEnabled = _workflow.IsReviewing;
     }
 
     private Task RefreshActiveProjectContextAsync(OperationCoordinator.OperationLease operation)

@@ -1,7 +1,7 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S12.2 - Host publication and isolation integrity
+- **Slice:** S12.2.1 - Final host stabilization
 - **Status:** Implemented (pending external review; no self-approval)
 
 ## S0/S0.1/S1/S2 status
@@ -17,6 +17,7 @@
 - SampleHost distinguishes inference, structured validation, deserialization, and application proposal publication. Reviews clear prior proposals on admission and reject cancelled, stale, or failed results.
 - Project identity documents are validated before association; malformed, null, unknown, duplicate, or conflicting mappings are rejected. Before-send validates the active project/conversation mapping. The dedicated database is `%LOCALAPPDATA%\\Local AI Toolkit\\SampleHost\\conversations.db`.
 - Controlled host regressions cover source edits during review, failed publication, cancellation and shutdown, conflicting acceptance, duplicate identities, and mismatched conversation sends. S12.2 remains pending external review.
+- S12.2.1 adds cancellation/disposal coordination, revision-locked snapshots and publication, noncooperative late-completion rejection, conflicting rejection coverage, and desktop admission-error handling. Focused host tests pass 19/19 and the full deterministic suite passes 277/277. Exceptional navigation recovery remains an explicit limitation; malformed identity is rejected while a missing identity file may initialize a new index.
 
 ## S12.1 implementation status
 - SampleHost now uses stable project/profile/conversation identities in a dedicated database and host identity index. Current observations are revisioned and assigned as untrusted transient context under the same shared lease as conversation restoration and publication.
@@ -101,7 +102,7 @@
 
 - `LocalAI.SampleHost` now composes one host-owned Ollama provider, SQLite conversation store, shared operation coordinator, embedded `ChatViewModel`, and `HeadlessAiService` using public contracts. The host does not reference `LocalAI.Standalone` and does not create an additional provider for reviews.
 - The sample workflow contains two synthetic projects with editable observations, separate persisted conversation identities, project-scoped context, a dedicated structured review profile, validated result preview, and explicit accept/reject behavior. Source observations remain unchanged until acceptance; rejected results are discarded.
-- S12.2 is implemented and pending external review. Fifteen focused SampleHost public-path regressions pass; the final Release suite passed 273/273. No real project information, automatic report generation, agents, tools, retrieval, or FieldNote/SPINgen integration was added.
+- S12.2.1 is implemented and pending external review. Nineteen focused SampleHost lifecycle regressions pass; the final Release suite passed 277/277. No real project information, automatic report generation, agents, tools, retrieval, or FieldNote/SPINgen integration was added.
 
 ## S11.2 exact numeric validation
 

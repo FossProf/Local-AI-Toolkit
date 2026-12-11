@@ -13,12 +13,12 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S12.2 - Host publication and isolation integrity.**
+- **S12.2.1 - Final host stabilization.**
 - **Status:** Implemented; **pending external review** (no self-approval).
-- Scope: publication/outcome separation, cancellation and stale-result rejection, project-state coordination, identity validation, and host isolation. No S13 work.
+- Scope: final cancellation/disposal, revision/publication, approval admission, and documentation corrections on the accepted S12.2 host boundary. No S13 work.
 
 ## Immediate objectives
-1. External review of S12.2; do not start S13.
+1. External review of S12.2.1; do not start S13.
 2. Keep `LocalAI.Core` provider/UI/storage-independent; Storage may reference Core only.
 3. Preserve non-streaming `IChatProvider`/benchmark behavior and prior live baseline evidence.
 
@@ -66,7 +66,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 
 ## S12 host-integrity semantics
 - SampleHost supplies stable project GUIDs, stable markers, current observation text and revision, and accepted derived review data only when it matches the current revision. All injected host data is explicitly untrusted conversation-scoped context; it is not implicitly retrieved or persisted as a user turn.
-- SampleHost uses a dedicated `%LOCALAPPDATA%\Local AI Toolkit\SampleHost\conversations.db` and `identity.json`; Standalone storage is not touched. The identity file maps stable project GUIDs to conversation GUIDs and stores the inspection profile GUID. Identity JSON is an index, not authoritative conversation content: malformed/missing identity is safely rebuilt while existing database rows remain intact. Older synthetic demo data is not migrated automatically and remains untouched.
+- SampleHost uses a dedicated `%LOCALAPPDATA%\Local AI Toolkit\SampleHost\conversations.db` and `identity.json`; Standalone storage is not touched. The identity file maps stable project GUIDs to conversation GUIDs and stores the inspection profile GUID. Identity JSON is an index, not authoritative conversation content: missing identity starts a new index, while malformed, null, unknown, or duplicate mappings are rejected without resetting existing database rows. Older synthetic demo data is not migrated automatically and remains untouched.
 - Host project selection restores the conversation, assigns fresh context, and publishes the active project/UI state under one borrowed `OperationCoordinator.OperationLease`. The embedded `ChatViewModel` refreshes current context under the same lease immediately before send, preventing stale observations from being used.
 - Reviews capture project ID, exact source text/revision, and execution ID. Starting a review clears an older proposal; source edits invalidate it; only a completed, validated, current proposal can be accepted. Reject preserves original observations and acceptance stores only derived review data in the host session. Cancellation and shutdown retain admission through result publication and cleanup; failed/cancelled work cannot publish a stale proposal.
 - SampleHost workflow state (source revisions, pending proposals, accepted derived reviews, and active project selection) is session-only. Persistent conversation/profile snapshots and conversation history survive restart. The host does not claim secure deletion or information erasure from prior generated responses.
@@ -78,7 +78,9 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 
 ## Outstanding findings / tech debt
 - S12.2 separates inference, schema validation, deserialization, and application publication. A completed inference without a current valid proposal is displayed as such; cancellation, source edits, stale execution identity, failed validation, and failed deserialization clear publication. Identity documents are validated and before-send rejects mismatched project/conversation mappings.
+- S12.2.1 synchronizes observation snapshots and proposal publication, protects cancellation-source disposal, and catches approval/rejection admission failures in the desktop handlers. Exceptional navigation recovery remains a limitation: if replacement preparation fails after an unexpected partial host transition, the host reports the error and requires explicit reinitialization rather than claiming automatic rollback.
 - S0-S11.2 are externally accepted; S12.2 remains implemented and pending external review (no self-approval).
+- The S11 structured test-debt note remains: structured timeout, array item/length, and response numeric-precision boundary coverage must remain visible in future review reconciliation even though the existing structured suite covers the implemented validator paths.
 - Phase A closes the remaining UI-gate corrections: normalized model fallback and explicit host validation, owner release for disposed idle faulted conversations, authoritative finalization preservation, and focused resolver/persistence regression coverage. Persistence faults remain explicit and require recovery; no persistence failure is suppressed.
 - SQLite files are not encrypted at rest; local machine/account protection is the current boundary.
 - Streaming reasoning separation remains deterministic-only with baseline `qwen2.5:7b` (KI-004).

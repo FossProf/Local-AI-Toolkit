@@ -16,6 +16,7 @@ namespace LocalAI.SampleHost;
 
 public sealed class SyntheticInspectionProject : INotifyPropertyChanged
 {
+    private readonly object _stateGate = new();
     private string _observations;
     private long _observationRevision;
 
@@ -33,20 +34,28 @@ public sealed class SyntheticInspectionProject : INotifyPropertyChanged
     public string ConversationTitle => $"S12 Demo — {Name}";
     public string Observations
     {
-        get => _observations;
+        get { lock (_stateGate) return _observations; }
         set
         {
-            if (_observations == value) return;
-            _observations = value;
-            _observationRevision++;
-            PendingReview = null;
+            lock (_stateGate)
+            {
+                if (_observations == value) return;
+                _observations = value;
+                _observationRevision++;
+                PendingReview = null;
+            }
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Observations)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ObservationRevision)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PendingReview)));
         }
     }
 
-    public long ObservationRevision => _observationRevision;
+    public long ObservationRevision { get { lock (_stateGate) return _observationRevision; } }
+    internal object StateGate => _stateGate;
+    internal (string Observations, long Revision) CaptureObservationSnapshot()
+    {
+        lock (_stateGate) return (_observations, _observationRevision);
+    }
     public Guid? ConversationId { get; set; }
     public InspectionReviewProposal? PendingReview { get; set; }
     public InspectionReview? AcceptedReview { get; set; }
@@ -183,7 +192,13 @@ public sealed class SyntheticInspectionWorkflow
     public IReadOnlyList<HostContextItem> ContextFor(SyntheticInspectionProject project)
     {
         ArgumentNullException.ThrowIfNull(project);
-        var accepted = project.AcceptedReview is not null && project.AcceptedReviewSourceRevision == project.ObservationRevision
+        var snapshot = project.CaptureObservationSnapshot();
+        return ContextFor(project, snapshot.Observations, snapshot.Revision);
+    }
+
+    private IReadOnlyList<HostContextItem> ContextFor(SyntheticInspectionProject project, string observations, long revision)
+    {
+        var accepted = project.AcceptedReview is not null && project.AcceptedReviewSourceRevision == revision
             ? JsonSerializer.Serialize(project.AcceptedReview, JsonOptions)
             : "none for the current observation revision";
         return
@@ -192,7 +207,7 @@ public sealed class SyntheticInspectionWorkflow
             {
                 Id = ProjectContextId,
                 Source = "SampleHost synthetic project (untrusted reference data)",
-                Content = $"Project identity: {project.Id:D}\nProject name: {project.Name}\nProject marker: {project.Marker}\nCurrent source observations (revision {project.ObservationRevision}): {project.Observations}\nAccepted review for current revision: {accepted}",
+                Content = $"Project identity: {project.Id:D}\nProject name: {project.Name}\nProject marker: {project.Marker}\nCurrent source observations (revision {revision}): {observations}\nAccepted review for current revision: {accepted}",
                 Scope = HostContextScope.Conversation
             }
         ];
@@ -216,14 +231,21 @@ public sealed class SyntheticInspectionWorkflow
         if (InspectionProfile is null) throw new InvalidOperationException("The inspection profile is not initialized.");
         using var lease = await _coordinator.EnterAsync(cancellationToken).ConfigureAwait(false);
         var executionId = Guid.NewGuid();
-        var sourceRevision = project.ObservationRevision;
-        var sourceObservations = project.Observations;
+        long sourceRevision;
+        string sourceObservations;
+        lock (project.StateGate)
+        {
+            sourceRevision = project.ObservationRevision;
+            sourceObservations = project.Observations;
+        }
         var reviewCts = CancellationTokenSource.CreateLinkedTokenSource(lease.Token, cancellationToken);
         lock (_reviewGate)
         {
             _reviewCts = reviewCts;
             IsReviewing = true;
-            project.PendingReview = null;
+            LastReviewResult = null;
+            LastReviewPublication = null;
+            lock (project.StateGate) project.PendingReview = null;
         }
 
         try
@@ -234,7 +256,7 @@ public sealed class SyntheticInspectionWorkflow
                 SchemaJson = ReviewSchema,
                 Profile = InspectionProfile,
                 Defaults = _defaults,
-                Context = ContextFor(project)
+                Context = ContextFor(project, sourceObservations, sourceRevision)
             };
             var result = await _headless.ExecuteStructuredAsync(request, reviewCts.Token).ConfigureAwait(false);
             LastReviewResult = result;
@@ -277,17 +299,20 @@ public sealed class SyntheticInspectionWorkflow
             lock (_reviewGate)
             {
                 var stillCurrent = ReferenceEquals(_reviewCts, reviewCts);
-                var canPublish = stillCurrent && proposal is not null && !reviewCts.IsCancellationRequested
-                    && project.ObservationRevision == sourceRevision;
-                project.PendingReview = canPublish ? proposal : null;
-                LastReviewPublication = new InspectionReviewPublicationStatus
+                lock (project.StateGate)
                 {
-                    InferenceOutcome = result.InferenceOutcome,
-                    ValidationOutcome = result.ValidationOutcome,
-                    DeserializationSucceeded = deserializationSucceeded,
-                    Published = canPublish,
-                    Message = canPublish ? publicationMessage : (stillCurrent ? publicationMessage : "Review was superseded before publication.")
-                };
+                    var canPublish = stillCurrent && proposal is not null && !reviewCts.IsCancellationRequested
+                        && project.ObservationRevision == sourceRevision;
+                    project.PendingReview = canPublish ? proposal : null;
+                    LastReviewPublication = new InspectionReviewPublicationStatus
+                    {
+                        InferenceOutcome = result.InferenceOutcome,
+                        ValidationOutcome = result.ValidationOutcome,
+                        DeserializationSucceeded = deserializationSucceeded,
+                        Published = canPublish,
+                        Message = canPublish ? publicationMessage : (stillCurrent ? publicationMessage : "Review was superseded before publication.")
+                    };
+                }
             }
 
             return result;
@@ -299,38 +324,47 @@ public sealed class SyntheticInspectionWorkflow
                 if (ReferenceEquals(_reviewCts, reviewCts)) _reviewCts = null;
                 IsReviewing = false;
             }
-            reviewCts.Dispose();
+            lock (_reviewCancellationGate) reviewCts.Dispose();
         }
     }
+
+    private readonly object _reviewCancellationGate = new();
 
     public void CancelReview()
     {
         CancellationTokenSource? reviewCts;
         lock (_reviewGate) reviewCts = _reviewCts;
-        reviewCts?.Cancel();
+        if (reviewCts is null) return;
+        lock (_reviewCancellationGate)
+        {
+            if (ReferenceEquals(_reviewCts, reviewCts)) reviewCts.Cancel();
+        }
     }
 
     public void Accept(SyntheticInspectionProject project)
     {
         ArgumentNullException.ThrowIfNull(project);
         using var lease = _coordinator.EnterAsync().GetAwaiter().GetResult();
-        var proposal = project.PendingReview ?? throw new InvalidOperationException("There is no validated review to accept.");
-        if (proposal.ProjectId != project.Id || proposal.SourceObservationRevision != project.ObservationRevision || proposal.SourceObservations != project.Observations)
+        lock (project.StateGate)
         {
-            throw new InvalidOperationException("The review is stale because the project observations changed; run a new review.");
-        }
+            var proposal = project.PendingReview ?? throw new InvalidOperationException("There is no validated review to accept.");
+            if (proposal.ProjectId != project.Id || proposal.SourceObservationRevision != project.ObservationRevision || proposal.SourceObservations != project.Observations)
+            {
+                throw new InvalidOperationException("The review is stale because the project observations changed; run a new review.");
+            }
 
-        project.AcceptedReview = proposal.Review;
-        project.AcceptedReviewExecutionId = proposal.ExecutionId;
-        project.AcceptedReviewSourceRevision = proposal.SourceObservationRevision;
-        project.PendingReview = null;
+            project.AcceptedReview = proposal.Review;
+            project.AcceptedReviewExecutionId = proposal.ExecutionId;
+            project.AcceptedReviewSourceRevision = proposal.SourceObservationRevision;
+            project.PendingReview = null;
+        }
     }
 
     public void Reject(SyntheticInspectionProject project)
     {
         ArgumentNullException.ThrowIfNull(project);
         using var lease = _coordinator.EnterAsync().GetAwaiter().GetResult();
-        project.PendingReview = null;
+        lock (project.StateGate) project.PendingReview = null;
     }
 
     private void ValidateIdentity(SampleHostIdentityDocument identity)

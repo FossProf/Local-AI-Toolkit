@@ -141,6 +141,79 @@ public sealed class SampleHostIntegrationTests
     }
 
     [Fact]
+    public async Task CancelReview_ConcurrentWithCancellationSourceDisposal_IsSafe()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"localai-s12-{Guid.NewGuid():N}.db");
+        using var store = new SqliteConversationStore(path);
+        using var provider = new FakeProvider("{}", blockFirstStructured: true);
+        using var coordinator = new OperationCoordinator();
+        var workflow = new SyntheticInspectionWorkflow(provider, store, coordinator, Defaults());
+        await workflow.InitializeAsync();
+        var reviewTask = workflow.ReviewAsync(workflow.Projects[0]);
+        await provider.StructuredStarted.Task;
+        provider.ReleaseStructured.TrySetResult();
+        var cancellations = Enumerable.Range(0, 32).Select(_ => Task.Run(workflow.CancelReview));
+        await Task.WhenAll(cancellations.Append(reviewTask));
+        Assert.False(workflow.IsReviewing);
+    }
+
+    [Fact]
+    public async Task NonCooperativeProviderCompletionAfterCancellation_CannotPublishProposal()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"localai-s12-{Guid.NewGuid():N}.db");
+        using var store = new SqliteConversationStore(path);
+        using var provider = new FakeProvider("{\"reinforcementDesignation\":\"#5\",\"spacing\":12,\"unit\":\"inches\",\"onCenter\":true,\"deficiencies\":[],\"missingInformation\":[]}", blockFirstStructured: true, nonCooperativeFirstStructured: true);
+        using var coordinator = new OperationCoordinator();
+        var workflow = new SyntheticInspectionWorkflow(provider, store, coordinator, Defaults());
+        await workflow.InitializeAsync();
+        var project = workflow.Projects[0];
+        var reviewTask = workflow.ReviewAsync(project);
+        await provider.StructuredStarted.Task;
+        workflow.CancelReview();
+        provider.ReleaseStructured.TrySetResult();
+        await reviewTask;
+        Assert.Null(project.PendingReview);
+        Assert.False(workflow.LastReviewPublication!.Published);
+    }
+
+    [Fact]
+    public async Task ConcurrentSourceEditAndPublication_UsesOneRevisionSnapshot()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"localai-s12-{Guid.NewGuid():N}.db");
+        using var store = new SqliteConversationStore(path);
+        using var provider = new FakeProvider("{\"reinforcementDesignation\":\"#5\",\"spacing\":12,\"unit\":\"inches\",\"onCenter\":true,\"deficiencies\":[],\"missingInformation\":[]}", blockFirstStructured: true);
+        using var coordinator = new OperationCoordinator();
+        var workflow = new SyntheticInspectionWorkflow(provider, store, coordinator, Defaults());
+        await workflow.InitializeAsync();
+        var project = workflow.Projects[0];
+        var reviewTask = workflow.ReviewAsync(project);
+        await provider.StructuredStarted.Task;
+        await Task.Run(() => project.Observations = "Edited at the publication boundary.");
+        provider.ReleaseStructured.TrySetResult();
+        await reviewTask;
+        Assert.Null(project.PendingReview);
+        Assert.Contains("changed", workflow.LastReviewPublication!.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task RejectDuringActiveReview_IsRejectedAndDoesNotClearReviewState()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"localai-s12-{Guid.NewGuid():N}.db");
+        using var store = new SqliteConversationStore(path);
+        using var provider = new FakeProvider("{}", blockFirstStructured: true);
+        using var coordinator = new OperationCoordinator();
+        var workflow = new SyntheticInspectionWorkflow(provider, store, coordinator, Defaults());
+        await workflow.InitializeAsync();
+        var project = workflow.Projects[0];
+        var reviewTask = workflow.ReviewAsync(project);
+        await provider.StructuredStarted.Task;
+        Assert.Throws<InvalidOperationException>(() => workflow.Reject(project));
+        workflow.CancelReview();
+        await reviewTask;
+        Assert.Null(project.PendingReview);
+    }
+
+    [Fact]
     public async Task SourceEditDuringActiveReview_PreventsProposalPublication()
     {
         var path = Path.Combine(Path.GetTempPath(), $"localai-s12-{Guid.NewGuid():N}.db");
@@ -331,10 +404,12 @@ public sealed class SampleHostIntegrationTests
         private readonly string _structuredContent;
         private readonly bool _blockFirstStructured;
         private int _blocked;
-        public FakeProvider(string structuredContent = "{}", bool blockFirstStructured = false)
+        private readonly bool _nonCooperativeFirstStructured;
+        public FakeProvider(string structuredContent = "{}", bool blockFirstStructured = false, bool nonCooperativeFirstStructured = false)
         {
             _structuredContent = structuredContent;
             _blockFirstStructured = blockFirstStructured;
+            _nonCooperativeFirstStructured = nonCooperativeFirstStructured;
         }
         public TaskCompletionSource StructuredStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource ReleaseStructured { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -346,8 +421,13 @@ public sealed class SampleHostIntegrationTests
             if (_blockFirstStructured && Interlocked.Exchange(ref _blocked, 1) == 0)
             {
                 StructuredStarted.TrySetResult();
-                await Task.WhenAny(ReleaseStructured.Task, Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken));
-                cancellationToken.ThrowIfCancellationRequested();
+                if (_nonCooperativeFirstStructured)
+                    await ReleaseStructured.Task;
+                else
+                {
+                    await Task.WhenAny(ReleaseStructured.Task, Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken));
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
             }
             return new ChatResponse { Content = _structuredContent, Model = "fake-model", Status = ChatCompletionStatus.Completed };
         }
