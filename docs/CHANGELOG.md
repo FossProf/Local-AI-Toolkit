@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed (S11.2 - Exact structured numeric semantics; pending external review)
+- Replaced conversion-only numeric validation with bounded exact decimal normalization across schema keywords, enum/const comparison, integer checks, bounds, and the complete response tree.
+- Rejected excessive precision, underflow, overflow, and unbounded exponent growth without floating-point rounding or silent approximation.
+- Added nested numeric, exponent-equivalence, boundary, duplicate-property, typed-deserialization, and malformed-schema regressions.
+- Documented `LastStreamCleanupFailure` as service-level diagnostic evidence rather than request-correlated result data.
+
 ### Fixed (S11.1 - Structured validation integrity; pending external review)
 - Enforced the documented restricted schema subset recursively, including size and numeric bounds, unique metadata arrays, duplicate schema/response properties, semantic enum/const comparison, Unicode lengths, decimal-range numeric semantics, validation depth, and diagnostic limits.
 - Preserved Completed inference status independently from post-receipt validation resource limits and exposed abandoned stream cleanup failures without disposing borrowed providers.

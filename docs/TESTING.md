@@ -252,6 +252,14 @@ User-confirmed desktop launch verification completed for both shells (KI-002 res
 - Streaming input `Respond with exactly: HEADLESS_STREAM_OK` produced `HEADLESS_STREAM_OK`; Completed; 37/5 tokens; provider total `2623.4191 ms`; wall `2653.2556 ms`. Subsequent recovery input `Respond with exactly: HEADLESS_RECOVERY_OK` produced `HEADLESS_RECOVERY_OK`; Completed; 38/6 tokens; provider total `2831.2332 ms`; wall `2834.2544 ms`.
 - All live checks used synthetic data and qwen2.5:7b. Completion status is treated as infrastructure evidence; content-quality flags are reported separately. No model installation, benchmark rerun, Ollama shutdown, or structured-output claim was made.
 
+## S11.2 exact numeric validation
+
+- Focused structured Core regressions: PASS **11/11** after adding exact exponent equivalence, precision/underflow/overflow rejection, nested unconstrained numeric rejection, duplicate response-property rejection, and typed-deserialization failure coverage. Existing cancellation, timeout, malformed-EOF, and cleanup lifecycle tests remain green.
+- Numeric contract exercised by tests: exact normalized decimal values with at most 29 significant digits and scale 0-28; exponent growth is bounded before expansion. Equivalent exponent/decimal forms compare equal; values requiring rounding, underflow, overflow, or unsupported exponent growth are rejected as `InvalidSchema` for schema values or explicit response diagnostics. No provider call occurs for malformed numeric schemas.
+- No live inference was run for S11.2; S11.1 qwen2.5:7b A/B/C evidence is retained above and remains valid.
+- `LastStreamCleanupFailure` is covered as service-level diagnostic evidence. It is not correlated to a request result; request-correlated cleanup diagnostics remain deferred.
+- Final S11.2 verification: Restore PASS; Debug/Release solution builds PASS with 0 errors; full deterministic Release suite PASS **258/258**: Core 74, Ollama 84 plus 4 opt-in live tests skipped, Benchmarks 15, Storage 47 plus 2 opt-in live tests skipped, WPF 38. Existing analyzer warnings remain unchanged.
+
 ## S11.1 structured validation integrity
 
 - Restore: PASS. Sequential Debug and Release solution builds: PASS, 0 errors (existing analyzer warnings remain). The first un-elevated full-test attempt reproduced the known Windows SDK metadata access denial; the approved elevated rerun passed.

@@ -1,5 +1,7 @@
-using System.Text.Json;
 using System.Text;
+using System.Globalization;
+using System.Numerics;
+using System.Text.Json;
 using LocalAI.Core.Abstractions;
 using LocalAI.Core.Context;
 using LocalAI.Core.Models;
@@ -66,6 +68,9 @@ public static class StructuredAiLimits
     public const int DefaultMaxResponseCharacters = 1024 * 1024;
     public const int MaxValidationDepth = 64;
     public const int MaxDiagnostics = 128;
+    public const int MaxNumericCharacters = 4096;
+    public const int MaxNumericSignificantDigits = 29;
+    public const int MaxNumericScale = 28;
 }
 
 internal static class StructuredSchema
@@ -189,8 +194,8 @@ internal static class StructuredSchema
 
     private static void ValidateJsonNumbers(JsonElement element, string path)
     {
-        if (element.ValueKind == JsonValueKind.Number && !element.TryGetDecimal(out _))
-            throw new StructuredSchemaException(StructuredValidationOutcome.InvalidSchema, $"Numeric value at {path} is outside the supported decimal range.");
+        if (element.ValueKind == JsonValueKind.Number && !StructuredNumber.TryParse(element, out _, out var reason))
+            throw new StructuredSchemaException(StructuredValidationOutcome.InvalidSchema, $"Numeric value at {path} is not exactly representable by the supported numeric contract: {reason}");
         if (element.ValueKind == JsonValueKind.Object)
         {
             EnsureNoDuplicateProperties(element, path);
@@ -213,8 +218,13 @@ internal static class StructuredSchema
     private static void ValidateNumberKeyword(JsonElement node, string keyword, string path)
     {
         if (!node.TryGetProperty(keyword, out var value)) return;
-        if (value.ValueKind != JsonValueKind.Number || !value.TryGetDecimal(out _))
-            throw new StructuredSchemaException(StructuredValidationOutcome.InvalidSchema, $"{keyword} at {path} must be a supported JSON number.");
+        string? reason;
+        if (value.ValueKind != JsonValueKind.Number)
+            reason = "value is not a JSON number";
+        else if (StructuredNumber.TryParse(value, out _, out reason))
+            return;
+        if (reason is not null)
+            throw new StructuredSchemaException(StructuredValidationOutcome.InvalidSchema, $"{keyword} at {path} must be an exactly representable JSON number: {reason ?? "invalid value"}.");
     }
 
     private static void ValidateOrderedPair(JsonElement node, string lowerName, string upperName, string path)
@@ -226,7 +236,8 @@ internal static class StructuredSchema
     private static void ValidateOrderedNumbers(JsonElement node, string lowerName, string upperName, string path)
     {
         if (!node.TryGetProperty(lowerName, out var lower) || !node.TryGetProperty(upperName, out var upper)) return;
-        if (lower.GetDecimal() > upper.GetDecimal()) throw new StructuredSchemaException(StructuredValidationOutcome.InvalidSchema, $"{lowerName} cannot exceed {upperName} at {path}.");
+        if (StructuredNumber.TryParse(lower, out var lowerNumber, out _) && StructuredNumber.TryParse(upper, out var upperNumber, out _) && lowerNumber > upperNumber)
+            throw new StructuredSchemaException(StructuredValidationOutcome.InvalidSchema, $"{lowerName} cannot exceed {upperName} at {path}.");
     }
 
     private static List<string> ValidateNode(JsonElement value, JsonElement schema, string path, List<string> errors, int depth)
@@ -280,14 +291,14 @@ internal static class StructuredSchema
             if (schema.TryGetProperty("maxLength", out var max) && length > max.GetInt32()) AddError(errors, $"{path}: string exceeds maxLength.");
         }
         var number = 0m;
-        if (value.ValueKind == JsonValueKind.Number && !value.TryGetDecimal(out number))
+        if (value.ValueKind == JsonValueKind.Number && !StructuredNumber.TryParse(value, out number, out var numericReason))
         {
-            AddError(errors, $"{path}: numeric representation is outside the supported decimal range.");
+            AddError(errors, $"{path}: numeric representation is not exactly supported ({numericReason}).");
         }
         else if (value.ValueKind == JsonValueKind.Number)
         {
-            if (schema.TryGetProperty("minimum", out var minimum) && number < minimum.GetDecimal()) AddError(errors, $"{path}: number is below minimum.");
-            if (schema.TryGetProperty("maximum", out var maximum) && number > maximum.GetDecimal()) AddError(errors, $"{path}: number exceeds maximum.");
+            if (schema.TryGetProperty("minimum", out var minimum) && StructuredNumber.TryParse(minimum, out var minimumNumber, out _) && number < minimumNumber) AddError(errors, $"{path}: number is below minimum.");
+            if (schema.TryGetProperty("maximum", out var maximum) && StructuredNumber.TryParse(maximum, out var maximumNumber, out _) && number > maximumNumber) AddError(errors, $"{path}: number exceeds maximum.");
         }
         return errors;
     }
@@ -297,8 +308,8 @@ internal static class StructuredSchema
         "object" => value.ValueKind == JsonValueKind.Object,
         "array" => value.ValueKind == JsonValueKind.Array,
         "string" => value.ValueKind == JsonValueKind.String,
-        "number" => value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out _),
-        "integer" => value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number) && decimal.Truncate(number) == number,
+        "number" => value.ValueKind == JsonValueKind.Number && StructuredNumber.TryParse(value, out _, out _),
+        "integer" => value.ValueKind == JsonValueKind.Number && StructuredNumber.TryParse(value, out var number, out _) && decimal.Truncate(number) == number,
         "boolean" => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
         "null" => value.ValueKind == JsonValueKind.Null,
         _ => false
@@ -309,7 +320,7 @@ internal static class StructuredSchema
         unsupportedNumeric = false;
         if (left.ValueKind == JsonValueKind.Number && right.ValueKind == JsonValueKind.Number)
         {
-            if (!left.TryGetDecimal(out var leftNumber) || !right.TryGetDecimal(out var rightNumber)) { unsupportedNumeric = true; return false; }
+            if (!StructuredNumber.TryParse(left, out var leftNumber, out _) || !StructuredNumber.TryParse(right, out var rightNumber, out _)) { unsupportedNumeric = true; return false; }
             return leftNumber == rightNumber;
         }
         if (left.ValueKind != right.ValueKind) return false;
@@ -352,6 +363,11 @@ internal static class StructuredSchema
     {
         if (errors.Count >= StructuredAiLimits.MaxDiagnostics) return;
         if (depth > StructuredAiLimits.MaxValidationDepth) { AddError(errors, $"{path}: validation depth limit exceeded."); return; }
+        if (element.ValueKind == JsonValueKind.Number && !StructuredNumber.TryParse(element, out _, out var reason))
+        {
+            AddError(errors, $"{path}: numeric representation is not exactly supported ({reason}).");
+            return;
+        }
         if (element.ValueKind == JsonValueKind.Object)
         {
             var names = new HashSet<string>(StringComparer.Ordinal);
@@ -383,4 +399,82 @@ internal static class StructuredSchema
 internal sealed class StructuredSchemaException(StructuredValidationOutcome outcome, string message, Exception? inner = null) : Exception(message, inner)
 {
     public StructuredValidationOutcome Outcome { get; } = outcome;
+}
+
+internal static class StructuredNumber
+{
+    public static bool TryParse(JsonElement element, out decimal value, out string? reason)
+    {
+        value = 0m;
+        reason = null;
+        if (element.ValueKind != JsonValueKind.Number) { reason = "value is not a JSON number"; return false; }
+        var raw = element.GetRawText();
+        if (raw.Length == 0 || raw.Length > StructuredAiLimits.MaxNumericCharacters) { reason = "numeric lexeme is too large"; return false; }
+
+        var index = 0;
+        var negative = false;
+        if (raw[index] == '-') { negative = true; index++; }
+        var integerStart = index;
+        while (index < raw.Length && char.IsDigit(raw[index])) index++;
+        var integerDigits = index - integerStart;
+        var fractionDigits = 0;
+        if (index < raw.Length && raw[index] == '.')
+        {
+            index++;
+            var fractionStart = index;
+            while (index < raw.Length && char.IsDigit(raw[index])) index++;
+            fractionDigits = index - fractionStart;
+        }
+
+        var exponent = 0;
+        if (index < raw.Length && (raw[index] == 'e' || raw[index] == 'E'))
+        {
+            index++;
+            var exponentNegative = false;
+            if (index < raw.Length && (raw[index] == '+' || raw[index] == '-')) { exponentNegative = raw[index] == '-'; index++; }
+            var exponentStart = index;
+            var exponentValue = 0;
+            while (index < raw.Length && char.IsDigit(raw[index]))
+            {
+                var digit = raw[index++] - '0';
+                if (exponentValue > 409 || (exponentValue == 409 && digit > 6)) { reason = "exponent exceeds the bounded numeric contract"; return false; }
+                exponentValue = (exponentValue * 10) + digit;
+            }
+            if (index == exponentStart) { reason = "exponent has no digits"; return false; }
+            exponent = exponentNegative ? -exponentValue : exponentValue;
+        }
+        if (index != raw.Length || integerDigits == 0) { reason = "numeric lexeme is malformed"; return false; }
+
+        var digits = raw.Substring(integerStart, integerDigits);
+        if (fractionDigits > 0) digits += raw.Substring(integerStart + integerDigits + 1, fractionDigits);
+        var firstNonZero = 0;
+        while (firstNonZero < digits.Length && digits[firstNonZero] == '0') firstNonZero++;
+        if (firstNonZero == digits.Length) return true;
+        var lastNonZero = digits.Length - 1;
+        while (lastNonZero > firstNonZero && digits[lastNonZero] == '0') lastNonZero--;
+        var removedTrailingZeros = digits.Length - 1 - lastNonZero;
+        var significantDigits = lastNonZero - firstNonZero + 1;
+        if (significantDigits > StructuredAiLimits.MaxNumericSignificantDigits) { reason = "numeric precision exceeds the supported exact range"; return false; }
+
+        var scale = fractionDigits - exponent - removedTrailingZeros;
+        var significant = digits[firstNonZero..(lastNonZero + 1)].ToString();
+        if (scale < 0)
+        {
+            var appendedZeros = -scale;
+            if (significantDigits + appendedZeros > StructuredAiLimits.MaxNumericSignificantDigits) { reason = "numeric magnitude exceeds the supported exact range"; return false; }
+            significant += new string('0', appendedZeros);
+            scale = 0;
+        }
+        if (scale > StructuredAiLimits.MaxNumericScale) { reason = "numeric scale would underflow the supported exact range"; return false; }
+
+        if (!BigInteger.TryParse(significant, NumberStyles.None, CultureInfo.InvariantCulture, out var coefficient) || coefficient > new BigInteger(decimal.MaxValue))
+        {
+            reason = "numeric magnitude exceeds the supported exact range";
+            return false;
+        }
+        var coefficientDecimal = (decimal)coefficient;
+        for (var i = 0; i < scale; i++) coefficientDecimal /= 10m;
+        value = negative ? -coefficientDecimal : coefficientDecimal;
+        return true;
+    }
 }

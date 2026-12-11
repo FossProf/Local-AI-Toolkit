@@ -124,6 +124,52 @@ public sealed class StructuredAiServiceTests
         Assert.Null(provider.Request);
     }
 
+    [Fact]
+    public async Task ExactNumericContractAcceptsEquivalentExponentsAndRejectsPrecisionUnderflowAndOverflow()
+    {
+        using var provider = new FakeStructuredProvider { Response = "1000.0" };
+        const string schema = "{\"type\":\"number\",\"minimum\":1e3,\"maximum\":1e3,\"enum\":[1e3],\"const\":1e3}";
+        var equivalent = await new HeadlessAiService(provider).ExecuteStructuredAsync(new StructuredAiRequest { Input = "x", SchemaJson = schema });
+        Assert.Equal(StructuredValidationOutcome.Valid, equivalent.ValidationOutcome);
+        Assert.Equal(1, provider.StructuredCallCount);
+
+        foreach (var invalidSchema in new[]
+        {
+            "{\"type\":\"number\",\"minimum\":0.123456789012345678901234567890}",
+            "{\"type\":\"number\",\"minimum\":1e-29}",
+            "{\"type\":\"number\",\"minimum\":1e1000}"
+        })
+        {
+            var invalid = await new HeadlessAiService(provider).ExecuteStructuredAsync(new StructuredAiRequest { Input = "x", SchemaJson = invalidSchema });
+            Assert.Equal(StructuredValidationOutcome.InvalidSchema, invalid.ValidationOutcome);
+            Assert.Equal(1, provider.StructuredCallCount);
+        }
+    }
+
+    [Fact]
+    public async Task NumericRestrictionsApplyToNestedUnconstrainedValuesAndRejectDuplicateResponseProperties()
+    {
+        using var provider = new FakeStructuredProvider { Response = "{\"known\":1,\"extra\":[1e-29,2]}" };
+        const string schema = "{\"type\":\"object\",\"properties\":{\"known\":{\"type\":\"integer\"}},\"additionalProperties\":true}";
+        var nested = await new HeadlessAiService(provider).ExecuteStructuredAsync(new StructuredAiRequest { Input = "x", SchemaJson = schema });
+        Assert.Equal(StructuredValidationOutcome.SchemaViolation, nested.ValidationOutcome);
+        Assert.Contains("numeric", string.Join(" ", nested.Diagnostics), StringComparison.OrdinalIgnoreCase);
+
+        provider.Response = "{\"known\":1,\"known\":2}";
+        var duplicate = await new HeadlessAiService(provider).ExecuteStructuredAsync(new StructuredAiRequest { Input = "x", SchemaJson = schema });
+        Assert.Equal(StructuredValidationOutcome.SchemaViolation, duplicate.ValidationOutcome);
+        Assert.Contains("duplicate", string.Join(" ", duplicate.Diagnostics), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ValidatedJsonCanStillFailTypedDeserialization()
+    {
+        using var provider = new FakeStructuredProvider { Response = "1.5" };
+        var result = await new HeadlessAiService(provider).ExecuteStructuredAsync(new StructuredAiRequest { Input = "x", SchemaJson = "{\"type\":\"number\"}" });
+        Assert.Equal(StructuredValidationOutcome.Valid, result.ValidationOutcome);
+        Assert.Throws<JsonException>(() => result.Deserialize<int>());
+    }
+
     private sealed record MarkerDto(string Marker);
 
     private class TextOnlyProvider : IChatProvider
@@ -141,9 +187,11 @@ public sealed class StructuredAiServiceTests
         public string Response { get; set; } = "{\"marker\":\"ok\"}";
         public ChatCompletionStatus Status { get; set; } = ChatCompletionStatus.Completed;
         public StructuredChatRequest? Request { get; private set; }
+        public int StructuredCallCount { get; private set; }
         public Task<ChatResponse> SendStructuredChatAsync(StructuredChatRequest request, CancellationToken cancellationToken = default)
         {
             Request = request;
+            StructuredCallCount++;
             return Task.FromResult(new ChatResponse { Content = Response, Model = "fake", Status = Status });
         }
     }

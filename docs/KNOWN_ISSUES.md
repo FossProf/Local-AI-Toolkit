@@ -128,6 +128,13 @@
 - **Description:** Structured execution validates complete JSON against a bounded local JSON Schema 2020-12 subset. `$ref`, external retrieval, unsupported keywords, and oversized payloads are rejected. Schema validity does not establish factual or semantic correctness.
 - **Status:** Documented; pending external review.
 
+## KI-023 - S11.2 service-level cleanup diagnostic correlation
+
+- **Observed:** S11.2 implementation.
+- **Severity:** Hardening limitation
+- **Description:** `HeadlessAiService.LastStreamCleanupFailure` exposes the most recent abandoned-stream cleanup exception at service scope. It is diagnostic evidence, not a request-correlated result and may be overwritten by a later stream; request-correlated cleanup evidence remains deferred.
+- **Status:** Documented; pending external review.
+
 ## KI-022 - S11.1 restricted structured validation
 
 - **Observed:** S11.1 implementation.

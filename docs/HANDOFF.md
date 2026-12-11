@@ -13,12 +13,12 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S11 - Structured AI output.**
+- **S11.2 - Exact numeric validation.**
 - **Status:** Implemented; **pending external review** (no self-approval).
-- Scope: provider/UI/storage-independent structured headless execution over borrowed Core provider contracts, explicit bounded JSON Schema validation, raw/validated results, typed deserialization, separate inference/validation outcomes, and native Ollama schema formatting. No S12 work.
+- Scope: provider/UI/storage-independent structured headless execution over borrowed Core provider contracts, explicit bounded JSON Schema validation with exact numeric semantics, raw/validated results, typed deserialization, separate inference/validation outcomes, and native Ollama schema formatting. No S12 work.
 
 ## Immediate objectives
-1. External review of S11; do not start S12.
+1. External review of S11.2; do not start S12.
 2. Keep `LocalAI.Core` provider/UI/storage-independent; Storage may reference Core only.
 3. Preserve non-streaming `IChatProvider`/benchmark behavior and prior live baseline evidence.
 
@@ -152,4 +152,4 @@ S10.1 is implemented and pending external review. The public streaming wrapper c
 
 Focused lifecycle tests pass 12/12; S10.1 is externally accepted. Its qwen2.5:7b evidence remains in `docs/TESTING.md`.
 
-S11 restore, sequential Debug/Release builds, and deterministic Release tests passed 250/250. S11.1 is the current authorized slice: enforce the restricted schema subset recursively, preserve semantic JSON equality and independent inference/validation outcomes, expose abandonment cleanup failures, update the nullable missing-information live fixture, and verify the complete matrix. S11.1 is pending external review; do not start S12.
+S11/S11.1 restore, sequential Debug/Release builds, and deterministic Release tests passed. S11.2 is the current authorized slice: preserve exact bounded numeric semantics across schema preflight and the complete response tree, add precision/underflow/overflow/exponent regressions, and document service-level cleanup diagnostic correlation. S11.2 is pending external review; do not start S12.
