@@ -1,5 +1,10 @@
 # Changelog - LocalAI Toolkit
 
+### Added (S12 - Independent application integration; pending external review)
+- Extended `LocalAI.SampleHost` with two synthetic project identities, editable observations, separate persisted project conversations, project-scoped context, embedded chat, a dedicated structured inspection profile, on-demand validated review, and explicit accept/reject controls.
+- Reused one host-owned Ollama provider, SQLite store, operation coordinator, and headless service; no provider is created per operation and no Standalone/SPINgen/FieldNote dependency was introduced.
+- Added public-path integration regressions for project conversation initialization/isolation, context marker isolation, and source preservation after review rejection.
+
 ## [Unreleased]
 
 ### Fixed (S11.2 - Exact structured numeric semantics; pending external review)

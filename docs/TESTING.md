@@ -294,3 +294,10 @@ User-confirmed desktop launch verification completed for both shells (KI-002 res
 - Focused Debug/Release `LocalAI.Chat.Wpf` builds: PASS, 0 errors.
 - Focused deterministic WPF tests: PASS 36/36.
 - The action uses a native Grid overlay and minimal button template: fixed 26x24 hit area, transparent normal state, three horizontal dots, bubble inset through existing padding, subtle hover/focus feedback, and header-only clearance. Context menu, clipboard, selection, and accessibility bindings are unchanged.
+
+## S12 independent application integration
+
+- Added `SampleHostIntegrationTests`: `Workflow_InitializesIndependentPersistedProjectConversations`, `ContextFor_UsesDistinctProjectMarkers`, `RejectedReview_DoesNotModifySourceObservations`, `Review_RequiresValidatedStructuredResultBeforeAccept`, and `Review_InvalidJson_IsNotPresentedAsApplicationData`.
+- Release deterministic suite after S12 changes: PASS **263/263** (Core 74, Ollama 84, Benchmarks 15, Storage 47, WPF 43). Opt-in live tests remain excluded.
+- Debug and Release solution builds: PASS, 0 errors through approved elevated execution; existing analyzer warnings remain. The first un-elevated build reproduced the documented SDK metadata access denial.
+- No live SampleHost inference or desktop workflow was executed in this slice; qwen2.5:7b live evidence from prior accepted slices is retained and no new live result is claimed.

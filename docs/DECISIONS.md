@@ -216,6 +216,13 @@
 - **Rationale:** This preserves ordinary text behavior and Core/provider boundaries while making inference completion, schema validity, raw evidence, and semantic quality distinct facts.
 - **Impact:** Structured requests are stateless and nonpersistent. No schema references, network retrieval, retries, repair, or arbitrary JSON extraction are allowed. Ollama owns only native serialization.
 
+## D-036 - S12 independent host integration
+
+- **Status:** Implemented (pending external review)
+- **Decision:** Keep application-specific synthetic inspection workflow in `LocalAI.SampleHost`. Compose one provider, store, shared coordinator, embedded chat, headless service, profile, and project-scoped context through public APIs; persist separate conversation identities per synthetic project.
+- **Rationale:** Demonstrates independent consumption without coupling Core to a production application or duplicating provider infrastructure.
+- **Impact:** Review results require completed inference, schema validation, and typed deserialization before presentation as application data. Accept/reject is explicit, source observations remain unchanged until acceptance, and no live S12 evidence is claimed until manually run.
+
 ## D-035 - S11.1 restricted validation semantics
 
 - **Status:** Implemented (pending external review)

@@ -128,6 +128,13 @@
 - **Description:** Structured execution validates complete JSON against a bounded local JSON Schema 2020-12 subset. `$ref`, external retrieval, unsupported keywords, and oversized payloads are rejected. Schema validity does not establish factual or semantic correctness.
 - **Status:** Documented; pending external review.
 
+## KI-024 - S12 host workflow live verification
+
+- **Observed:** S12 implementation.
+- **Severity:** Verification limitation
+- **Description:** The independent SampleHost workflow and deterministic public-path composition tests are implemented. A fresh desktop launch, live qwen2.5:7b structured review, restart restoration, cancellation, and shutdown workflow were not executed in this slice; prior live evidence is not reused as S12 evidence.
+- **Status:** Open pending external/manual verification.
+
 ## KI-023 - S11.2 service-level cleanup diagnostic correlation
 
 - **Observed:** S11.2 implementation.

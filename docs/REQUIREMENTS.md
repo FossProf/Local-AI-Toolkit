@@ -46,3 +46,6 @@ Status legend: **[C]** current slice scope / implemented foundation, **[F]** fut
 - **NFR-09 [F]** Acceptable responsiveness on target hardware (validated by S2 benchmarks and ongoing measurement).
 - **NFR-10 [C]** Testable modular architecture; meaningful automated tests.
 - **NFR-11 [C/S5]** Persist conversations locally only. Database files remain outside Git, diagnostics remain content-free by default, and the documentation must not claim encryption-at-rest or secure forensic deletion. Storage implementation remains outside `LocalAI.Core`.
+## S12 independent application integration
+
+The SampleHost demonstration consumes public Core, Storage, provider, and reusable-chat contracts. It may contain synthetic application-bound project models and workflow state, but reusable libraries remain application-agnostic. Project conversations and context are isolated by identity; transient injected context is not persisted as a user turn. Structured review results are not application data until inference completion, schema validation, and typed deserialization succeed, and explicit accept/reject controls define the mutation boundary.

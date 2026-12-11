@@ -1,7 +1,7 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S11.2 - Exact numeric validation
+- **Slice:** S12 - Independent application integration
 - **Status:** Implemented (pending external review; no self-approval)
 
 ## S0/S0.1/S1/S2 status
@@ -85,19 +85,25 @@
 - S7.2 desktop verification: both Release hosts opened and closed cleanly; Standalone restored a persisted conversation and displayed saved profile provenance. A synthetic qwen2.5:7b inspection request completed in 00:02:54.7456812 with 413 total tokens under the revised 600-second deadline. Multi-profile switching and unavailable-runtime GUI checks remain unverified.
 
 ## Next slice
-- S11 - Structured output: implemented, pending external review.
+- S12 - Independent application integration: implemented, pending external review.
+
+## S12 independent application integration
+
+- `LocalAI.SampleHost` now composes one host-owned Ollama provider, SQLite conversation store, shared operation coordinator, embedded `ChatViewModel`, and `HeadlessAiService` using public contracts. The host does not reference `LocalAI.Standalone` and does not create an additional provider for reviews.
+- The sample workflow contains two synthetic projects with editable observations, separate persisted conversation identities, project-scoped context, a dedicated structured review profile, validated result preview, and explicit accept/reject behavior. Source observations remain unchanged until acceptance; rejected results are discarded.
+- S12 is implemented and pending external review. Five deterministic SampleHost public-path regressions are included; the final Release suite passed 263/263. No real project information, automatic report generation, agents, tools, retrieval, or FieldNote/SPINgen integration was added.
 
 ## S11.2 exact numeric validation
 
 - Structured numeric validation now uses bounded exact decimal normalization rather than trusting `TryGetDecimal`. The contract is at most 29 significant digits, scale 0-28, bounded exponent lexemes, and no rounding, underflow, overflow, or unbounded expansion.
 - The restriction is applied to schema numeric preflight, bounds, integer classification, enum/const equality, and unconstrained nested response numbers. `LastStreamCleanupFailure` remains service-level diagnostic evidence; request correlation is deferred.
-- S11.2 is implemented and pending external review; do not start S12.
+- S11.2 is externally accepted. S12 is implemented and pending external review; do not start S13.
 
 ## S11.1 structured validation integrity
 
 - S11.1 extends the accepted structured execution path with recursive schema preflight and enforcement for the restricted documented 2020-12 subset. Bounds, enum/const semantic equality, duplicate properties, Unicode lengths, decimal-range numeric semantics, depth and diagnostic limits are deterministic; unsupported schema features are rejected before provider execution.
 - Completed inference remains `Completed` when a fully received response exceeds the post-receipt validation limit; raw output and metrics are preserved while validation reports `ResourceLimit`. Stream abandonment cleanup failures remain observable and borrowed providers remain caller-owned.
-- S11.1 is implemented and pending external review; do not start S12.
+- S11.1 and S11.2 are externally accepted; S12 is implemented and pending external review; do not start S13.
 
 ## S11 structured AI output
 
@@ -111,4 +117,4 @@
 - KI-003: cold unload verification via `/api/ps` can report `unverified` when the model remains listed (evidence limitation).
 - KI-004: streaming reasoning live path not exercised by baseline `qwen2.5:7b`; covered deterministically.
 - No S7.1 build-environment blocker remains. The Windows SDK metadata issue was reproduced and approved elevated execution was used; no permissions or SDK targets were changed. Profile management UI and live reasoning remain outside this slice.
-- S10.1 is externally accepted; S11/S11.1 are conditionally accepted and S11.2 is implemented and pending external review; do not start S12.
+- S10.1, S11, S11.1 and S11.2 are externally accepted; S12 is implemented and pending external review; do not start S13.

@@ -216,3 +216,9 @@ Standalone deletion distinguishes pre-commit failure from committed deletion: be
 The method records the successful store deletion directly. Failures before that point retain the previous chat; failures after it are represented by `DeletionCommittedException`, allowing `MainWindow` to clear selection and dispose the affected chat without using collection membership as commit evidence. Rejected selection changes restore the active conversation ID with selection callbacks suppressed.
 
 The message action is a fixed-size transparent WPF `Button` in a `Grid` overlay, aligned to the bubble's upper-right header. Its minimal template supplies only the three-dot glyph and subtle hover/focus background; header clearance is reserved without narrowing the wrapped message body. The existing native context menu and read-only selection behavior are unchanged.
+
+## S12 independent host composition
+
+`LocalAI.SampleHost` is an application-bound demonstration that consumes only public contracts from Core, Storage, Ollama, and Chat.Wpf. It owns exactly one provider, store, operation coordinator, embedded chat view model, and headless service. Chat and structured review share the provider and coordinator; the host closes admission and drains operations before disposing those resources.
+
+The sample defines two synthetic project identities at the host boundary. Each maps to a separate persistent conversation created from a dedicated inspection profile and receives a separate conversation-scoped context item. Structured review uses the Core `HeadlessAiService` and `IStructuredChatProvider` path with native Ollama schema support. Review output is pending until validated/deserialized and explicit accept; rejection never mutates source observations. No context retrieval, implicit persistence, automatic report generation, or production application dependency is introduced.

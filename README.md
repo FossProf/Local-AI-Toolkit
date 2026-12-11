@@ -166,9 +166,10 @@ S8 Standalone: the built application provides a conversation sidebar with search
 - [Known Issues](docs/KNOWN_ISSUES.md)
 - [Testing](docs/TESTING.md)
 - [Changelog](docs/CHANGELOG.md)
+- [Independent host integration](docs/INTEGRATION.md)
 
 ## Status
 S0-S8.6.1 externally accepted baseline (S2.x benchmark evidence preserved). Local SQLite persistence, profiles, WPF chat, and standalone management are accepted slices; encryption at rest, remote synchronization, and production qualification remain out of scope.
 S8.4/S8.5/S8.6.1 status: externally accepted. Standalone and embedded ChatViewModel share one lease-based operation coordinator; replacement publication, active identity, profile snapshots, settings validation, and shutdown are coordinated at the host boundary. Evidence is recorded in `docs/TESTING.md`.
 S9/S9.1 status: provider-neutral host context injection is externally accepted. Hosts can assign, replace, remove, or clear conversation context, or supply one-request context through immutable bounded snapshots. Context is rendered as untrusted reference data and excluded from persistent history/restoration.
-S10/S10.1 are accepted baselines. S11.1 structured validation integrity is implemented and pending external review. `HeadlessAiService.ExecuteStructuredAsync` validates the explicit restricted JSON Schema subset recursively before provider execution, preserves raw output, separates inference completion from validation success, supports typed deserialization after validation, and requires an explicit provider capability; Ollama uses native schema formatting. This is not full JSON Schema 2020-12 compliance.
+S0-S11.2 are externally accepted. S12 is implemented and pending external review. `LocalAI.SampleHost` demonstrates independent host composition of embedded chat, headless text/structured execution, profiles, synthetic context, and separate persisted project conversations. It is a functional demonstration, not a production inspection integration.

@@ -13,12 +13,12 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S11.2 - Exact numeric validation.**
+- **S12 - Independent application integration.**
 - **Status:** Implemented; **pending external review** (no self-approval).
-- Scope: provider/UI/storage-independent structured headless execution over borrowed Core provider contracts, explicit bounded JSON Schema validation with exact numeric semantics, raw/validated results, typed deserialization, separate inference/validation outcomes, and native Ollama schema formatting. No S12 work.
+- Scope: public-contract SampleHost composition of embedded chat, headless text/structured execution, synthetic project context, profiles, and separate persisted project conversations. No S13 work.
 
 ## Immediate objectives
-1. External review of S11.2; do not start S12.
+1. External review of S12; do not start S13.
 2. Keep `LocalAI.Core` provider/UI/storage-independent; Storage may reference Core only.
 3. Preserve non-streaming `IChatProvider`/benchmark behavior and prior live baseline evidence.
 
@@ -70,7 +70,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Profile-backed conversations persist the fully resolved system/model/options plus profile ID/revision as an immutable snapshot. Editing or deleting a profile does not alter an existing conversation. Imports validate atomically, reject overwrite/default changes unless opted in, and support import-as-copy. Existing non-profile creation remains unchanged.
 
 ## Outstanding findings / tech debt
-- S0-S8.6.1 are externally accepted; S9 remains implemented and pending external review (no self-approval).
+- S0-S11.2 are externally accepted; S12 remains implemented and pending external review (no self-approval).
 - Phase A closes the remaining UI-gate corrections: normalized model fallback and explicit host validation, owner release for disposed idle faulted conversations, authoritative finalization preservation, and focused resolver/persistence regression coverage. Persistence faults remain explicit and require recovery; no persistence failure is suppressed.
 - SQLite files are not encrypted at rest; local machine/account protection is the current boundary.
 - Streaming reasoning separation remains deterministic-only with baseline `qwen2.5:7b` (KI-004).
@@ -124,7 +124,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 
 # S9 - Host context injection
 
-S0-S10.1 are externally accepted. S11 is implemented and pending external review; do not start S12. Final S8 user acceptance was 9/9 passed with no additional observations; the deterministic S8 baseline was 220 tests. Deferred UI enhancements and residual application-management hardening remain documented and unchanged.
+S0-S11.2 are externally accepted. S12 is implemented and pending external review; do not start S13. Final S8 user acceptance was 9/9 passed with no additional observations; the deterministic S8 baseline was 220 tests. Deferred UI enhancements and residual application-management hardening remain documented and unchanged.
 
 Core now exposes `LocalAI.Core.Context.HostContextItem`, `HostContextScope`, `ContextBudget`, and immutable `HostContextSnapshot`. `ChatConversation` supports explicit conversation context replacement/removal/clear and optional request-scoped context on `SendAsync`/`StreamAsync`; `ChatViewModel` exposes coordinated async replacement/removal. SampleHost demonstrates synthetic `HOST_ALPHA` and `HOST_BETA` replacement.
 
@@ -134,7 +134,7 @@ Verification: approved elevated restore, Debug/Release builds, and deterministic
 
 ## S9.1 host context integrity
 
-S9.1 is implemented and pending external review. `HostContextSnapshot` now validates null/invalid-scope/duplicate/malformed entries and measures the exact structured JSON rendering, including trust framing, source labels, separators, escaping, and combined conversation/request items. Overflow is rejected before persistent begin or provider execution. Reserved delimiters inside payload text are escaped; prompt-injection immunity is not claimed.
+S9.1 is externally accepted. `HostContextSnapshot` now validates null/invalid-scope/duplicate/malformed entries and measures the exact structured JSON rendering, including trust framing, source labels, separators, escaping, and combined conversation/request items. Overflow is rejected before persistent begin or provider execution. Reserved delimiters inside payload text are escaped; prompt-injection immunity is not claimed.
 
 `ChatViewModel.SendAsync(IReadOnlyList<HostContextItem>?, CancellationToken)` adds explicit request-scoped forwarding under the existing shared coordinator; `SendAsync()` remains the ordinary UI path. Injected payload remains transient and is excluded from persistence/replay, but assistant responses containing derived facts are ordinary completed history and may be persisted/replayed. Removing context is not information erasure; separate conversations are required for project isolation.
 
@@ -144,12 +144,20 @@ S9.1 focused tests pass 10/10 (Core 8, WPF 1, Storage 1); full deterministic Rel
 
 This section supersedes the historical S9 note above that says no S10 work had started.
 
-S10 is implemented and pending external review. `LocalAI.Core.Headless.HeadlessAiService` accepts immutable stateless requests, resolves optional profiles with existing precedence, composes explicit context and input without history, and calls a borrowed `IChatProvider` or `IStreamingChatProvider`. It never constructs/disposes providers, persists, retries, or reuses mutable context. Results preserve content, separate reasoning, completion outcome, usage, timing, and typed provider failure information; `ChatViewModel.ClearContextAsync` is a convenience for explicit UI context removal.
+S10 is externally accepted. `LocalAI.Core.Headless.HeadlessAiService` accepts immutable stateless requests, resolves optional profiles with existing precedence, composes explicit context and input without history, and calls a borrowed `IChatProvider` or `IStreamingChatProvider`. It never constructs/disposes providers, persists, retries, or reuses mutable context. Results preserve content, separate reasoning, completion outcome, usage, timing, and typed provider failure information; `ChatViewModel.ClearContextAsync` is a convenience for explicit UI context removal.
 
 ## S10.1 headless execution lifecycle integrity
 
-S10.1 is implemented and pending external review. The public streaming wrapper captures the immutable request before enumeration. The private iterator disposes only the provider enumerator in a `finally`, including early abandonment, cancellation, provider failure, malformed EOF, natural completion, and consumer disposal after terminal delivery. Cleanup completes before terminal publication; cleanup failure downgrades a would-be success while retaining partial content/reasoning. Cancellation is checked before accepting deltas or terminal success, and the borrowed provider is never disposed.
+S10.1 is externally accepted. The public streaming wrapper captures the immutable request before enumeration. The private iterator disposes only the provider enumerator in a `finally`, including early abandonment, cancellation, provider failure, malformed EOF, natural completion, and consumer disposal after terminal delivery. Cleanup completes before terminal publication; cleanup failure downgrades a would-be success while retaining partial content/reasoning. Cancellation is checked before accepting deltas or terminal success, and the borrowed provider is never disposed.
 
 Focused lifecycle tests pass 12/12; S10.1 is externally accepted. Its qwen2.5:7b evidence remains in `docs/TESTING.md`.
 
-S11/S11.1 restore, sequential Debug/Release builds, and deterministic Release tests passed. S11.2 is the current authorized slice: preserve exact bounded numeric semantics across schema preflight and the complete response tree, add precision/underflow/overflow/exponent regressions, and document service-level cleanup diagnostic correlation. S11.2 is pending external review; do not start S12.
+S0-S11.2 are externally accepted. S12 is implemented and pending external review; do not start S13.
+
+## S12 independent application integration
+
+`LocalAI.SampleHost` now demonstrates independent host composition using public APIs: one host-owned Ollama provider, SQLite store, shared `OperationCoordinator`, embedded `ChatViewModel`, and `HeadlessAiService`. It has no dependency on `LocalAI.Standalone` and creates no provider per operation.
+
+The sample workflow has two synthetic projects with editable observations, separate persisted project conversations, project-scoped context markers, a dedicated structured inspection profile, validated JSON preview, and explicit accept/reject controls. Rejected results leave source observations unchanged; accepted results retain only derived application state. The schema permits unavailable facts to remain null and schema validity is not an engineering-accuracy claim.
+
+Deterministic S12 coverage is included in the WPF test assembly: five public-path integration tests. Release verification passed 263/263 after elevated restore/build execution. No fresh SampleHost desktop or qwen2.5:7b live workflow was run in S12, so live review, restart, cancellation, shutdown, and Standalone-launch evidence remain unavailable for this slice. See `docs/INTEGRATION.md` for the manual acceptance procedure and integration boundaries.

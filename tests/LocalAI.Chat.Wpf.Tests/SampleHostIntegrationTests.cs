@@ -1,0 +1,121 @@
+using System.IO;
+using LocalAI.Core.Abstractions;
+using LocalAI.Core.Models;
+using LocalAI.Core.Profiles;
+using LocalAI.Core.Headless;
+using LocalAI.Chat.Wpf;
+using LocalAI.SampleHost;
+using LocalAI.Storage;
+using Xunit;
+
+namespace LocalAI.Chat.Wpf.Tests;
+
+public sealed class SampleHostIntegrationTests
+{
+    [Fact]
+    public async Task Workflow_InitializesIndependentPersistedProjectConversations()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"localai-s12-{Guid.NewGuid():N}.db");
+        using var store = new SqliteConversationStore(path);
+        using var provider = new FakeProvider();
+        using var coordinator = new OperationCoordinator();
+        var workflow = new SyntheticInspectionWorkflow(provider, store, coordinator, Defaults());
+
+        await workflow.InitializeAsync();
+
+        Assert.Equal(2, workflow.Projects.Count);
+        Assert.All(workflow.Projects, project => Assert.NotNull(project.ConversationId));
+        Assert.NotNull(workflow.InspectionProfile);
+        var conversations = await store.ListConversationsAsync();
+        Assert.Equal(2, conversations.Count(conversation => conversation.Title.StartsWith("S12 Demo", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void ContextFor_UsesDistinctProjectMarkers()
+    {
+        using var store = new SqliteConversationStore(Path.Combine(Path.GetTempPath(), $"localai-s12-{Guid.NewGuid():N}.db"));
+        using var provider = new FakeProvider();
+        using var coordinator = new OperationCoordinator();
+        var workflow = new SyntheticInspectionWorkflow(provider, store, coordinator, Defaults());
+
+        var first = workflow.ContextFor(workflow.Projects[0]);
+        var second = workflow.ContextFor(workflow.Projects[1]);
+
+        Assert.Contains("PROJECT_A", first[0].Content, StringComparison.Ordinal);
+        Assert.Contains("PROJECT_B", second[0].Content, StringComparison.Ordinal);
+        Assert.NotEqual(first[0].Content, second[0].Content);
+    }
+
+    [Fact]
+    public void RejectedReview_DoesNotModifySourceObservations()
+    {
+        using var store = new SqliteConversationStore(Path.Combine(Path.GetTempPath(), $"localai-s12-{Guid.NewGuid():N}.db"));
+        using var provider = new FakeProvider();
+        using var coordinator = new OperationCoordinator();
+        var workflow = new SyntheticInspectionWorkflow(provider, store, coordinator, Defaults());
+        var project = workflow.Projects[0];
+        var original = project.Observations;
+        project.PendingReview = new InspectionReview { ReinforcementDesignation = "#5" };
+
+        workflow.Reject(project);
+
+        Assert.Equal(original, project.Observations);
+        Assert.Null(project.PendingReview);
+        Assert.Null(project.AcceptedReview);
+    }
+
+    [Fact]
+    public async Task Review_RequiresValidatedStructuredResultBeforeAccept()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"localai-s12-{Guid.NewGuid():N}.db");
+        using var store = new SqliteConversationStore(path);
+        using var provider = new FakeProvider("{\"reinforcementDesignation\":\"#5\",\"spacing\":12,\"unit\":\"inches\",\"onCenter\":true,\"deficiencies\":[\"missing dowel\"],\"missingInformation\":[]}");
+        using var coordinator = new OperationCoordinator();
+        var workflow = new SyntheticInspectionWorkflow(provider, store, coordinator, Defaults());
+        await workflow.InitializeAsync();
+
+        var result = await workflow.ReviewAsync(workflow.Projects[0]);
+
+        Assert.True(result.IsStructuredSuccess);
+        Assert.NotNull(workflow.Projects[0].PendingReview);
+        workflow.Accept(workflow.Projects[0]);
+        Assert.NotNull(workflow.Projects[0].AcceptedReview);
+    }
+
+    [Fact]
+    public async Task Review_InvalidJson_IsNotPresentedAsApplicationData()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"localai-s12-{Guid.NewGuid():N}.db");
+        using var store = new SqliteConversationStore(path);
+        using var provider = new FakeProvider("not json");
+        using var coordinator = new OperationCoordinator();
+        var workflow = new SyntheticInspectionWorkflow(provider, store, coordinator, Defaults());
+        await workflow.InitializeAsync();
+
+        var result = await workflow.ReviewAsync(workflow.Projects[0]);
+
+        Assert.Equal(StructuredValidationOutcome.MalformedJson, result.ValidationOutcome);
+        Assert.Null(workflow.Projects[0].PendingReview);
+    }
+
+    private static ProfileResolutionDefaults Defaults() => new()
+    {
+        Model = "fake-model",
+        Options = new ChatRequestOptions { Temperature = 0.1, ContextWindow = 4096, MaxOutputTokens = 2048, KeepAlive = TimeSpan.FromMinutes(15) }
+    };
+
+    private sealed class FakeProvider : IStreamingChatProvider, IStructuredChatProvider
+    {
+        private readonly string _structuredContent;
+        public FakeProvider(string structuredContent = "{}") => _structuredContent = structuredContent;
+        public string ProviderId => "sample-test";
+        public Task<ChatResponse> SendChatAsync(ChatRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<ChatResponse> SendStructuredChatAsync(StructuredChatRequest request, CancellationToken cancellationToken = default) => Task.FromResult(new ChatResponse { Content = _structuredContent, Model = "fake-model", Status = ChatCompletionStatus.Completed });
+        public IAsyncEnumerable<ChatStreamEvent> StreamChatAsync(ChatRequest request, CancellationToken cancellationToken = default) => Empty();
+        public Task<IReadOnlyList<ModelInfo>> ListModelsAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<ModelInfo>>([]);
+        public Task<bool> IsModelAvailableAsync(string modelName, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public Task<ProviderHealthStatus> CheckHealthAsync(CancellationToken cancellationToken = default) => Task.FromResult(new ProviderHealthStatus { ProviderId = ProviderId, IsReachable = true, IsModelAvailable = true, IsReady = true });
+        public void Dispose() { }
+        private static async IAsyncEnumerable<ChatStreamEvent> Empty() { await Task.CompletedTask; yield break; }
+    }
+}
