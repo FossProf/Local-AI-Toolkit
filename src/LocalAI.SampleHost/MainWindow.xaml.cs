@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
+using LocalAI.Core.Context;
 using LocalAI.Chat.Wpf;
 using LocalAI.Core.Models;
 using LocalAI.Core.Profiles;
@@ -91,9 +92,11 @@ public partial class MainWindow : Window
     {
         if (project.ConversationId is not Guid conversationId) throw new InvalidOperationException("The project conversation is unavailable.");
         if (_viewModel.IsGenerating || _workflow.IsReviewing) throw new InvalidOperationException("Finish or cancel the active operation before switching projects.");
+        _workflow.ValidateProjectContext(project);
+        var context = _workflow.ContextFor(project);
         using var lease = await _coordinator.EnterAsync();
         await _viewModel.InitializeAsync(conversationId, lease.Token, lease);
-        await _viewModel.ReplaceContextAsync(_workflow.ContextFor(project), lease);
+        await _viewModel.ReplaceContextAsync(context, lease);
         _activeProject = project;
         await Dispatcher.InvokeAsync(() =>
         {
@@ -132,9 +135,10 @@ public partial class MainWindow : Window
         try
         {
             var result = await _workflow.ReviewAsync(_activeProject);
-            ReviewOutput.Text = result.IsStructuredSuccess
-                ? FormatReview(_activeProject.PendingReview!.Review)
-                : $"Review not accepted as application data.\nInference: {result.InferenceOutcome}\nValidation: {result.ValidationOutcome}\n{result.ErrorMessage}";
+            var proposal = _activeProject.PendingReview;
+            ReviewOutput.Text = result.IsStructuredSuccess && proposal is not null
+                ? FormatReview(proposal.Review)
+                : $"Review not published as application data.\nInference: {result.InferenceOutcome}\nValidation: {result.ValidationOutcome}\n{_workflow.LastReviewPublication?.Message ?? result.ErrorMessage}";
         }
         catch (Exception ex) { ShowError(ex, "Structured review failed"); }
         finally
@@ -169,9 +173,11 @@ public partial class MainWindow : Window
 
     private Task RefreshActiveProjectContextAsync(OperationCoordinator.OperationLease operation)
     {
-        return _activeProject is null
-            ? Task.CompletedTask
-            : _viewModel.ReplaceContextAsync(_workflow.ContextFor(_activeProject), operation);
+        if (_activeProject is null) return Task.CompletedTask;
+        _workflow.EnsureConversationIdentity(_activeProject, _viewModel.ConversationId);
+        var context = _workflow.ContextFor(_activeProject);
+        _ = new HostContextSnapshot(context, new ContextBudget());
+        return _viewModel.ReplaceContextAsync(context, operation);
     }
 
     private void RestoreProjectSelection()

@@ -28,6 +28,11 @@ Remove-Item Env:\LOCALAI_RUN_LIVE_TESTS
 
 Live tests are `[SkippableFact]` and skip when `LOCALAI_RUN_LIVE_TESTS!=1`; default deterministic runs exclude `Category=Live`.
 
+## S12.2 host-integrity verification
+- Focused `SampleHostIntegrationTests`: 15 passed / 0 failed. Added coverage for source edits during active review, failed-review proposal clearing, duplicate identity rejection, mismatched conversation rejection, conflicting acceptance, and shutdown during review.
+- Full deterministic baseline before this slice was 267 tests (263 accepted baseline plus four S12.1 regressions); six S12.2 regressions bring the expected suite to 273.
+- Review publication records inference, schema validation, deserialization, and application publication separately; cancellation and source-revision checks precede proposal publication.
+
 ## S12.1 host-integrity verification
 - Focused `SampleHostIntegrationTests` cover current observation revision/context, stale proposal rejection, stable project/profile identity restoration through a second store instance, cancellation followed by recovery, project marker isolation, source-preserving rejection, validated acceptance, and invalid structured output handling.
 - Identity persistence is tested with an isolated temporary SQLite database and separate `identity.json`; the test verifies the same project conversation GUIDs and inspection profile GUID after reopening. The identity file uses explicit JSON property names and malformed identity is treated as a rebuildable host index without destructive database reset.

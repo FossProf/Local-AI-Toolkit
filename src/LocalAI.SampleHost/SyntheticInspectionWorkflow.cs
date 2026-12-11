@@ -74,6 +74,15 @@ public sealed record InspectionReviewProposal
     public required InspectionReview Review { get; init; }
 }
 
+public sealed record InspectionReviewPublicationStatus
+{
+    public required HeadlessExecutionOutcome InferenceOutcome { get; init; }
+    public required StructuredValidationOutcome ValidationOutcome { get; init; }
+    public required bool DeserializationSucceeded { get; init; }
+    public required bool Published { get; init; }
+    public required string Message { get; init; }
+}
+
 public sealed class SyntheticInspectionWorkflow
 {
     private static readonly Guid ProjectAId = Guid.Parse("5d0de2c2-07f2-4f41-a5f0-000000000012");
@@ -120,6 +129,7 @@ public sealed class SyntheticInspectionWorkflow
     public ObservableCollection<SyntheticInspectionProject> Projects { get; }
     public AiProfile? InspectionProfile { get; private set; }
     public StructuredAiResult? LastReviewResult { get; private set; }
+    public InspectionReviewPublicationStatus? LastReviewPublication { get; private set; }
     public bool IsReviewing { get; private set; }
     public static Guid ContextId => ProjectContextId;
 
@@ -127,6 +137,7 @@ public sealed class SyntheticInspectionWorkflow
     {
         await _store.InitializeAsync(cancellationToken).ConfigureAwait(false);
         var identity = await LoadIdentityAsync(cancellationToken).ConfigureAwait(false);
+        ValidateIdentity(identity);
         var profiles = await _store.ListProfilesAsync(cancellationToken).ConfigureAwait(false);
         InspectionProfile = identity.ProfileId is Guid profileId
             ? profiles.FirstOrDefault(profile => profile.Id == profileId)
@@ -187,6 +198,18 @@ public sealed class SyntheticInspectionWorkflow
         ];
     }
 
+    public void ValidateProjectContext(SyntheticInspectionProject project)
+    {
+        _ = new HostContextSnapshot(ContextFor(project), new ContextBudget());
+    }
+
+    public void EnsureConversationIdentity(SyntheticInspectionProject project, Guid? conversationId)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        if (project.ConversationId is not Guid expected || conversationId != expected)
+            throw new InvalidOperationException("The active conversation does not belong to the selected project.");
+    }
+
     public async Task<StructuredAiResult> ReviewAsync(SyntheticInspectionProject project, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(project);
@@ -198,8 +221,6 @@ public sealed class SyntheticInspectionWorkflow
         var reviewCts = CancellationTokenSource.CreateLinkedTokenSource(lease.Token, cancellationToken);
         lock (_reviewGate)
         {
-            _reviewCts?.Cancel();
-            _reviewCts?.Dispose();
             _reviewCts = reviewCts;
             IsReviewing = true;
             project.PendingReview = null;
@@ -217,20 +238,56 @@ public sealed class SyntheticInspectionWorkflow
             };
             var result = await _headless.ExecuteStructuredAsync(request, reviewCts.Token).ConfigureAwait(false);
             LastReviewResult = result;
-            if (result.IsStructuredSuccess && project.ObservationRevision == sourceRevision)
+            InspectionReviewProposal? proposal = null;
+            var deserializationSucceeded = false;
+            string publicationMessage;
+            if (!result.IsStructuredSuccess)
             {
-                project.PendingReview = new InspectionReviewProposal
-                {
-                    ProjectId = project.Id,
-                    SourceObservationRevision = sourceRevision,
-                    SourceObservations = sourceObservations,
-                    ExecutionId = executionId,
-                    Review = result.Deserialize<InspectionReview>()
-                };
+                publicationMessage = "Inference or structured validation did not produce application data.";
+            }
+            else if (reviewCts.IsCancellationRequested)
+            {
+                publicationMessage = "Review cancellation was requested before publication.";
+            }
+            else if (project.ObservationRevision != sourceRevision)
+            {
+                publicationMessage = "Source observations changed before review publication.";
             }
             else
             {
-                project.PendingReview = null;
+                try
+                {
+                    proposal = new InspectionReviewProposal
+                    {
+                        ProjectId = project.Id,
+                        SourceObservationRevision = sourceRevision,
+                        SourceObservations = sourceObservations,
+                        ExecutionId = executionId,
+                        Review = result.Deserialize<InspectionReview>()
+                    };
+                    deserializationSucceeded = true;
+                    publicationMessage = "Validated review was published for the captured source revision.";
+                }
+                catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+                {
+                    publicationMessage = $"Structured output could not be deserialized as an inspection review: {ex.Message}";
+                }
+            }
+
+            lock (_reviewGate)
+            {
+                var stillCurrent = ReferenceEquals(_reviewCts, reviewCts);
+                var canPublish = stillCurrent && proposal is not null && !reviewCts.IsCancellationRequested
+                    && project.ObservationRevision == sourceRevision;
+                project.PendingReview = canPublish ? proposal : null;
+                LastReviewPublication = new InspectionReviewPublicationStatus
+                {
+                    InferenceOutcome = result.InferenceOutcome,
+                    ValidationOutcome = result.ValidationOutcome,
+                    DeserializationSucceeded = deserializationSucceeded,
+                    Published = canPublish,
+                    Message = canPublish ? publicationMessage : (stillCurrent ? publicationMessage : "Review was superseded before publication.")
+                };
             }
 
             return result;
@@ -248,12 +305,15 @@ public sealed class SyntheticInspectionWorkflow
 
     public void CancelReview()
     {
-        lock (_reviewGate) _reviewCts?.Cancel();
+        CancellationTokenSource? reviewCts;
+        lock (_reviewGate) reviewCts = _reviewCts;
+        reviewCts?.Cancel();
     }
 
     public void Accept(SyntheticInspectionProject project)
     {
         ArgumentNullException.ThrowIfNull(project);
+        using var lease = _coordinator.EnterAsync().GetAwaiter().GetResult();
         var proposal = project.PendingReview ?? throw new InvalidOperationException("There is no validated review to accept.");
         if (proposal.ProjectId != project.Id || proposal.SourceObservationRevision != project.ObservationRevision || proposal.SourceObservations != project.Observations)
         {
@@ -269,7 +329,24 @@ public sealed class SyntheticInspectionWorkflow
     public void Reject(SyntheticInspectionProject project)
     {
         ArgumentNullException.ThrowIfNull(project);
+        using var lease = _coordinator.EnterAsync().GetAwaiter().GetResult();
         project.PendingReview = null;
+    }
+
+    private void ValidateIdentity(SampleHostIdentityDocument identity)
+    {
+        if (identity.ProjectConversationIds is null)
+            throw new InvalidDataException("SampleHost identity document has no project mapping object.");
+
+        var knownProjects = Projects.Select(project => project.Id.ToString("D")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var seenConversations = new HashSet<Guid>();
+        foreach (var mapping in identity.ProjectConversationIds)
+        {
+            if (!knownProjects.Contains(mapping.Key) || !Guid.TryParse(mapping.Key, out var projectId) || projectId == Guid.Empty)
+                throw new InvalidDataException($"SampleHost identity contains an unknown or malformed project identity '{mapping.Key}'.");
+            if (mapping.Value == Guid.Empty || !seenConversations.Add(mapping.Value))
+                throw new InvalidDataException("SampleHost identity contains a missing or duplicate conversation identity.");
+        }
     }
 
     private async Task<bool> ConversationMatchesProfileAsync(Guid conversationId, Guid profileId, CancellationToken cancellationToken)
@@ -292,12 +369,11 @@ public sealed class SyntheticInspectionWorkflow
         {
             await using var stream = File.OpenRead(_identityPath);
             return await JsonSerializer.DeserializeAsync<SampleHostIdentityDocument>(stream, cancellationToken: cancellationToken).ConfigureAwait(false)
-                ?? new SampleHostIdentityDocument();
+                ?? throw new InvalidDataException("SampleHost identity document is null.");
         }
-        catch (JsonException)
+        catch (JsonException ex)
         {
-            // Identity is a recoverable host-side index. Preserve the database and rebuild mappings.
-            return new SampleHostIdentityDocument();
+            throw new InvalidDataException("SampleHost identity document is malformed.", ex);
         }
     }
 

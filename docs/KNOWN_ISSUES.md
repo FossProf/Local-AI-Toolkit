@@ -1,5 +1,9 @@
 # Known Issues - LocalAI Toolkit
 
+## S12.2 verification limitations
+- Desktop launch and qwen2.5:7b workflow evidence remain environment-dependent and are reported separately from deterministic host-path guarantees.
+- Successful model inference does not imply a current application proposal; publication requires current identity, source revision, cancellation, validation, and deserialization checks.
+
 ## KI-001 - .NET 10 SDK not installed system-wide (environment)
 - **Observed:** 2026-12-07
 - **Severity:** Medium (environment)

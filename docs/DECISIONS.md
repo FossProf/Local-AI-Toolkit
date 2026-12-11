@@ -234,3 +234,9 @@
 - SampleHost receives current observations through explicit, untrusted conversation context. Context is refreshed under the same operation lease as project/conversation publication; no implicit retrieval or raw context persistence is added.
 - Stable project GUIDs, conversation GUID mappings, and the inspection profile GUID are stored in a host-only identity index beside a dedicated SampleHost database. Display names remain non-authoritative, and malformed index metadata is rebuilt without destructive database reset.
 - Review acceptance is a separate derived-data action. A proposal is bound to project, exact source revision/snapshot, and execution identity; source edits, cancellation, failure, or shutdown invalidate it.
+
+# S12.2 decisions
+
+- Treat inference completion, structured validation, typed deserialization, and application proposal publication as separate outcomes. Only a current, non-cancelled, identity-matching result may become a pending proposal.
+- Clear prior proposals at review admission and retain the shared operation lease through result publication and cleanup. Cancellation callbacks run outside application state locks; stale results cannot republish after source edits or shutdown.
+- Validate identity mappings before association and reject duplicate or malformed conversation GUIDs. The SampleHost database remains dedicated and existing persisted records are never silently reassigned.

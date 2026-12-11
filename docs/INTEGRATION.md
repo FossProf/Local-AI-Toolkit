@@ -1,6 +1,6 @@
 # Independent host integration
 
-S12.1 hardens the S12 composition boundary. The example below is the host-owned composition shape; the host supplies identity, storage, coordinator, and context while reusable Core/Chat contracts remain application-agnostic.
+S12.2 hardens the S12 composition boundary and separates inference, validation, deserialization, and application proposal publication. The example below is the host-owned composition shape; the host supplies identity, storage, coordinator, and context while reusable Core/Chat contracts remain application-agnostic.
 
 ```csharp
 var coordinator = new OperationCoordinator();
@@ -21,7 +21,7 @@ S12 demonstrates application-directed composition in `LocalAI.SampleHost` using 
 
 Persistent project conversations are created from a resolved profile and retain their profile provenance and complete configuration snapshot. Each project has a separate conversation identity and a conversation-scoped synthetic `HostContextItem`; context is never implicitly persisted as a user turn. The host switches the embedded chat to the selected project conversation and refreshes its context.
 
-SampleHost stores its project-to-conversation/profile GUID mapping in a dedicated `identity.json` beside its dedicated SQLite database. Display names are presentation only. Missing or malformed identity metadata is rebuilt without resetting the database; legacy S12 demo data is not imported automatically. Observation text, revisions, pending proposals, accepted derived reviews, and active selection are session-only.
+SampleHost stores its project-to-conversation/profile GUID mapping in a dedicated `identity.json` beside `%LOCALAPPDATA%\\Local AI Toolkit\\SampleHost\\conversations.db`. Display names are presentation only. Malformed or duplicate identity metadata is rejected without resetting the database; legacy S12 demo data is not imported automatically. Observation text, revisions, pending proposals, accepted derived reviews, and active selection are session-only.
 
 The inspection review uses `HeadlessAiService.ExecuteStructuredAsync` with a dedicated synthetic profile, explicit project context, and a bounded JSON Schema. A result is application data only when inference completed, validation is `Valid`, and typed deserialization succeeds. Accept stores the derived review in the selected synthetic project; reject discards it. Neither operation changes the original observation text. Schema validity does not establish engineering accuracy or compliance.
 
