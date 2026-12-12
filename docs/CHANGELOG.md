@@ -1,5 +1,10 @@
 # Changelog - LocalAI Toolkit
 
+### Fixed (S16.5.1 - Final acceptance closure; pending external review)
+- Added immutable audit-safe `ToolExecutionEvidence` without raw arguments, output, authorization context, exception details, or diagnostic text. Added a focused projection-boundary regression; the combined execution/approval focus passes 54/54.
+- Deadline timer disposal now awaits callback completion before cancellation resources are released; execution ownership remains held through terminal evidence construction.
+- Approval expiration, retention, and replay behavior was verified through the existing deterministic approval regressions; no demonstrated defect required correction.
+
 ### Fixed (S16.5 - Execution evidence and final acceptance; pending external review)
 - Removed the independent real-time deadline CTS timer; the injected `TimeProvider` timer now provides the only cooperative cancellation signal, while monotonic elapsed time classifies deadlines.
 - Kept execution ownership through handler completion, validation, cleanup, final classification, and terminal result construction. Added sanitized immutable evidence, side-effect uncertainty, bounded diagnostics, and safe retention of only correlated successful schema-valid output.

@@ -22,6 +22,17 @@ public sealed class ToolExecutionTests
         Assert.True(result.OutputValidation.IsValid);
         Assert.Equal(ToolInvocationStatus.Succeeded, result.HandlerReportedStatus);
         Assert.NotNull(result.HandlerResult);
+        Assert.Equal(result.Identity.ExecutionId, result.AuditEvidence.ExecutionId);
+        Assert.Equal(result.Request.Invocation.Request.InvocationId, result.AuditEvidence.InvocationId);
+        Assert.Equal(ToolExecutionStatus.Succeeded, result.AuditEvidence.FinalStatus);
+        Assert.True(result.AuditEvidence.OutputValidationSucceeded);
+        Assert.True(result.AuditEvidence.SideEffectsMayHaveOccurred);
+        var auditNames = typeof(ToolExecutionEvidence).GetProperties().Select(property => property.Name).ToHashSet(StringComparer.Ordinal);
+        Assert.DoesNotContain("Arguments", auditNames);
+        Assert.DoesNotContain("OutputJson", auditNames);
+        Assert.DoesNotContain("Context", auditNames);
+        Assert.DoesNotContain("Diagnostics", auditNames);
+        Assert.DoesNotContain("Exception", auditNames);
         Assert.Equal(1, handler.Count);
     }
 
@@ -41,6 +52,28 @@ public sealed class ToolExecutionTests
             ToolExecutionErrorKind.HandlerFailure,
             "sanitized handler failure",
             Enumerable.Repeat(new string('x', ToolExecutionLimits.MaxDiagnosticCharacters), 9)));
+    }
+
+    [Fact]
+    public async Task AuditEvidenceProjectionExcludesOperationalAndAuthorizationData()
+    {
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly);
+        var handlers = new ToolHandlerRegistry();
+        handlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation =>
+            new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{\"secret\":true}")));
+        var result = await CreateCoordinator(setup, handlers, new ToolApprovalCoordinator())
+            .ExecuteAsync(CreateRequest(setup));
+
+        Assert.Equal(ToolExecutionStatus.Succeeded, result.AuditEvidence.FinalStatus);
+        Assert.Equal(setup.Identity, result.AuditEvidence.Registration);
+        Assert.NotNull(result.HandlerResult);
+        var names = typeof(ToolExecutionEvidence).GetProperties().Select(property => property.Name).ToHashSet(StringComparer.Ordinal);
+        Assert.DoesNotContain("Arguments", names);
+        Assert.DoesNotContain("OutputJson", names);
+        Assert.DoesNotContain("Context", names);
+        Assert.DoesNotContain("Policy", names);
+        Assert.DoesNotContain("Diagnostics", names);
+        Assert.DoesNotContain("Exception", names);
     }
 
     [Fact]
@@ -222,6 +255,9 @@ public sealed class ToolExecutionTests
         Assert.Null(result.HandlerResult);
         Assert.Equal(ToolInvocationStatus.Succeeded, result.HandlerReportedStatus);
         Assert.Equal(ToolHandlerCompletionStatus.Returned, result.HandlerCompletion);
+        Assert.Equal(ToolExecutionStatus.Cancelled, result.AuditEvidence.FinalStatus);
+        Assert.Equal(ToolExecutionErrorKind.Cancellation, result.AuditEvidence.ErrorKind);
+        Assert.Null(result.AuditEvidence.CleanupErrorKind);
     }
 
     [Fact]

@@ -318,6 +318,52 @@ public sealed class ToolOutputValidationResult
     public IReadOnlyList<string> Diagnostics { get; }
 }
 
+public sealed class ToolExecutionEvidence
+{
+    internal ToolExecutionEvidence(
+        ToolExecutionRequest request,
+        ToolExecutionStatus status,
+        ToolExecutionAdmissionReason admissionReason,
+        bool handlerInvoked,
+        ToolHandlerCompletionStatus handlerCompletion,
+        ToolInvocationStatus? handlerReportedStatus,
+        ToolOutputValidationResult outputValidation,
+        ToolExecutionError? error,
+        ToolExecutionError? cleanupError,
+        TimeSpan elapsed)
+    {
+        ExecutionId = request.Identity.ExecutionId;
+        InvocationId = request.Invocation.Request.InvocationId;
+        Registration = request.Invocation.Registration;
+        AdmissionReason = admissionReason;
+        HandlerInvoked = handlerInvoked;
+        HandlerCompletion = handlerCompletion;
+        HandlerReportedStatus = handlerReportedStatus;
+        OutputValidationApplicable = outputValidation.IsApplicable;
+        OutputValidationSucceeded = outputValidation.IsValid;
+        FinalStatus = status;
+        ErrorKind = error?.Kind;
+        CleanupErrorKind = cleanupError?.Kind;
+        Elapsed = elapsed;
+        SideEffectsMayHaveOccurred = handlerInvoked;
+    }
+
+    public Guid ExecutionId { get; }
+    public Guid InvocationId { get; }
+    public ToolRegistrationIdentity Registration { get; }
+    public ToolExecutionAdmissionReason AdmissionReason { get; }
+    public bool HandlerInvoked { get; }
+    public ToolHandlerCompletionStatus HandlerCompletion { get; }
+    public ToolInvocationStatus? HandlerReportedStatus { get; }
+    public bool OutputValidationApplicable { get; }
+    public bool OutputValidationSucceeded { get; }
+    public ToolExecutionStatus FinalStatus { get; }
+    public ToolExecutionErrorKind? ErrorKind { get; }
+    public ToolExecutionErrorKind? CleanupErrorKind { get; }
+    public TimeSpan Elapsed { get; }
+    public bool SideEffectsMayHaveOccurred { get; }
+}
+
 public sealed class ToolExecutionResult
 {
     internal ToolExecutionResult(
@@ -344,6 +390,7 @@ public sealed class ToolExecutionResult
         Error = error;
         CleanupError = cleanupError;
         Elapsed = elapsed;
+        AuditEvidence = new ToolExecutionEvidence(request, status, admissionReason, handlerInvoked, handlerCompletion, handlerReportedStatus, outputValidation, error, cleanupError, elapsed);
     }
 
     public ToolExecutionRequest Request { get; }
@@ -359,6 +406,7 @@ public sealed class ToolExecutionResult
     public ToolExecutionError? Error { get; }
     public ToolExecutionError? CleanupError { get; }
     public TimeSpan Elapsed { get; }
+    public ToolExecutionEvidence AuditEvidence { get; }
 }
 
 public sealed class ToolExecutionCoordinator
@@ -478,7 +526,11 @@ public sealed class ToolExecutionCoordinator
         }
         finally
         {
-            try { deadlineTimer?.Dispose(); }
+            try
+            {
+                if (deadlineTimer is not null)
+                    await deadlineTimer.DisposeAsync().ConfigureAwait(false);
+            }
             catch (Exception) { cleanupError ??= new ToolExecutionError(ToolExecutionErrorKind.HandlerFailure, "Execution resource cleanup failed."); }
             try { linkedSource?.Dispose(); }
             catch (Exception) { cleanupError ??= new ToolExecutionError(ToolExecutionErrorKind.HandlerFailure, "Execution resource cleanup failed."); }
