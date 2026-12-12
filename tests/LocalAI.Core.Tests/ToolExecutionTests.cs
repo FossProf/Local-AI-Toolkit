@@ -129,9 +129,11 @@ public sealed class ToolExecutionTests
 
         Assert.Equal(ToolExecutionStatus.Cancelled, rejected.Status);
         Assert.False(rejected.HandlerInvoked);
+        Assert.Equal(ToolHandlerCompletionStatus.NotInvoked, rejected.HandlerCompletion);
         Assert.Equal(ToolExecutionStatus.Rejected, competing.Status);
         Assert.Equal(ToolExecutionAdmissionReason.Busy, competing.AdmissionReason);
         Assert.Equal(ToolExecutionStatus.Cancelled, completed.Status);
+        Assert.Equal(ToolHandlerCompletionStatus.Returned, completed.HandlerCompletion);
     }
 
     [Fact]
@@ -151,8 +153,10 @@ public sealed class ToolExecutionTests
 
         Assert.Equal(ToolExecutionStatus.Failed, failed.Status);
         Assert.Equal(ToolExecutionErrorKind.HandlerFailure, failed.Error!.Kind);
+        Assert.Equal(ToolHandlerCompletionStatus.Faulted, failed.HandlerCompletion);
         Assert.DoesNotContain("secret", failed.Error.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(ToolExecutionStatus.InvalidHandlerResult, malformed.Status);
+        Assert.Equal(ToolHandlerCompletionStatus.Returned, malformed.HandlerCompletion);
     }
 
     [Fact]
@@ -191,6 +195,29 @@ public sealed class ToolExecutionTests
         Assert.Equal(ToolExecutionStatus.Cancelled, result.Status);
         Assert.Equal(ToolExecutionErrorKind.Cancellation, result.Error!.Kind);
         Assert.True(result.HandlerInvoked);
+        Assert.NotNull(result.HandlerResult);
+        Assert.Equal(ToolHandlerCompletionStatus.Returned, result.HandlerCompletion);
+    }
+
+    [Fact]
+    public async Task ElapsedDeadlineOverridesSuccessfulReturnAndPreservesEvidence()
+    {
+        var clock = new ManualTimeProvider();
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly);
+        var handlers = new ToolHandlerRegistry();
+        handlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation =>
+        {
+            clock.Advance(TimeSpan.FromSeconds(2));
+            return new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}");
+        }));
+        var authority = new ToolExecutionAuthority(new ToolAuthorizationAuthority(setup.Policy, setup.Scope));
+        var coordinator = new ToolExecutionCoordinator(setup.Registry, handlers, new ToolApprovalCoordinator(), authority, clock);
+
+        var result = await coordinator.ExecuteAsync(new ToolExecutionRequest(setup.Invocation, setup.Context, setup.Decision, deadline: TimeSpan.FromSeconds(1)));
+
+        Assert.Equal(ToolExecutionStatus.TimedOut, result.Status);
+        Assert.Equal(ToolExecutionErrorKind.Timeout, result.Error!.Kind);
+        Assert.Equal(ToolHandlerCompletionStatus.Returned, result.HandlerCompletion);
         Assert.NotNull(result.HandlerResult);
     }
 
@@ -553,6 +580,7 @@ public sealed class ToolExecutionTests
         Assert.Equal(ToolExecutionErrorKind.Timeout, result.Error!.Kind);
         Assert.True(result.HandlerInvoked);
         Assert.True(handler.Completed);
+        Assert.Equal(ToolHandlerCompletionStatus.Returned, result.HandlerCompletion);
     }
 
     [Fact]
@@ -587,7 +615,7 @@ public sealed class ToolExecutionTests
     [Fact]
     public async Task ExpiredApprovalCannotExecute()
     {
-        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
+        var clock = new ManualTimeProvider();
         var setup = CreateSetup(ToolRiskClassification.Modification);
         var handlers = new ToolHandlerRegistry();
         handlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}")));
@@ -690,10 +718,17 @@ public sealed class ToolExecutionTests
         }
     }
 
-    private sealed class ManualTimeProvider(DateTimeOffset initial) : TimeProvider
+    private sealed class ManualTimeProvider : TimeProvider
     {
-        private DateTimeOffset _now = initial;
+        private long _timestamp;
+        private DateTimeOffset _now = DateTimeOffset.UnixEpoch;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => _timestamp;
+        public void Advance(TimeSpan duration)
+        {
+            _timestamp += duration.Ticks;
+            _now += duration;
+        }
         public override DateTimeOffset GetUtcNow() => _now;
-        public void Advance(TimeSpan duration) => _now += duration;
     }
 }

@@ -273,6 +273,12 @@ After successful admission, `ToolExecutionCoordinator` owns the operation throug
 
 Finalization uses one precedence rule: an observed deadline overrides caller cancellation; caller cancellation overrides handler/result classification; handler/result classification precedes output-schema validation. The same rule is applied before invocation, after handler completion or fault, after output validation, and before result publication. An unrelated `OperationCanceledException` is classified as handler failure. The returned handler result is retained as evidence when timeout, cancellation, or validation changes the final outcome. These statuses describe the request outcome only and make no claim that handler side effects were undone. Core does not own or dispose handlers.
 
+## S16.4.1 final outcome consistency
+
+Admitted execution collects initialization, handler, validation, and cleanup evidence before one `ClassifyFinalOutcome` call. Its precedence is: deadline exceeded; caller cancellation; initialization or execution failure; invalid handler result; output-schema violation; successful execution. Explicit handler-reported failed or cancelled statuses remain the result when no higher-precedence condition applies. Status and typed error are produced together by this classifier.
+
+`ToolExecutionCoordinator` accepts an optional `TimeProvider`. The deadline start is captured immediately after admission; monotonic `GetElapsedTime` determines whether the deadline was breached. A provider timer only cancels the handler cooperatively and is not authoritative for classification. The deadline is observed before invocation, after handler completion/fault, after validation, and before publication. `ToolHandlerCompletionStatus` distinguishes not invoked, normal return, fault, and cancellation exception. Cleanup is attempted independently for each owned in-memory resource; a bounded `CleanupError` is retained without replacing the primary evidence or claiming side effects were reversed.
+
 ## S12 independent host composition
 
 `LocalAI.SampleHost` is an application-bound demonstration that consumes only public contracts from Core, Storage, Ollama, and Chat.Wpf. It owns exactly one provider, store, operation coordinator, embedded chat view model, and headless service. Chat and structured review share the provider and coordinator; the host closes admission and drains operations before disposing those resources.

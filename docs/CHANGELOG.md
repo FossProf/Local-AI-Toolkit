@@ -1,5 +1,10 @@
 # Changelog - LocalAI Toolkit
 
+### Fixed (S16.4.1 - Final outcome consistency; pending external review)
+- Unified admitted execution finalization behind one classifier with deterministic deadline, cancellation, failure, invalid-result, schema, and success precedence.
+- Added injectable monotonic deadline timing, explicit handler completion evidence, independent cleanup attempts, and bounded cleanup diagnostics that do not replace primary execution evidence.
+- Added elapsed-deadline and completion-evidence regressions; the focused execution/approval suite now passes 52/52.
+
 ### Fixed (S16.4 - Execution finalization and cancellation integrity; pending external review)
 - Separated public approval consumption from the internal admission-only path; public consumption participates in composition synchronization while internal consumption requires ownership of the attached shared admission gate.
 - Kept admitted execution ownership through cancellation-source setup, handler completion or fault, output validation, result construction, and cleanup, with deterministic deadline/cancellation precedence and recovery for subsequent execution.
