@@ -1,7 +1,7 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S13.1 - Tool contract integrity
+- **Slice:** S15.1 - Approval lifecycle integrity
 - **Status:** Implemented (pending external review; no self-approval)
 
 ## S0/S0.1/S1/S2 status
@@ -23,7 +23,7 @@
 - `ToolPermissionPolicy`, `ToolPermissionEvaluationContext`, `ToolPermissionEvaluator`, immutable scope/grant/denial contracts, and typed permission decisions implement deny-by-default host authorization. Decisions require a current registry-bound invocation and exact trusted scope grant; modification is approval-required, destructive/system classifications are denied, and explicit denials take precedence. S14 remains pending external review.
 - S14.1 binds decisions to the exact validated invocation argument fingerprint and immutable policy snapshot ID. It rejects malformed registration/scope identities and unknown classifications fail closed. Focused permission/registry tests pass 36/36; the final full suite passed 313/313 before a nullable/style-only cleanup. S14.1 remains pending external review.
 - `ToolApprovalCoordinator` creates approval requests only from fresh `ApprovalRequired` decisions, binds them to invocation fingerprint, registration, policy snapshot, and trusted scope, and resolves them exactly once through immutable terminal snapshots. Approval is host-controlled and never executes a tool.
-- S15 focused approval/permission/registry tests pass 46/46. The coordinator supports deterministic expiry with injected `TimeProvider`, cancellation, rejection, invalidation, bounded previews/pending count, concurrent single-winner resolution, and non-executing admission eligibility checks. S15 remains pending external review.
+- S15.1 adds approved-request expiry eligibility, exact deadline rechecking before approval publication, deterministic terminal cleanup with bounded total retention, typed expiration admission results, premature explicit-expiration rejection, and atomic duplicate pending-request rejection. Focused approval/permission/registry tests pass 53/53; the full deterministic Release suite passes 330/330 (Core 127, Ollama 84, Benchmarks 15, Storage 47, WPF 57). S15.1 remains pending external review.
 
 ## S12.2 implementation status
 - SampleHost distinguishes inference, structured validation, deserialization, and application proposal publication. Reviews clear prior proposals on admission and reject cancelled, stale, or failed results.

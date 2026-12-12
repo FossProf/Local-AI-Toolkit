@@ -3,6 +3,7 @@ namespace LocalAI.Core.Tools;
 public static class ToolApprovalLimits
 {
     public const int MaxPendingRequests = 256;
+    public const int MaxRetainedRequests = 1024;
     public const int MaxPreviewCharacters = 4096;
     public const int MaxDiagnosticCharacters = 4096;
     public static readonly TimeSpan MaximumLifetime = TimeSpan.FromDays(7);
@@ -92,6 +93,7 @@ public enum ToolApprovalAdmissionReason
     Eligible,
     UnknownRequest,
     NotApproved,
+    ApprovalExpired,
     InvocationMismatch,
     RegistrationMismatch,
     PolicyMismatch,
@@ -120,6 +122,12 @@ public sealed class ToolApprovalAdmissionResult
 
 public sealed class ToolApprovalCoordinator
 {
+    private readonly record struct ApprovalKey(
+        string InvocationFingerprint,
+        ToolRegistrationIdentity Registration,
+        Guid PolicyId,
+        ToolScopeIdentity Scope);
+
     private sealed class Entry
     {
         public required Guid RequestId { get; init; }
@@ -178,8 +186,13 @@ public sealed class ToolApprovalCoordinator
         lock (_gate)
         {
             ExpireDueLocked(now);
+            RemoveTerminalLocked(ToolApprovalLimits.MaxRetainedRequests - 1);
             if (_entries.Values.Count(item => item.Status == ToolApprovalStatus.Pending) >= ToolApprovalLimits.MaxPendingRequests)
                 throw new InvalidOperationException("The pending approval request limit has been reached.");
+            if (_entries.Count >= ToolApprovalLimits.MaxRetainedRequests)
+                throw new InvalidOperationException("The retained approval request limit has been reached; remove terminal requests before creating another.");
+            if (_entries.Values.Any(item => item.Status == ToolApprovalStatus.Pending && Key(item) == Key(entry)))
+                throw new InvalidOperationException("An active approval request already exists for this invocation, registration, policy, and scope.");
             _entries.Add(entry.RequestId, entry);
             return Snapshot(entry);
         }
@@ -203,6 +216,16 @@ public sealed class ToolApprovalCoordinator
         }
     }
 
+    public int RemoveTerminalRequests(int maximumToRemove = int.MaxValue)
+    {
+        if (maximumToRemove < 0) throw new ArgumentOutOfRangeException(nameof(maximumToRemove));
+        lock (_gate)
+        {
+            ExpireDueLocked(_timeProvider.GetUtcNow());
+            return RemoveTerminalLocked(maximumToRemove);
+        }
+    }
+
     public ToolApprovalRequestSnapshot Approve(Guid requestId, ToolRegistry registry, ToolPermissionEvaluationContext context)
     {
         ArgumentNullException.ThrowIfNull(registry);
@@ -221,6 +244,8 @@ public sealed class ToolApprovalCoordinator
             if (!Matches(entry, context)) return ResolveLocked(entry, ToolApprovalStatus.Invalidated, ToolApprovalResolutionReason.InvalidatedByStateChange);
             if (!registry.IsCurrent(context.Invocation))
                 return ResolveLocked(entry, ToolApprovalStatus.Invalidated, ToolApprovalResolutionReason.InvalidatedByRegistrationChange);
+            if (_timeProvider.GetUtcNow() >= entry.ExpiresAt)
+                return ResolveLocked(entry, ToolApprovalStatus.Expired, ToolApprovalResolutionReason.ExpiredByClock);
             var fresh = new ToolPermissionEvaluator().Evaluate(registry, context);
             if (!fresh.Matches(context.Invocation, context.Policy, context.Scope) || fresh.Outcome != ToolPermissionDecisionOutcome.ApprovalRequired)
                 return ResolveLocked(entry, ToolApprovalStatus.Invalidated, ToolApprovalResolutionReason.InvalidatedByPermissionChange);
@@ -231,7 +256,18 @@ public sealed class ToolApprovalCoordinator
 
     public ToolApprovalRequestSnapshot Reject(Guid requestId) => Resolve(requestId, ToolApprovalStatus.Rejected, ToolApprovalResolutionReason.RejectedByHost);
     public ToolApprovalRequestSnapshot Cancel(Guid requestId) => Resolve(requestId, ToolApprovalStatus.Cancelled, ToolApprovalResolutionReason.CancelledByHost);
-    public ToolApprovalRequestSnapshot Expire(Guid requestId) => Resolve(requestId, ToolApprovalStatus.Expired, ToolApprovalResolutionReason.ExpiredByClock);
+    public ToolApprovalRequestSnapshot Expire(Guid requestId)
+    {
+        lock (_gate)
+        {
+            if (!_entries.TryGetValue(requestId, out var entry)) throw new KeyNotFoundException("Approval request was not found.");
+            if (entry.Status == ToolApprovalStatus.Expired) return Snapshot(entry);
+            if (entry.Status != ToolApprovalStatus.Pending) throw new InvalidOperationException("Approval request is already resolved.");
+            if (_timeProvider.GetUtcNow() < entry.ExpiresAt)
+                throw new InvalidOperationException("Approval request has not reached its expiration deadline.");
+            return ResolveLocked(entry, ToolApprovalStatus.Expired, ToolApprovalResolutionReason.ExpiredByClock);
+        }
+    }
     public ToolApprovalRequestSnapshot Invalidate(Guid requestId) => Resolve(requestId, ToolApprovalStatus.Invalidated, ToolApprovalResolutionReason.InvalidatedByStateChange);
 
     public ToolApprovalAdmissionResult CheckAdmission(Guid requestId, ToolRegistry registry, ToolPermissionEvaluationContext context)
@@ -243,6 +279,7 @@ public sealed class ToolApprovalCoordinator
             ExpireDueLocked(_timeProvider.GetUtcNow());
             if (!_entries.TryGetValue(requestId, out var entry)) return Admission(requestId, context, false, ToolApprovalAdmissionReason.UnknownRequest);
             if (entry.Status != ToolApprovalStatus.Approved) return Admission(requestId, context, false, ToolApprovalAdmissionReason.NotApproved);
+            if (_timeProvider.GetUtcNow() >= entry.ExpiresAt) return Admission(requestId, context, false, ToolApprovalAdmissionReason.ApprovalExpired);
             if (!registry.IsCurrent(context.Invocation)) return Admission(requestId, context, false, ToolApprovalAdmissionReason.StaleRegistration);
             if (entry.Invocation.ArgumentsFingerprint != context.Invocation.ArgumentsFingerprint) return Admission(requestId, context, false, ToolApprovalAdmissionReason.InvocationMismatch);
             if (entry.Registration != context.Invocation.Registration) return Admission(requestId, context, false, ToolApprovalAdmissionReason.RegistrationMismatch);
@@ -274,8 +311,14 @@ public sealed class ToolApprovalCoordinator
     private ToolApprovalRequestSnapshot ResolveLocked(Entry entry, ToolApprovalStatus status, ToolApprovalResolutionReason reason)
     {
         if (entry.Status != ToolApprovalStatus.Pending) throw new InvalidOperationException("Approval request is already resolved.");
+        var resolvedAt = _timeProvider.GetUtcNow();
+        if (status == ToolApprovalStatus.Approved && resolvedAt >= entry.ExpiresAt)
+        {
+            status = ToolApprovalStatus.Expired;
+            reason = ToolApprovalResolutionReason.ExpiredByClock;
+        }
         entry.Status = status;
-        entry.Resolution = new ToolApprovalResolution(Guid.NewGuid(), status, reason, _timeProvider.GetUtcNow());
+        entry.Resolution = new ToolApprovalResolution(Guid.NewGuid(), status, reason, resolvedAt);
         return Snapshot(entry);
     }
 
@@ -290,6 +333,21 @@ public sealed class ToolApprovalCoordinator
         && entry.Registration == context.Invocation.Registration
         && entry.PolicyId == context.Policy.PolicyId
         && entry.Scope == context.Scope;
+
+    private static ApprovalKey Key(Entry entry) => new(entry.Invocation.ArgumentsFingerprint, entry.Registration, entry.PolicyId, entry.Scope);
+
+    private int RemoveTerminalLocked(int maximumToRemove)
+    {
+        if (maximumToRemove == 0) return 0;
+        var terminal = _entries.Values
+            .Where(entry => entry.Status != ToolApprovalStatus.Pending)
+            .OrderBy(entry => entry.Resolution?.ResolvedAt ?? entry.CreatedAt)
+            .ThenBy(entry => entry.RequestId)
+            .Take(maximumToRemove)
+            .ToArray();
+        foreach (var entry in terminal) _entries.Remove(entry.RequestId);
+        return terminal.Length;
+    }
 
     private static ToolApprovalRequestSnapshot Snapshot(Entry entry) => new(entry.RequestId, entry.Invocation, entry.PermissionDecision, entry.Scope, entry.Preview, entry.CreatedAt, entry.ExpiresAt, entry.Status, entry.Resolution);
 

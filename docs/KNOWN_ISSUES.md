@@ -151,6 +151,7 @@
 
 - **Status:** Implemented; pending external review.
 - **Description:** Approval is an in-process host-owned lifecycle only. It does not execute tools, expose resolution to model discovery, persist approvals, provide UI, or implement atomic single-use execution consumption. Future admission must recheck current registration, policy, trusted scope, and exact invocation before execution.
+- **S15.1 note:** Approved snapshots preserve their historical resolution after expiry, but admission eligibility ends at `ExpiresAt`. Terminal records are bounded and removable in memory; no persistent audit retention exists. Duplicate active requests are rejected by exact invocation fingerprint, registration, policy, and scope identity.
 
 ## KI-024 - S12 host workflow live verification
 

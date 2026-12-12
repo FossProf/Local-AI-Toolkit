@@ -24,6 +24,10 @@
 - Added instance-scoped thread-safe `ToolApprovalCoordinator` with fresh ApprovalRequired admission, exact invocation/registration/policy/scope binding, terminal single-winner resolution, injectable-clock expiry, invalidation, cancellation, rejection, and non-executing future admission checks.
 - Preserved separation from tool execution, approval UI, persistence, model authority, and handler dispatch.
 
+### Fixed (S15.1 - Approval lifecycle integrity; pending external review)
+- Expired approved requests now retain historical resolution while failing future admission with a typed expiration reason.
+- Added exact-deadline approval checks, deterministic terminal cleanup with bounded retention, and atomic duplicate pending-request rejection.
+
 ### Fixed (S12.2 - Host publication and isolation integrity; pending external review)
 - Distinguished inference, schema validation, deserialization, and application proposal publication outcomes; cleared stale proposals on admitted review and rejected cancelled, failed, and stale results.
 - Added controlled regressions for source edits during review, failed review, cancellation/shutdown, conflicting acceptance, duplicate identity mappings, and mismatched project/conversation sends.
