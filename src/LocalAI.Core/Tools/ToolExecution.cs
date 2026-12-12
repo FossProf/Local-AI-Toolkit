@@ -212,7 +212,8 @@ public enum ToolExecutionErrorKind
     HandlerFailure,
     InvalidHandlerResult,
     Cancellation,
-    Timeout
+    Timeout,
+    CancellationCallbackFailure
 }
 
 public enum ToolHandlerCompletionStatus
@@ -417,15 +418,23 @@ public sealed class ToolExecutionCoordinator
     private readonly ToolApprovalCoordinator _approvals;
     private readonly ToolExecutionAuthority _authority;
     private readonly TimeProvider _timeProvider;
+    private readonly Func<string, string, IReadOnlyList<string>> _validateInstance;
     private bool _active;
 
     public ToolExecutionCoordinator(ToolRegistry registry, ToolHandlerRegistry handlers, ToolApprovalCoordinator approvals, ToolExecutionAuthority authority, TimeProvider? timeProvider = null)
+        : this(registry, handlers, approvals, authority, timeProvider,
+            static (schema, json) => StructuredSchemaValidator.ValidateInstance(schema, json))
+    {
+    }
+
+    internal ToolExecutionCoordinator(ToolRegistry registry, ToolHandlerRegistry handlers, ToolApprovalCoordinator approvals, ToolExecutionAuthority authority, TimeProvider? timeProvider, Func<string, string, IReadOnlyList<string>> validateInstance)
     {
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         _handlers = handlers ?? throw new ArgumentNullException(nameof(handlers));
         _approvals = approvals ?? throw new ArgumentNullException(nameof(approvals));
         _authority = authority ?? throw new ArgumentNullException(nameof(authority));
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _validateInstance = validateInstance;
         _authority.Attach(_registry, _handlers, _approvals);
     }
 
@@ -449,8 +458,25 @@ public sealed class ToolExecutionCoordinator
             _active = true;
         }
 
+        try
+        {
+            return await ExecuteAdmittedAsync(request, handler, stopwatch, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _active = false;
+            }
+        }
+    }
+
+    private async Task<ToolExecutionResult> ExecuteAdmittedAsync(
+        ToolExecutionRequest request, IToolHandler handler, Stopwatch stopwatch, CancellationToken cancellationToken)
+    {
         CancellationTokenSource? timeoutSource = null;
         CancellationTokenSource? linkedSource = null;
+        DeadlineCancellation? deadlineCancellation = null;
         ITimer? deadlineTimer = null;
         var deadlineStart = 0L;
         var deadlineStarted = false;
@@ -466,21 +492,16 @@ public sealed class ToolExecutionCoordinator
         ToolExecutionError? cleanupError = null;
         try
         {
-        try
-        {
             try
             {
                 deadlineStart = _timeProvider.GetTimestamp();
                 deadlineStarted = true;
                 timeoutSource = new CancellationTokenSource();
                 linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
+                deadlineCancellation = new DeadlineCancellation(timeoutSource);
                 deadlineTimer = _timeProvider.CreateTimer(
-                    static state =>
-                    {
-                        try { ((CancellationTokenSource)state!).Cancel(); }
-                        catch (Exception) { }
-                    },
-                    timeoutSource,
+                    static state => ((DeadlineCancellation)state!).Signal(),
+                    deadlineCancellation,
                     request.Deadline,
                     Timeout.InfiniteTimeSpan);
             }
@@ -529,34 +550,89 @@ public sealed class ToolExecutionCoordinator
             try
             {
                 if (deadlineTimer is not null)
+                {
+                    // Handler completion can resume inline during Cancel. Awaiting the timer
+                    // here lets that callback return before either source is disposed.
                     await deadlineTimer.DisposeAsync().ConfigureAwait(false);
+                }
             }
             catch (Exception) { cleanupError ??= new ToolExecutionError(ToolExecutionErrorKind.HandlerFailure, "Execution resource cleanup failed."); }
+            if (deadlineCancellation is not null)
+            {
+                // Close access to the source even if an injected timer fails to dispose.
+                await deadlineCancellation.StopAsync().ConfigureAwait(false);
+                cleanupError ??= deadlineCancellation.Error;
+            }
             try { linkedSource?.Dispose(); }
             catch (Exception) { cleanupError ??= new ToolExecutionError(ToolExecutionErrorKind.HandlerFailure, "Execution resource cleanup failed."); }
             try { timeoutSource?.Dispose(); }
             catch (Exception) { cleanupError ??= new ToolExecutionError(ToolExecutionErrorKind.HandlerFailure, "Execution resource cleanup failed."); }
         }
 
-        var final = ClassifyFinalOutcome(
-            request,
-            handlerInvoked,
-            handlerCompletion,
-            handlerStatus,
-            handlerResult,
-            executionError,
-            validationError,
-            outputValidation,
-            cancellationToken.IsCancellationRequested,
-            DeadlineExceeded(deadlineStart, request.Deadline, deadlineStarted));
-        var safeHandlerResult = final.Status == ToolExecutionStatus.Succeeded && correlationValid && handlerStatus == ToolExecutionStatus.Succeeded && outputValidation.IsValid
-            ? handlerResult
-            : null;
-        return new ToolExecutionResult(request, final.Status, ToolExecutionAdmissionReason.None, handlerInvoked, handlerCompletion, handlerReportedStatus, safeHandlerResult, outputValidation, final.Error, cleanupError, stopwatch.Elapsed);
-        }
-        finally
+        return ConstructTerminalResult();
+
+        ToolExecutionResult ConstructTerminalResult()
         {
-            lock (_gate) _active = false;
+            var deadlineExceeded = DeadlineExceeded(deadlineStart, request.Deadline, deadlineStarted);
+            var final = ClassifyFinalOutcome(
+                request,
+                handlerInvoked,
+                handlerCompletion,
+                handlerStatus,
+                handlerResult,
+                executionError,
+                validationError,
+                outputValidation,
+                cancellationToken.IsCancellationRequested,
+                deadlineExceeded);
+            var safeHandlerResult = final.Status == ToolExecutionStatus.Succeeded && correlationValid && handlerStatus == ToolExecutionStatus.Succeeded && outputValidation.IsValid
+                ? handlerResult
+                : null;
+            return new ToolExecutionResult(request, final.Status, ToolExecutionAdmissionReason.None, handlerInvoked, handlerCompletion, handlerReportedStatus, safeHandlerResult, outputValidation, final.Error, cleanupError, stopwatch.Elapsed);
+        }
+    }
+
+    private sealed class DeadlineCancellation(CancellationTokenSource source)
+    {
+        private readonly object _gate = new();
+        private TaskCompletionSource? _completion;
+        private bool _stopped;
+
+        public ToolExecutionError? Error { get; private set; }
+
+        public void Signal()
+        {
+            TaskCompletionSource completion;
+            lock (_gate)
+            {
+                if (_stopped || _completion is not null)
+                {
+                    return;
+                }
+                completion = _completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+
+            try
+            {
+                source.Cancel();
+            }
+            catch (AggregateException)
+            {
+                Error = new ToolExecutionError(ToolExecutionErrorKind.CancellationCallbackFailure, "A deadline cancellation callback failed.");
+            }
+            finally
+            {
+                completion.SetResult();
+            }
+        }
+
+        public Task StopAsync()
+        {
+            lock (_gate)
+            {
+                _stopped = true;
+                return _completion?.Task ?? Task.CompletedTask;
+            }
         }
     }
 
@@ -626,11 +702,11 @@ public sealed class ToolExecutionCoordinator
         return status;
     }
 
-    private static ToolOutputValidationResult ValidateOutput(ToolExecutionRequest request, ToolInvocationResult? result)
+    private ToolOutputValidationResult ValidateOutput(ToolExecutionRequest request, ToolInvocationResult? result)
     {
         if (request.Invocation.Definition.OutputSchemaJson is null) return new ToolOutputValidationResult(false, true, Array.Empty<string>());
         if (result?.OutputJson is null) return new ToolOutputValidationResult(true, false, new[] { "A declared output schema requires JSON output." });
-        var diagnostics = StructuredSchemaValidator.ValidateInstance(request.Invocation.Definition.OutputSchemaJson, result.OutputJson);
+        var diagnostics = _validateInstance(request.Invocation.Definition.OutputSchemaJson, result.OutputJson);
         return new ToolOutputValidationResult(true, diagnostics.Count == 0, diagnostics.Count == 0 ? Array.Empty<string>() : new[] { "Output schema validation failed." });
     }
 

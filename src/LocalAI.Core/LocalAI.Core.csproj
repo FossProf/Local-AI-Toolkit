@@ -5,4 +5,7 @@
     <RootNamespace>LocalAI.Core</RootNamespace>
     <Description>Provider- and UI-independent core abstractions and primitives for LocalAI Toolkit.</Description>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="LocalAI.Core.Tests" />
+  </ItemGroup>
 </Project>

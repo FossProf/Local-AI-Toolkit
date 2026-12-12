@@ -248,11 +248,9 @@ public sealed class ToolApprovalCoordinator
         lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
-            var now = _timeProvider.GetUtcNow();
-            ExpireDueLocked(now);
-            MarkObservedExpiredLocked(now);
+            var now = ObserveExpirationLocked();
             var key = new ApprovalKey(context.Invocation.ArgumentsFingerprint, context.Invocation.Registration, context.Policy.PolicyId, context.Scope);
-            if (_entries.Values.Any(item => IsActive(item, now) && Key(item) == key))
+            if (_entries.Values.Any(item => IsActive(item) && Key(item) == key))
                 throw new InvalidOperationException("An active approval request already exists for this invocation, registration, policy, and scope.");
             if (_entries.Values.Count(item => item.Status == ToolApprovalStatus.Pending) >= ToolApprovalLimits.MaxPendingRequests)
                 throw new InvalidOperationException("The pending approval request limit has been reached.");
@@ -279,9 +277,7 @@ public sealed class ToolApprovalCoordinator
         lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
-            var now = _timeProvider.GetUtcNow();
-            ExpireDueLocked(now);
-            MarkObservedExpiredLocked(now);
+            ObserveExpirationLocked();
             return _entries.TryGetValue(requestId, out var entry) ? Snapshot(entry) : null;
         }
     }
@@ -292,9 +288,7 @@ public sealed class ToolApprovalCoordinator
         lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
-            var now = _timeProvider.GetUtcNow();
-            ExpireDueLocked(now);
-            MarkObservedExpiredLocked(now);
+            ObserveExpirationLocked();
             return Array.AsReadOnly(_entries.Values.Where(entry => entry.Status == ToolApprovalStatus.Pending).Select(Snapshot).ToArray());
         }
     }
@@ -306,9 +300,7 @@ public sealed class ToolApprovalCoordinator
         lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
-            var now = _timeProvider.GetUtcNow();
-            ExpireDueLocked(now);
-            MarkObservedExpiredLocked(now);
+            ObserveExpirationLocked();
             return RemoveTerminalLocked(maximumToRemove);
         }
     }
@@ -319,12 +311,13 @@ public sealed class ToolApprovalCoordinator
         lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
-            var entry = GetEntryLocked(requestId);
+            var now = ObserveExpirationLocked();
+            if (!_entries.TryGetValue(requestId, out var entry)) throw new KeyNotFoundException("Approval request was not found.");
             if (entry.Status != ToolApprovalStatus.Approved) throw new InvalidOperationException("Only an approved request can be revoked.");
             if (entry.IsConsumed) throw new InvalidOperationException("A consumed approval cannot be revoked.");
             if (entry.IsRevoked) return Snapshot(entry);
             entry.IsRevoked = true;
-            entry.RevokedAt = _timeProvider.GetUtcNow();
+            entry.RevokedAt = now;
             return Snapshot(entry);
         }
     }
@@ -349,8 +342,6 @@ public sealed class ToolApprovalCoordinator
             if (!Matches(entry, context)) return ResolveLocked(entry, ToolApprovalStatus.Invalidated, ToolApprovalResolutionReason.InvalidatedByStateChange);
             if (!registry.IsCurrent(context.Invocation))
                 return ResolveLocked(entry, ToolApprovalStatus.Invalidated, ToolApprovalResolutionReason.InvalidatedByRegistrationChange);
-            if (_timeProvider.GetUtcNow() >= entry.ExpiresAt)
-                return ResolveLocked(entry, ToolApprovalStatus.Expired, ToolApprovalResolutionReason.ExpiredByClock);
             var fresh = new ToolPermissionEvaluator().Evaluate(registry, context);
             if (!fresh.Matches(context.Invocation, context.Policy, context.Scope) || fresh.Outcome != ToolPermissionDecisionOutcome.ApprovalRequired)
                 return ResolveLocked(entry, ToolApprovalStatus.Invalidated, ToolApprovalResolutionReason.InvalidatedByPermissionChange);
@@ -367,12 +358,11 @@ public sealed class ToolApprovalCoordinator
         lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
+            ObserveExpirationLocked();
             if (!_entries.TryGetValue(requestId, out var entry)) throw new KeyNotFoundException("Approval request was not found.");
             if (entry.Status == ToolApprovalStatus.Expired) return Snapshot(entry);
             if (entry.Status != ToolApprovalStatus.Pending) throw new InvalidOperationException("Approval request is already resolved.");
-            if (_timeProvider.GetUtcNow() < entry.ExpiresAt)
-                throw new InvalidOperationException("Approval request has not reached its expiration deadline.");
-            return ResolveLocked(entry, ToolApprovalStatus.Expired, ToolApprovalResolutionReason.ExpiredByClock);
+            throw new InvalidOperationException("Approval request has not reached its expiration deadline.");
         }
     }
     public ToolApprovalRequestSnapshot Invalidate(Guid requestId) => Resolve(requestId, ToolApprovalStatus.Invalidated, ToolApprovalResolutionReason.InvalidatedByStateChange);
@@ -385,17 +375,13 @@ public sealed class ToolApprovalCoordinator
         lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
-            var now = _timeProvider.GetUtcNow();
-            ExpireDueLocked(now);
+            ObserveExpirationLocked();
             if (!_entries.TryGetValue(requestId, out var entry)) return Admission(requestId, context, false, ToolApprovalAdmissionReason.UnknownRequest);
             if (entry.Status != ToolApprovalStatus.Approved) return Admission(requestId, context, false, ToolApprovalAdmissionReason.NotApproved);
             if (entry.IsConsumed) return Admission(requestId, context, false, ToolApprovalAdmissionReason.ApprovalConsumed);
             if (entry.IsRevoked) return Admission(requestId, context, false, ToolApprovalAdmissionReason.ApprovalRevoked);
-            if (entry.ExpirationObserved || now >= entry.ExpiresAt)
-            {
-                entry.ExpirationObserved = true;
+            if (entry.ExpirationObserved)
                 return Admission(requestId, context, false, ToolApprovalAdmissionReason.ApprovalExpired);
-            }
             if (!registry.IsCurrent(context.Invocation)) return Admission(requestId, context, false, ToolApprovalAdmissionReason.StaleRegistration);
             if (entry.Invocation.ArgumentsFingerprint != context.Invocation.ArgumentsFingerprint) return Admission(requestId, context, false, ToolApprovalAdmissionReason.InvocationMismatch);
             if (entry.Registration != context.Invocation.Registration) return Admission(requestId, context, false, ToolApprovalAdmissionReason.RegistrationMismatch);
@@ -404,11 +390,9 @@ public sealed class ToolApprovalCoordinator
             var fresh = new ToolPermissionEvaluator().Evaluate(registry, context);
             if (!fresh.Matches(context.Invocation, context.Policy, context.Scope) || fresh.Outcome != ToolPermissionDecisionOutcome.ApprovalRequired)
                 return Admission(requestId, context, false, ToolApprovalAdmissionReason.PermissionChanged);
-            if (_timeProvider.GetUtcNow() >= entry.ExpiresAt)
-            {
-                entry.ExpirationObserved = true;
+            ObserveExpirationLocked();
+            if (entry.ExpirationObserved)
                 return Admission(requestId, context, false, ToolApprovalAdmissionReason.ApprovalExpired);
-            }
             return Admission(requestId, context, true, ToolApprovalAdmissionReason.Eligible);
         }
     }
@@ -440,18 +424,13 @@ public sealed class ToolApprovalCoordinator
 
     private ToolApprovalConsumptionResult TryConsumeLocked(Guid requestId, ToolRegistry registry, ToolPermissionEvaluationContext context)
     {
-        var now = _timeProvider.GetUtcNow();
-        ExpireDueLocked(now);
-        MarkObservedExpiredLocked(now);
+        ObserveExpirationLocked();
         if (!_entries.TryGetValue(requestId, out var entry)) return ConsumeFailure(ToolApprovalConsumptionReason.UnknownRequest);
         if (entry.Status != ToolApprovalStatus.Approved) return ConsumeFailure(ToolApprovalConsumptionReason.NotApproved);
         if (entry.IsConsumed) return ConsumeFailure(ToolApprovalConsumptionReason.ApprovalConsumed, entry);
         if (entry.IsRevoked) return ConsumeFailure(ToolApprovalConsumptionReason.ApprovalRevoked, entry);
-        if (entry.ExpirationObserved || now >= entry.ExpiresAt)
-        {
-            entry.ExpirationObserved = true;
+        if (entry.ExpirationObserved)
             return ConsumeFailure(ToolApprovalConsumptionReason.ApprovalExpired, entry);
-        }
         if (entry.Invocation.ArgumentsFingerprint != context.Invocation.ArgumentsFingerprint) return ConsumeFailure(ToolApprovalConsumptionReason.InvocationMismatch, entry);
         if (entry.Registration != context.Invocation.Registration) return ConsumeFailure(ToolApprovalConsumptionReason.RegistrationMismatch, entry);
         if (entry.PolicyId != context.Policy.PolicyId) return ConsumeFailure(ToolApprovalConsumptionReason.PolicyMismatch, entry);
@@ -460,12 +439,9 @@ public sealed class ToolApprovalCoordinator
         var fresh = new ToolPermissionEvaluator().Evaluate(registry, context);
         if (!fresh.Matches(context.Invocation, context.Policy, context.Scope) || fresh.Outcome != ToolPermissionDecisionOutcome.ApprovalRequired)
             return ConsumeFailure(ToolApprovalConsumptionReason.PermissionChanged, entry);
-        var consumedAt = _timeProvider.GetUtcNow();
-        if (consumedAt >= entry.ExpiresAt)
-        {
-            entry.ExpirationObserved = true;
+        var consumedAt = ObserveExpirationLocked();
+        if (entry.ExpirationObserved)
             return ConsumeFailure(ToolApprovalConsumptionReason.ApprovalExpired, entry);
-        }
         entry.IsConsumed = true;
         entry.ConsumedAt = consumedAt;
         return new ToolApprovalConsumptionResult(true, ToolApprovalConsumptionReason.Consumed, Snapshot(entry));
@@ -483,45 +459,47 @@ public sealed class ToolApprovalCoordinator
 
     private Entry GetPendingLocked(Guid requestId)
     {
-        ExpireDueLocked(_timeProvider.GetUtcNow());
+        ObserveExpirationLocked();
         if (!_entries.TryGetValue(requestId, out var entry)) throw new KeyNotFoundException("Approval request was not found.");
         if (entry.Status != ToolApprovalStatus.Pending) throw new InvalidOperationException("Approval request is already resolved.");
-        return entry;
-    }
-
-    private Entry GetEntryLocked(Guid requestId)
-    {
-        var now = _timeProvider.GetUtcNow();
-        ExpireDueLocked(now);
-        MarkObservedExpiredLocked(now);
-        if (!_entries.TryGetValue(requestId, out var entry)) throw new KeyNotFoundException("Approval request was not found.");
         return entry;
     }
 
     private ToolApprovalRequestSnapshot ResolveLocked(Entry entry, ToolApprovalStatus status, ToolApprovalResolutionReason reason)
     {
-        if (entry.Status != ToolApprovalStatus.Pending) throw new InvalidOperationException("Approval request is already resolved.");
-        var resolvedAt = _timeProvider.GetUtcNow();
-        if (status == ToolApprovalStatus.Approved && resolvedAt >= entry.ExpiresAt)
+        var resolvedAt = ObserveExpirationLocked();
+        if (entry.Status != ToolApprovalStatus.Expired)
         {
-            status = ToolApprovalStatus.Expired;
-            reason = ToolApprovalResolutionReason.ExpiredByClock;
+            ResolveAt(entry, status, reason, resolvedAt);
         }
-        entry.Status = status;
-        entry.Resolution = new ToolApprovalResolution(Guid.NewGuid(), status, reason, resolvedAt);
         return Snapshot(entry);
     }
 
-    private void ExpireDueLocked(DateTimeOffset now)
+    private static void ResolveAt(Entry entry, ToolApprovalStatus status, ToolApprovalResolutionReason reason, DateTimeOffset resolvedAt)
     {
-        foreach (var entry in _entries.Values.Where(entry => entry.Status == ToolApprovalStatus.Pending && entry.ExpiresAt <= now).ToArray())
-            ResolveLocked(entry, ToolApprovalStatus.Expired, ToolApprovalResolutionReason.ExpiredByClock);
+        entry.Status = status;
+        entry.Resolution = new ToolApprovalResolution(Guid.NewGuid(), status, reason, resolvedAt);
     }
 
-    private void MarkObservedExpiredLocked(DateTimeOffset now)
+    private DateTimeOffset ObserveExpirationLocked()
     {
-        foreach (var entry in _entries.Values.Where(entry => entry.Status == ToolApprovalStatus.Approved && !entry.IsConsumed && !entry.IsRevoked && !entry.ExpirationObserved && entry.ExpiresAt <= now))
-            entry.ExpirationObserved = true;
+        var now = _timeProvider.GetUtcNow();
+        foreach (var entry in _entries.Values)
+        {
+            if (entry.ExpiresAt > now)
+            {
+                continue;
+            }
+            if (entry.Status == ToolApprovalStatus.Pending)
+            {
+                ResolveAt(entry, ToolApprovalStatus.Expired, ToolApprovalResolutionReason.ExpiredByClock, now);
+            }
+            else if (entry.Status == ToolApprovalStatus.Approved && !entry.IsConsumed && !entry.IsRevoked)
+            {
+                entry.ExpirationObserved = true;
+            }
+        }
+        return now;
     }
 
     private static bool Matches(Entry entry, ToolPermissionEvaluationContext context) =>
@@ -535,9 +513,8 @@ public sealed class ToolApprovalCoordinator
     private int RemoveTerminalLocked(int maximumToRemove)
     {
         if (maximumToRemove == 0) return 0;
-        var now = _timeProvider.GetUtcNow();
         var terminal = _entries.Values
-            .Where(entry => IsInactive(entry, now))
+            .Where(entry => !IsActive(entry))
             .OrderBy(InactiveAt)
             .ThenBy(entry => entry.RequestId)
             .Take(maximumToRemove)
@@ -546,13 +523,9 @@ public sealed class ToolApprovalCoordinator
         return terminal.Length;
     }
 
-    private static bool IsActive(Entry entry, DateTimeOffset now) =>
+    private static bool IsActive(Entry entry) =>
         entry.Status == ToolApprovalStatus.Pending
-        || entry.Status == ToolApprovalStatus.Approved && !entry.IsRevoked && !entry.IsConsumed && !entry.ExpirationObserved && entry.ExpiresAt > now;
-
-    private static bool IsInactive(Entry entry, DateTimeOffset now) =>
-        entry.Status != ToolApprovalStatus.Pending
-        && (entry.Status != ToolApprovalStatus.Approved || entry.IsRevoked || entry.IsConsumed || entry.ExpirationObserved || entry.ExpiresAt <= now);
+        || entry.Status == ToolApprovalStatus.Approved && !entry.IsRevoked && !entry.IsConsumed && !entry.ExpirationObserved;
 
     private static DateTimeOffset InactiveAt(Entry entry) =>
         entry.Status == ToolApprovalStatus.Approved

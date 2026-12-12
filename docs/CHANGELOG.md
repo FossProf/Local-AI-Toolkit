@@ -1,11 +1,14 @@
 # Changelog - LocalAI Toolkit
 
-### Fixed (S16.5.1 - Final acceptance closure; pending external review)
-- Added immutable audit-safe `ToolExecutionEvidence` without raw arguments, output, authorization context, exception details, or diagnostic text. Added a focused projection-boundary regression; the combined execution/approval focus passes 54/54.
-- Deadline timer disposal now awaits callback completion before cancellation resources are released; execution ownership remains held through terminal evidence construction.
-- Approval expiration, retention, and replay behavior was verified through the existing deterministic approval regressions; no demonstrated defect required correction.
+S16 through S16.4.1 entries record review status at the time of each change. The external progression decision was conditional acceptance of S16.5 at `7f27945`. S16.5.1 remains pending external review.
 
-### Fixed (S16.5 - Execution evidence and final acceptance; pending external review)
+### Fixed (S16.5.1 - Final acceptance closure; pending external review)
+- Added immutable audit-safe `ToolExecutionEvidence` with restricted identities, statuses, validation flags, typed errors, elapsed duration, and side-effect uncertainty. Operational output continues through `ToolExecutionResult`.
+- Deadline timer disposal and cancellation callback draining precede cancellation resource disposal. Callback faults become typed cleanup evidence, and ownership spans terminal result construction.
+- Record expiration for all relevant approval records whenever a lifecycle clock sample observes their deadline. Use the same observation when allocating retained capacity. Added direct regressions for backward-clock revival, expiration at publication, exact retention and replay limits, and concurrent single-use consumption.
+- Replaced the real-time deadline regression and the handler-time cancellation regression with controlled deadline signaling and cancellation during schema validation. Added initialization recovery, noncooperative handler ownership, callback cleanup, result construction ownership, and projection boundary coverage.
+
+### Fixed (S16.5 - Execution evidence and final acceptance, conditionally accepted)
 - Removed the independent real-time deadline CTS timer; the injected `TimeProvider` timer now provides the only cooperative cancellation signal, while monotonic elapsed time classifies deadlines.
 - Kept execution ownership through handler completion, validation, cleanup, final classification, and terminal result construction. Added sanitized immutable evidence, side-effect uncertainty, bounded diagnostics, and safe retention of only correlated successful schema-valid output.
 - Added focused evidence-boundary and diagnostic-limit regressions; the combined execution/approval focus passes 53/53.

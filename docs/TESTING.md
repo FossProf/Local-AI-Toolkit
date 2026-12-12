@@ -24,7 +24,22 @@ The focused execution suite now requires a non-null authority and covers failed-
 
 Focused execution regressions cover initial and duplicate binding, remove-then-rebind rejection while the registration remains current, new-registration binding, stale cleanup after registry removal, cross-registry identity conflict under one authority, and composition failure without partial attachment. S16.3.1 added deterministic coverage for concurrent conflicting composition, concurrent handler mutation during attachment, and old-approval rejection after replacement. S16.3.2 adds approval mutation/consumption versus composition coverage. S16.4 adds unrelated cancellation-exception classification, caller cancellation after handler evidence, and cancellation-after-validation precedence. The handler identity metadata limit is bounded; no handler code executes during composition or admission.
 
-The focused `ToolExecutionTests` run passes 33/33 after S16.5.1 additions, and the combined tool execution/approval focus passes 54/54. S16.5.1 covers immutable audit projection contents/exclusions and timer cleanup ordering in addition to S16.5 deadline classification, completion evidence, safe successful-output retention, malformed-result redaction, side-effect uncertainty, and diagnostic count/entry/aggregate bounds. The final deterministic Release suite passes 367/367 with no skipped tests: Core 164, Ollama 84, Benchmarks 15, Storage 47, WPF 57. Composition and public approval operations use `CompositionSyncRoot -> shared admission gate -> component state lock`. Execution admission's internal approval consumption uses only `shared admission gate -> approval state lock`, so the composition barrier is never acquired beneath an already-held shared gate. Admitted execution ownership remains held through handler completion, validation, cleanup, classification, and terminal result construction. Competing authorities cannot partially attach a shared component graph. This guarantee is in-process only.
+### S16.5.1 closure
+
+- .NET SDK 10.0.405. Solution restore and Debug/Release builds passed with zero errors. Debug and Release each reported 693 warnings. The ordinary restore attempt encountered Windows SDK metadata access denial. Final restore, builds, and tests ran with approved SDK access.
+- The focused Release execution and approval regression run passed 63/63. Controlled tests fire the sole one-shot timer, cancel while schema validation is in progress, recover after timer creation failure, and verify ownership while a noncooperative handler is outstanding and during terminal result construction. A throwing callback completes the handler inline and holds the drain open while the test verifies ownership and live cancellation resources, including when timer disposal faults.
+- The projection regression checks the allowed property set and serialized successful and failed results using input, output, scope, policy, diagnostic, and exception canaries. Operational successful output remains available.
+- Approval regressions cover failed consumption preserving both replay identities, exact replay exhaustion across coordinators, concurrent consumption with one winner, the expiry boundary at publication, irreversible expiration after a backward clock adjustment, exact one-record replacement at full retention, and full-active rejection until capacity becomes available.
+- The deterministic Release suite uses `Category!=Live`. Live inference was outside this run.
+
+| Project | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: |
+| Core | 173 | 0 | 0 |
+| Ollama | 84 | 0 | 0 |
+| Benchmarks | 15 | 0 | 0 |
+| Storage | 47 | 0 | 0 |
+| WPF | 57 | 0 | 0 |
+| **Total** | **376** | **0** | **0** |
 
 ## Commands
 

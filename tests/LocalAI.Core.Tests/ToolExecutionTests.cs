@@ -1,3 +1,5 @@
+using System.Text.Json;
+using LocalAI.Core.Headless;
 using LocalAI.Core.Tools;
 using Xunit;
 
@@ -5,6 +7,15 @@ namespace LocalAI.Core.Tests;
 
 public sealed class ToolExecutionTests
 {
+    private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan TestDeadline = TimeSpan.FromSeconds(1);
+    private static readonly string[] AuditProperties =
+    [
+        "AdmissionReason", "CleanupErrorKind", "Elapsed", "ErrorKind", "ExecutionId", "FinalStatus",
+        "HandlerCompletion", "HandlerInvoked", "HandlerReportedStatus", "InvocationId",
+        "OutputValidationApplicable", "OutputValidationSucceeded", "Registration", "SideEffectsMayHaveOccurred"
+    ];
+
     [Fact]
     public async Task AllowedReadOnlyHandlerExecutesAndValidatesOutput()
     {
@@ -27,12 +38,6 @@ public sealed class ToolExecutionTests
         Assert.Equal(ToolExecutionStatus.Succeeded, result.AuditEvidence.FinalStatus);
         Assert.True(result.AuditEvidence.OutputValidationSucceeded);
         Assert.True(result.AuditEvidence.SideEffectsMayHaveOccurred);
-        var auditNames = typeof(ToolExecutionEvidence).GetProperties().Select(property => property.Name).ToHashSet(StringComparer.Ordinal);
-        Assert.DoesNotContain("Arguments", auditNames);
-        Assert.DoesNotContain("OutputJson", auditNames);
-        Assert.DoesNotContain("Context", auditNames);
-        Assert.DoesNotContain("Diagnostics", auditNames);
-        Assert.DoesNotContain("Exception", auditNames);
         Assert.Equal(1, handler.Count);
     }
 
@@ -59,21 +64,37 @@ public sealed class ToolExecutionTests
     {
         var setup = CreateSetup(ToolRiskClassification.ReadOnly);
         var handlers = new ToolHandlerRegistry();
-        handlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation =>
-            new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{\"secret\":true}")));
-        var result = await CreateCoordinator(setup, handlers, new ToolApprovalCoordinator())
-            .ExecuteAsync(CreateRequest(setup));
+        handlers.Bind(setup.Registry, setup.Identity, new SequenceHandler(
+            invocation => Success(invocation, """{"value":"PRIVATE_OUTPUT"}"""),
+            invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId,
+                ToolInvocationStatus.Failed, error: new ToolInvocationError(ToolErrorCode.Failed, "PRIVATE_MESSAGE", ["PRIVATE_DIAGNOSTIC"])),
+            _ => throw new InvalidOperationException("PRIVATE_EXCEPTION")));
+        var coordinator = CreateCoordinator(setup, handlers, new ToolApprovalCoordinator());
+        var outputs = new List<ToolExecutionResult>();
+        for (var index = 0; index < 3; index++)
+        {
+            outputs.Add(await coordinator.ExecuteAsync(CreateRequest(setup, arguments: """{"value":"PRIVATE_ARGUMENT"}""")));
+        }
 
-        Assert.Equal(ToolExecutionStatus.Succeeded, result.AuditEvidence.FinalStatus);
-        Assert.Equal(setup.Identity, result.AuditEvidence.Registration);
-        Assert.NotNull(result.HandlerResult);
-        var names = typeof(ToolExecutionEvidence).GetProperties().Select(property => property.Name).ToHashSet(StringComparer.Ordinal);
-        Assert.DoesNotContain("Arguments", names);
-        Assert.DoesNotContain("OutputJson", names);
-        Assert.DoesNotContain("Context", names);
-        Assert.DoesNotContain("Policy", names);
-        Assert.DoesNotContain("Diagnostics", names);
-        Assert.DoesNotContain("Exception", names);
+        Assert.Contains("PRIVATE_OUTPUT", outputs[0].HandlerResult!.OutputJson);
+        Assert.Equal(ToolInvocationStatus.Failed, outputs[1].AuditEvidence.HandlerReportedStatus);
+        Assert.Equal(ToolHandlerCompletionStatus.Faulted, outputs[2].AuditEvidence.HandlerCompletion);
+        Assert.Equal(ToolExecutionErrorKind.HandlerFailure, outputs[2].AuditEvidence.ErrorKind);
+        foreach (var result in outputs)
+        {
+            var audit = result.AuditEvidence;
+            Assert.Equal(result.Status, audit.FinalStatus);
+            Assert.Equal(setup.Identity, audit.Registration);
+            Assert.Equal(result.Elapsed, audit.Elapsed);
+            var json = JsonSerializer.Serialize(audit);
+            Assert.DoesNotContain("PRIVATE_", json, StringComparison.Ordinal);
+            Assert.DoesNotContain(setup.Scope.Value, json, StringComparison.Ordinal);
+            Assert.DoesNotContain(setup.Policy.PolicyId.ToString(), json, StringComparison.OrdinalIgnoreCase);
+        }
+
+        Assert.All(typeof(ToolExecutionEvidence).GetProperties(), property => Assert.False(property.CanWrite));
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(outputs[0].AuditEvidence));
+        Assert.Equal(AuditProperties, document.RootElement.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -235,19 +256,34 @@ public sealed class ToolExecutionTests
     }
 
     [Fact]
-    public async Task CancellationAfterHandlerCompletionWinsAfterOutputValidation()
+    public async Task CancellationDuringOutputValidationWinsAndPreservesValidationEvidence()
     {
-        var setup = CreateSetup(ToolRiskClassification.ReadOnly);
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly, """{"type":"object","required":["value"],"properties":{"value":{"type":"string"}}}""");
         using var cancellation = new CancellationTokenSource();
         var handlers = new ToolHandlerRegistry();
-        handlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation =>
-        {
-            cancellation.Cancel();
-            return new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}");
-        }));
-        var coordinator = CreateCoordinator(setup, handlers, new ToolApprovalCoordinator());
+        handlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation => Success(invocation)));
+        var authority = new ToolExecutionAuthority(new ToolAuthorizationAuthority(setup.Policy, setup.Scope));
+        var validationEntered = NewSignal();
+        var releaseValidation = NewSignal();
+        var coordinator = new ToolExecutionCoordinator(setup.Registry, handlers, new ToolApprovalCoordinator(), authority, new ManualTimeProvider(),
+            (schema, json) =>
+            {
+                validationEntered.SetResult();
+                releaseValidation.Task.WaitAsync(WaitLimit).GetAwaiter().GetResult();
+                return StructuredSchemaValidator.ValidateInstance(schema, json);
+            });
 
-        var result = await coordinator.ExecuteAsync(CreateRequest(setup), cancellation.Token);
+        var execution = Task.Run(() => coordinator.ExecuteAsync(CreateRequest(setup), cancellation.Token));
+        try
+        {
+            await validationEntered.Task.WaitAsync(WaitLimit);
+            cancellation.Cancel();
+        }
+        finally
+        {
+            releaseValidation.TrySetResult();
+        }
+        var result = await execution.WaitAsync(WaitLimit);
 
         Assert.Equal(ToolExecutionStatus.Cancelled, result.Status);
         Assert.Equal(ToolExecutionErrorKind.Cancellation, result.Error!.Kind);
@@ -255,6 +291,8 @@ public sealed class ToolExecutionTests
         Assert.Null(result.HandlerResult);
         Assert.Equal(ToolInvocationStatus.Succeeded, result.HandlerReportedStatus);
         Assert.Equal(ToolHandlerCompletionStatus.Returned, result.HandlerCompletion);
+        Assert.True(result.AuditEvidence.OutputValidationApplicable);
+        Assert.False(result.AuditEvidence.OutputValidationSucceeded);
         Assert.Equal(ToolExecutionStatus.Cancelled, result.AuditEvidence.FinalStatus);
         Assert.Equal(ToolExecutionErrorKind.Cancellation, result.AuditEvidence.ErrorKind);
         Assert.Null(result.AuditEvidence.CleanupErrorKind);
@@ -629,20 +667,173 @@ public sealed class ToolExecutionTests
     [Fact]
     public async Task DeadlineProducesConsistentTimeoutEvidence()
     {
+        var clock = new ManualTimeProvider();
         var setup = CreateSetup(ToolRiskClassification.ReadOnly);
         var handler = new CancellationAwareHandler();
         var handlers = new ToolHandlerRegistry();
         handlers.Bind(setup.Registry, setup.Identity, handler);
-        var authority = new ToolExecutionAuthority(new ToolAuthorizationAuthority(setup.Policy, setup.Scope));
-        var request = new ToolExecutionRequest(setup.Invocation, setup.Context, setup.Decision, deadline: TimeSpan.FromMilliseconds(20));
+        var coordinator = CreateCoordinator(setup, handlers, new ToolApprovalCoordinator(), clock);
 
-        var result = await new ToolExecutionCoordinator(setup.Registry, handlers, new ToolApprovalCoordinator(), authority).ExecuteAsync(request);
+        var execution = coordinator.ExecuteAsync(CreateRequest(setup, TestDeadline));
+        Assert.Equal(1, clock.CreatedTimers);
+        Assert.Equal(TestDeadline, clock.DueTime);
+        Assert.Equal(Timeout.InfiniteTimeSpan, clock.Period);
+        Assert.False(execution.IsCompleted);
+        clock.Advance(TestDeadline);
+        Assert.False(handler.Completed);
+        await Task.Run(clock.Timer!.Fire).WaitAsync(WaitLimit);
+        var result = await execution.WaitAsync(WaitLimit);
 
         Assert.Equal(ToolExecutionStatus.TimedOut, result.Status);
         Assert.Equal(ToolExecutionErrorKind.Timeout, result.Error!.Kind);
         Assert.True(result.HandlerInvoked);
         Assert.True(handler.Completed);
         Assert.Equal(ToolHandlerCompletionStatus.Returned, result.HandlerCompletion);
+    }
+
+    [Fact]
+    public async Task TimerInitializationFailureDoesNotInvokeHandlerAndOwnershipRecovers()
+    {
+        var clock = new ManualTimeProvider { FailTimerCreation = true };
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly);
+        var handler = new ResultHandler(invocation => Success(invocation));
+        var handlers = new ToolHandlerRegistry();
+        handlers.Bind(setup.Registry, setup.Identity, handler);
+        var coordinator = CreateCoordinator(setup, handlers, new ToolApprovalCoordinator(), clock);
+        var request = CreateRequest(setup);
+
+        var failure = await coordinator.ExecuteAsync(request).WaitAsync(WaitLimit);
+        Assert.Equal(ToolExecutionStatus.Failed, failure.Status);
+        Assert.Equal(ToolExecutionErrorKind.HandlerFailure, failure.AuditEvidence.ErrorKind);
+        Assert.Equal(ToolHandlerCompletionStatus.NotInvoked, failure.HandlerCompletion);
+        Assert.False(failure.AuditEvidence.SideEffectsMayHaveOccurred);
+        Assert.Equal(0, handler.Count);
+
+        clock.FailTimerCreation = false;
+        Assert.Equal(ToolExecutionAdmissionReason.ReplayDetected, (await coordinator.ExecuteAsync(request)).AdmissionReason);
+        Assert.Equal(ToolExecutionStatus.Succeeded, (await coordinator.ExecuteAsync(CreateRequest(setup))).Status);
+        Assert.Equal(1, handler.Count);
+    }
+
+    [Fact]
+    public async Task DeadlineKeepsOwnershipUntilNoncooperativeHandlerReturns()
+    {
+        var clock = new ManualTimeProvider();
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly);
+        var handler = new BlockingHandler();
+        var handlers = new ToolHandlerRegistry();
+        handlers.Bind(setup.Registry, setup.Identity, handler);
+        var coordinator = CreateCoordinator(setup, handlers, new ToolApprovalCoordinator(), clock);
+        var execution = coordinator.ExecuteAsync(CreateRequest(setup, TestDeadline));
+        var next = CreateRequest(setup);
+        try
+        {
+            await handler.Started.Task.WaitAsync(WaitLimit);
+            clock.Advance(TestDeadline);
+            await Task.Run(clock.Timer!.Fire).WaitAsync(WaitLimit);
+            Assert.True(handler.Token.IsCancellationRequested);
+            Assert.False(execution.IsCompleted);
+            Assert.Equal(ToolExecutionAdmissionReason.Busy, (await coordinator.ExecuteAsync(next).WaitAsync(WaitLimit)).AdmissionReason);
+        }
+        finally
+        {
+            handler.Release.TrySetResult(null);
+        }
+
+        var result = await execution.WaitAsync(WaitLimit);
+        Assert.Equal(ToolExecutionStatus.TimedOut, result.Status);
+        Assert.Equal(ToolHandlerCompletionStatus.Returned, result.HandlerCompletion);
+        Assert.Equal(ToolExecutionStatus.Succeeded, (await coordinator.ExecuteAsync(next).WaitAsync(WaitLimit)).Status);
+    }
+
+    [Theory]
+    [InlineData(false, ToolExecutionErrorKind.CancellationCallbackFailure)]
+    [InlineData(true, ToolExecutionErrorKind.HandlerFailure)]
+    public async Task DeadlineCleanupDrainsThrowingCallbackWhileHoldingOwnership(bool failTimerDisposal, ToolExecutionErrorKind cleanupError)
+    {
+        var clock = new ManualTimeProvider { FailTimerDisposal = failTimerDisposal };
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly);
+        var handlers = new ToolHandlerRegistry();
+        var handlerCompletion = new TaskCompletionSource<ToolInvocationResult>();
+        var callbackContinued = NewSignal();
+        var releaseCallback = NewSignal();
+        CancellationTokenRegistration registration = default;
+        CancellationToken executionToken = default;
+        handlers.Bind(setup.Registry, setup.Identity, new DelegateHandler((invocation, token) =>
+        {
+            executionToken = token;
+            registration = token.Register(() =>
+            {
+                // Complete the handler inline so cleanup can start on the timer callback stack.
+                handlerCompletion.SetResult(Success(invocation));
+                callbackContinued.SetResult();
+                releaseCallback.Task.WaitAsync(WaitLimit).GetAwaiter().GetResult();
+                throw new InvalidOperationException("PRIVATE_CALLBACK_EXCEPTION");
+            });
+            return handlerCompletion.Task;
+        }));
+        var coordinator = CreateCoordinator(setup, handlers, new ToolApprovalCoordinator(), clock);
+        var execution = coordinator.ExecuteAsync(CreateRequest(setup, TestDeadline));
+        var timer = clock.Timer!;
+        clock.Advance(TestDeadline);
+        var signal = Task.Run(timer.Fire);
+        try
+        {
+            await callbackContinued.Task.WaitAsync(WaitLimit);
+            await timer.DisposalStarted.Task.WaitAsync(WaitLimit);
+            Assert.False(execution.IsCompleted);
+            Assert.True(executionToken.WaitHandle.WaitOne(0));
+            var busy = await coordinator.ExecuteAsync(CreateRequest(setup)).WaitAsync(WaitLimit);
+            Assert.Equal(ToolExecutionAdmissionReason.Busy, busy.AdmissionReason);
+        }
+        finally
+        {
+            releaseCallback.TrySetResult();
+        }
+
+        await signal.WaitAsync(WaitLimit);
+        using var callbackRegistration = registration;
+        var result = await execution.WaitAsync(WaitLimit);
+        Assert.Equal(ToolExecutionStatus.TimedOut, result.Status);
+        Assert.Equal(ToolExecutionErrorKind.Timeout, result.AuditEvidence.ErrorKind);
+        Assert.Equal(cleanupError, result.AuditEvidence.CleanupErrorKind);
+        Assert.DoesNotContain("PRIVATE_", result.CleanupError!.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OwnershipIsHeldDuringTerminalResultConstruction()
+    {
+        var clock = new ManualTimeProvider();
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly);
+        var handlers = new ToolHandlerRegistry();
+        handlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation => Success(invocation)));
+        var coordinator = CreateCoordinator(setup, handlers, new ToolApprovalCoordinator(), clock);
+        var constructing = NewSignal();
+        var releaseConstruction = NewSignal();
+        clock.OnTimestamp = () =>
+        {
+            if (clock.Timer?.DisposalStarted.Task.IsCompletedSuccessfully != true)
+            {
+                return;
+            }
+            constructing.TrySetResult();
+            releaseConstruction.Task.WaitAsync(WaitLimit).GetAwaiter().GetResult();
+        };
+        var next = CreateRequest(setup);
+        var execution = Task.Run(() => coordinator.ExecuteAsync(CreateRequest(setup)));
+        try
+        {
+            await constructing.Task.WaitAsync(WaitLimit);
+            Assert.False(execution.IsCompleted);
+            Assert.Equal(ToolExecutionAdmissionReason.Busy, (await coordinator.ExecuteAsync(next).WaitAsync(WaitLimit)).AdmissionReason);
+        }
+        finally
+        {
+            releaseConstruction.TrySetResult();
+        }
+
+        Assert.Equal(ToolExecutionStatus.Succeeded, (await execution.WaitAsync(WaitLimit)).AuditEvidence.FinalStatus);
+        Assert.Equal(ToolExecutionStatus.Succeeded, (await coordinator.ExecuteAsync(next).WaitAsync(WaitLimit)).Status);
     }
 
     [Fact]
@@ -655,23 +846,48 @@ public sealed class ToolExecutionTests
     }
 
     [Fact]
-    public async Task FailedAdmissionDoesNotConsumeReplayCapacity()
+    public async Task FailedApprovalConsumptionDoesNotUseReplayCapacity()
     {
         var setup = CreateSetup(ToolRiskClassification.Modification);
         var handlers = new ToolHandlerRegistry();
         handlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}")));
         var authority = new ToolExecutionAuthority(new ToolAuthorizationAuthority(setup.Policy, setup.Scope), replayCapacity: 1);
-        var approvals = new ToolApprovalCoordinator();
+        var clock = new ManualTimeProvider();
+        var approvals = new ToolApprovalCoordinator(clock);
         var coordinator = new ToolExecutionCoordinator(setup.Registry, handlers, approvals, authority);
-        var withoutApproval = await coordinator.ExecuteAsync(new ToolExecutionRequest(setup.Invocation, setup.Context, setup.Decision));
         var pending = approvals.CreatePending(setup.Registry, setup.Context, setup.Decision, "modify", TimeSpan.FromMinutes(1));
+        var executionId = Guid.NewGuid();
+        var failed = await coordinator.ExecuteAsync(new ToolExecutionRequest(setup.Invocation, setup.Context,
+            setup.Decision, pending.RequestId, executionId: executionId));
         var approved = approvals.Approve(pending.RequestId, setup.Registry, setup.Context);
-        var request = new ToolExecutionRequest(setup.Invocation, setup.Context, approved.PermissionDecision, pending.RequestId);
+        var request = new ToolExecutionRequest(setup.Invocation, setup.Context, approved.PermissionDecision, pending.RequestId, executionId: executionId);
 
         var executed = await new ToolExecutionCoordinator(setup.Registry, handlers, approvals, authority).ExecuteAsync(request);
 
-        Assert.Equal(ToolExecutionAdmissionReason.ApprovalRequired, withoutApproval.AdmissionReason);
+        Assert.Equal(ToolExecutionAdmissionReason.ApprovalUnavailable, failed.AdmissionReason);
+        Assert.False(failed.HandlerInvoked);
         Assert.Equal(ToolExecutionStatus.Succeeded, executed.Status);
+        Assert.True(approvals.Get(pending.RequestId)!.IsConsumed);
+    }
+
+    [Fact]
+    public async Task ReplayCapacityExhaustsAtExactLimitWithoutEvictionAcrossCoordinators()
+    {
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly);
+        var handlers = new ToolHandlerRegistry();
+        var handler = new ResultHandler(invocation => Success(invocation));
+        handlers.Bind(setup.Registry, setup.Identity, handler);
+        var authority = new ToolExecutionAuthority(new ToolAuthorizationAuthority(setup.Policy, setup.Scope), replayCapacity: 2);
+        var approvals = new ToolApprovalCoordinator();
+        var first = new ToolExecutionCoordinator(setup.Registry, handlers, approvals, authority);
+        var second = new ToolExecutionCoordinator(setup.Registry, handlers, approvals, authority);
+        var original = CreateRequest(setup);
+
+        Assert.Equal(ToolExecutionStatus.Succeeded, (await first.ExecuteAsync(original)).Status);
+        Assert.Equal(ToolExecutionStatus.Succeeded, (await second.ExecuteAsync(CreateRequest(setup))).Status);
+        Assert.Equal(ToolExecutionAdmissionReason.ReplayProtectionExhausted, (await first.ExecuteAsync(CreateRequest(setup))).AdmissionReason);
+        Assert.Equal(ToolExecutionAdmissionReason.ReplayDetected, (await second.ExecuteAsync(original)).AdmissionReason);
+        Assert.Equal(2, handler.Count);
     }
 
     [Fact]
@@ -715,22 +931,27 @@ public sealed class ToolExecutionTests
         return new Setup(registry, identity, invocation, scope, policy, context, decision);
     }
 
-    private static ValidatedToolInvocation CreateInvocation(Setup setup) => setup.Registry.ValidateInvocation(new ToolInvocationRequest
+    private static ValidatedToolInvocation CreateInvocation(Setup setup, string arguments = "{}") => setup.Registry.ValidateInvocation(new ToolInvocationRequest
     {
         ToolId = setup.Identity.ToolId,
         InvocationId = Guid.NewGuid(),
-        ArgumentsJson = "{}"
+        ArgumentsJson = arguments
     });
 
-    private static ToolExecutionRequest CreateRequest(Setup setup)
+    private static ToolExecutionRequest CreateRequest(Setup setup, TimeSpan? deadline = null, string arguments = "{}")
     {
-        var invocation = CreateInvocation(setup);
+        var invocation = CreateInvocation(setup, arguments);
         var context = new ToolPermissionEvaluationContext(invocation, setup.Scope, setup.Policy);
-        return new ToolExecutionRequest(invocation, context, new ToolPermissionEvaluator().Evaluate(setup.Registry, context));
+        return new ToolExecutionRequest(invocation, context, new ToolPermissionEvaluator().Evaluate(setup.Registry, context), deadline: deadline);
     }
 
-    private static ToolExecutionCoordinator CreateCoordinator(Setup setup, ToolHandlerRegistry handlers, ToolApprovalCoordinator approvals) =>
-        new(setup.Registry, handlers, approvals, new ToolExecutionAuthority(new ToolAuthorizationAuthority(setup.Policy, setup.Scope)));
+    private static ToolExecutionCoordinator CreateCoordinator(Setup setup, ToolHandlerRegistry handlers, ToolApprovalCoordinator approvals, TimeProvider? clock = null) =>
+        new(setup.Registry, handlers, approvals, new ToolExecutionAuthority(new ToolAuthorizationAuthority(setup.Policy, setup.Scope)), clock);
+
+    private static ToolInvocationResult Success(ValidatedToolInvocation invocation, string output = "{}") =>
+        new(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, output);
+
+    private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private sealed record Setup(ToolRegistry Registry, ToolRegistrationIdentity Identity, ValidatedToolInvocation Invocation, ToolScopeIdentity Scope, ToolPermissionPolicy Policy, ToolPermissionEvaluationContext Context, ToolPermissionDecision Decision);
 
@@ -759,12 +980,20 @@ public sealed class ToolExecutionTests
     {
         public TaskCompletionSource<object?> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<object?> Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public CancellationToken Token { get; private set; }
         public async Task<ToolInvocationResult> InvokeAsync(ValidatedToolInvocation invocation, CancellationToken cancellationToken = default)
         {
+            Token = cancellationToken;
             Started.TrySetResult(null);
-            await Release.Task.ConfigureAwait(false);
+            await Release.Task.WaitAsync(WaitLimit, CancellationToken.None).ConfigureAwait(false);
             return new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}");
         }
+    }
+
+    private sealed class DelegateHandler(Func<ValidatedToolInvocation, CancellationToken, Task<ToolInvocationResult>> invoke) : IToolHandler
+    {
+        public Task<ToolInvocationResult> InvokeAsync(ValidatedToolInvocation invocation, CancellationToken cancellationToken = default) =>
+            invoke(invocation, cancellationToken);
     }
 
     private sealed class CancellationAwareHandler : IToolHandler
@@ -784,13 +1013,85 @@ public sealed class ToolExecutionTests
     {
         private long _timestamp;
         private DateTimeOffset _now = DateTimeOffset.UnixEpoch;
+        public ManualTimer? Timer { get; private set; }
+        public int CreatedTimers { get; private set; }
+        public TimeSpan DueTime { get; private set; }
+        public TimeSpan Period { get; private set; }
+        public bool FailTimerCreation { get; set; }
+        public bool FailTimerDisposal { get; set; }
+        public Action? OnTimestamp { get; set; }
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-        public override long GetTimestamp() => _timestamp;
+        public override long GetTimestamp()
+        {
+            OnTimestamp?.Invoke();
+            return Interlocked.Read(ref _timestamp);
+        }
         public void Advance(TimeSpan duration)
         {
-            _timestamp += duration.Ticks;
+            Interlocked.Add(ref _timestamp, duration.Ticks);
             _now += duration;
         }
         public override DateTimeOffset GetUtcNow() => _now;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            if (FailTimerCreation)
+            {
+                throw new InvalidOperationException("Controlled timer initialization failure.");
+            }
+            CreatedTimers++;
+            DueTime = dueTime;
+            Period = period;
+            return Timer = new ManualTimer(callback, state, FailTimerDisposal);
+        }
+    }
+
+    private sealed class ManualTimer(TimerCallback callback, object? state, bool failDisposal) : ITimer
+    {
+        private readonly object _gate = new();
+        private readonly TaskCompletionSource _callbackFinished = NewSignal();
+        private bool _fired;
+        private bool _disposed;
+
+        public TaskCompletionSource DisposalStarted { get; } = NewSignal();
+
+        public void Fire()
+        {
+            lock (_gate)
+            {
+                if (_disposed || _fired)
+                {
+                    throw new InvalidOperationException("The one-shot timer cannot fire.");
+                }
+                _fired = true;
+            }
+            try { callback(state); }
+            finally { _callbackFinished.SetResult(); }
+        }
+
+        public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
+
+        public void Dispose()
+        {
+            lock (_gate)
+            {
+                _disposed = true;
+                if (!_fired)
+                {
+                    _callbackFinished.TrySetResult();
+                }
+                DisposalStarted.TrySetResult();
+            }
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Dispose();
+            if (failDisposal)
+            {
+                return ValueTask.FromException(new InvalidOperationException("Controlled timer disposal failure."));
+            }
+            return new ValueTask(_callbackFinished.Task);
+        }
     }
 }
