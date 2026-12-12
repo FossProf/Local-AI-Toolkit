@@ -147,6 +147,11 @@
 - **Description:** Permission decisions are immutable point-in-time host-policy results. Future execution must recheck current registration, exact scope, and permission at admission. S14 does not implement approval, execution, model tool calling, policy management UI, or audit logging. `ToolErrorCode.InvalidRequest` remains reserved for future request-construction failures.
 - **S14.1 verification:** The earlier WPF test-host hang was intermittent and did not reproduce under bounded blame-hang diagnostics; 57/57 WPF tests completed. No persistent test defect is currently known.
 
+## S15 approval boundary
+
+- **Status:** Implemented; pending external review.
+- **Description:** Approval is an in-process host-owned lifecycle only. It does not execute tools, expose resolution to model discovery, persist approvals, provide UI, or implement atomic single-use execution consumption. Future admission must recheck current registration, policy, trusted scope, and exact invocation before execution.
+
 ## KI-024 - S12 host workflow live verification
 
 - **Observed:** S12 implementation.

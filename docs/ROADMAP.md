@@ -18,8 +18,8 @@ Slices are sequential; later boundaries are provisional and refined at review. N
 | S11 | Structured output | Externally accepted |
 | S12 | Sample host integration demonstrating embedding/headless use | Externally accepted |
 | S13 | Agent tool abstractions | Externally accepted |
-| S14 | Tool permission enforcement | Implemented; pending external review (S14.1 corrections) |
-| S15 | Approval flow | Planned |
+| S14 | Tool permission enforcement | Externally accepted (incl. S14.1 corrections) |
+| S15 | Approval flow | Implemented; pending external review |
 | S16 | Tool execution integration | Planned |
 | S17 | Audit logging | Planned |
 | S18 | Attachments + offline dictation (scoped) | Planned |

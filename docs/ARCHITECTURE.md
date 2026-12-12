@@ -37,6 +37,12 @@ The registry does not expose handlers, delegates, credentials, or host services.
 
 The decision matrix is: no grant or unauthorized scope = `Denied`; explicit denial = `Denied`; `ReadOnly`, `Analysis`, and `Proposal` with an exact grant = `Allowed`; `Modification` with an exact grant = `ApprovalRequired`; `Destructive` and `SystemExecution` = `Denied` regardless of grant; unknown classifications fail closed. Decisions carry policy ID, registration identity, scope, invocation ID, and a deterministic fingerprint of the exact validated arguments, so a decision cannot be reused for a different request sharing only an invocation GUID. Decisions are point-in-time evidence and future execution must recheck registration, current host policy, and trusted scope at admission. No evaluator result executes or authorizes model-directed calls. `ToolErrorCode.InvalidRequest` remains reserved for future request-construction failures and is not a permission grant or execution result.
 
+## S15 approval boundary
+
+`ToolApprovalCoordinator` is an instance-scoped, host-owned, thread-safe lifecycle for immutable approval request snapshots. A request can be created only from a fresh current `ApprovalRequired` decision. Its snapshot retains the exact validated invocation, argument fingerprint, registration identity, policy snapshot ID, trusted scope, display-only preview, creation/expiry timestamps, and terminal resolution identity/time.
+
+The state machine is `Pending -> Approved|Rejected|Cancelled|Expired|Invalidated`; terminal states cannot return to pending and concurrent resolution has one winner. Expiry is evaluated on coordinator operations using an injectable `TimeProvider`; no background timer is required. Changed arguments, registration, policy, scope, or permission invalidate approval. `CheckAdmission` only verifies future eligibility and performs no execution; atomic single-use consumption and execution admission remain S16 scope. Approval resolution is not exposed through tool discovery, and previews are not authorization evidence.
+
 ## S1/S1.1 public contracts (Core)
 - `IChatProvider` (`ProviderId`, `SendChatAsync`, `ListModelsAsync`, `IsModelAvailableAsync`).
 - `ChatRequest` (`Messages`, `Model?`, `Options?`), `ChatMessage` (`Role`, `Content`), `ChatRole`.

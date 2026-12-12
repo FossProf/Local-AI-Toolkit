@@ -58,13 +58,14 @@ public sealed class ValidatedToolInvocation
         Definition = definition;
         Arguments = arguments;
         Registration = registration;
+        ArgumentsFingerprint = ToolInvocationCorrelation.Compute(request, registration);
     }
 
     public ToolInvocationRequest Request { get; }
     public ToolDefinition Definition { get; }
     public JsonElement Arguments { get; }
     public ToolRegistrationIdentity Registration { get; }
-    public string ArgumentsFingerprint => ToolInvocationCorrelation.Compute(Request, Registration);
+    public string ArgumentsFingerprint { get; }
 
     internal static ValidatedToolInvocation Create(ToolInvocationRequest request, ToolDefinition definition, JsonElement arguments, ToolRegistrationIdentity registration) =>
         new(request, definition, arguments, registration);
@@ -169,8 +170,35 @@ internal static class ToolInvocationCorrelation
 {
     public static string Compute(ToolInvocationRequest request, ToolRegistrationIdentity registration)
     {
-        var payload = $"{registration.RegistryId:D}|{registration.RegistrationId:D}|{registration.ToolId}|{request.InvocationId:D}|{request.ToolId}|{request.ArgumentsJson}";
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
+        ArgumentNullException.ThrowIfNull(request);
+        var encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+        using var stream = new MemoryStream();
+        using (var writer = new BinaryWriter(stream, encoding, leaveOpen: true))
+        {
+            writer.Write(registration.RegistryId.ToByteArray());
+            writer.Write(registration.RegistrationId.ToByteArray());
+            WriteString(writer, registration.ToolId, encoding);
+            writer.Write(request.InvocationId.ToByteArray());
+            WriteString(writer, request.ToolId, encoding);
+            WriteString(writer, request.ArgumentsJson, encoding);
+        }
+
+        return Convert.ToHexString(SHA256.HashData(stream.ToArray()));
+    }
+
+    private static void WriteString(BinaryWriter writer, string value, Encoding encoding)
+    {
+        byte[] bytes;
+        try
+        {
+            bytes = encoding.GetBytes(value);
+        }
+        catch (EncoderFallbackException ex)
+        {
+            throw new ArgumentException("Invocation data contains invalid text encoding.", nameof(value), ex);
+        }
+        writer.Write(bytes.Length);
+        writer.Write(bytes);
     }
 }
 

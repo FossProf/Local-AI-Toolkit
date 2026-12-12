@@ -41,6 +41,11 @@ $dotnet = if (Test-Path .\.dotnet\dotnet.exe) { ".\.dotnet\dotnet.exe" } else { 
 - The final completed full deterministic run passed **313/313**: Core 110, Ollama 84, Benchmarks 15, Storage 47, WPF 57. Restore, Debug, and Release builds passed with zero errors.
 - The earlier WPF hang was intermittent. A bounded `--blame-hang --blame-hang-timeout 30s` run completed all **57/57** WPF tests in **12.0557 seconds**; no test lifecycle defect or blame dump was produced. No test was removed, skipped, weakened, or retried.
 
+## S15 human approval workflow verification
+
+- Focused `ToolApprovalTests`, `ToolPermissionTests`, and `ToolRegistryTests` pass **46/46**. Coverage includes current ApprovalRequired admission, Allowed/Denied rejection, approval/rejection/cancellation/invalidation/expiry, changed argument/registration/policy/scope invalidation, fresh permission recheck, immutable snapshots, independent coordinators, bounded previews, deterministic clocks, concurrent single-winner resolution, and non-executing admission eligibility.
+- Approval tests use an injectable manual `TimeProvider`; no sleeps, background timer, persistent approval store, UI, provider, model, handler, filesystem, or process operation is involved.
+
 ## Opt-in live Ollama smoke test (not required for normal unit tests)
 Requires a running local Ollama instance and model `qwen2.5:7b` already installed. Does not install models.
 

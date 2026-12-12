@@ -19,6 +19,11 @@
 - Added strict registration identity and bounded trusted scope validation, explicit supported-classification handling, and fail-closed unknown classification behavior.
 - Diagnosed the prior WPF test-host hang with bounded blame-hang verification; all 57 WPF tests completed without a reproducible lifecycle defect.
 
+### Added (S15 - Human approval workflow; pending external review)
+- Added immutable host approval request, resolution, status, trusted-scope, admission-result, and bounded lifecycle contracts.
+- Added instance-scoped thread-safe `ToolApprovalCoordinator` with fresh ApprovalRequired admission, exact invocation/registration/policy/scope binding, terminal single-winner resolution, injectable-clock expiry, invalidation, cancellation, rejection, and non-executing future admission checks.
+- Preserved separation from tool execution, approval UI, persistence, model authority, and handler dispatch.
+
 ### Fixed (S12.2 - Host publication and isolation integrity; pending external review)
 - Distinguished inference, schema validation, deserialization, and application proposal publication outcomes; cleared stale proposals on admitted review and rejected cancelled, failed, and stale results.
 - Added controlled regressions for source edits during review, failed review, cancellation/shutdown, conflicting acceptance, duplicate identity mappings, and mismatched project/conversation sends.

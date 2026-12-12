@@ -179,29 +179,26 @@ public sealed class ToolPermissionEvaluator
         {
             return Deny(invocation, context.Scope, policy, ToolPermissionDecisionReason.InvalidInput);
         }
-        if (!Enum.IsDefined(invocation.Definition.Classification))
+        return invocation.Definition.Classification switch
         {
-            return Deny(invocation, context.Scope, policy, ToolPermissionDecisionReason.UnsupportedClassification);
-        }
-        if (invocation.Definition.Classification is ToolRiskClassification.Destructive or ToolRiskClassification.SystemExecution)
-        {
-            return Deny(invocation, context.Scope, policy, ToolPermissionDecisionReason.ClassificationDenied);
-        }
-        if (!policy.Grants.Any(grant => grant.Registration == identity))
-        {
-            return Deny(invocation, context.Scope, policy, ToolPermissionDecisionReason.DefaultDeny);
-        }
-        if (!policy.Grants.Any(grant => grant.Registration == identity && grant.Scope == context.Scope))
-        {
-            return Deny(invocation, context.Scope, policy, ToolPermissionDecisionReason.ScopeNotAuthorized);
-        }
-        if (invocation.Definition.Classification == ToolRiskClassification.Modification)
-        {
-            return new ToolPermissionDecision(invocation, context.Scope, policy, ToolPermissionDecisionOutcome.ApprovalRequired, ToolPermissionDecisionReason.ModificationRequiresApproval);
-        }
-
-        return new ToolPermissionDecision(invocation, context.Scope, policy, ToolPermissionDecisionOutcome.Allowed, ToolPermissionDecisionReason.AllowedByGrant);
+            ToolRiskClassification.Destructive or ToolRiskClassification.SystemExecution => Deny(invocation, context.Scope, policy, ToolPermissionDecisionReason.ClassificationDenied),
+            ToolRiskClassification.Modification => HasScopeGrant(policy, identity, context.Scope)
+                ? new ToolPermissionDecision(invocation, context.Scope, policy, ToolPermissionDecisionOutcome.ApprovalRequired, ToolPermissionDecisionReason.ModificationRequiresApproval)
+                : DenyForGrant(policy, invocation, context.Scope, identity),
+            ToolRiskClassification.ReadOnly or ToolRiskClassification.Analysis or ToolRiskClassification.Proposal => HasScopeGrant(policy, identity, context.Scope)
+                ? new ToolPermissionDecision(invocation, context.Scope, policy, ToolPermissionDecisionOutcome.Allowed, ToolPermissionDecisionReason.AllowedByGrant)
+                : DenyForGrant(policy, invocation, context.Scope, identity),
+            _ => Deny(invocation, context.Scope, policy, ToolPermissionDecisionReason.UnsupportedClassification)
+        };
     }
+
+    private static bool HasScopeGrant(ToolPermissionPolicy policy, ToolRegistrationIdentity identity, ToolScopeIdentity scope) =>
+        policy.Grants.Any(grant => grant.Registration == identity && grant.Scope == scope);
+
+    private static ToolPermissionDecision DenyForGrant(ToolPermissionPolicy policy, ValidatedToolInvocation invocation, ToolScopeIdentity scope, ToolRegistrationIdentity identity) =>
+        !policy.Grants.Any(grant => grant.Registration == identity)
+            ? Deny(invocation, scope, policy, ToolPermissionDecisionReason.DefaultDeny)
+            : Deny(invocation, scope, policy, ToolPermissionDecisionReason.ScopeNotAuthorized);
 
     private static ToolPermissionDecision Deny(ValidatedToolInvocation invocation, ToolScopeIdentity scope, ToolPermissionPolicy policy, ToolPermissionDecisionReason reason) =>
         new(invocation, scope, policy, ToolPermissionDecisionOutcome.Denied, reason);

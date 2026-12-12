@@ -13,12 +13,12 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S14.1 - Permission integrity and regression recovery.**
+- **S15 - Human approval workflow.**
 - **Status:** Implemented; **pending external review** (no self-approval).
-- Scope: harden provider-neutral host-controlled permission evaluation and recover deterministic test verification. No tool execution, approval workflow, model-directed calling, or S15 work.
+- Scope: provider-neutral host-controlled human approval lifecycle. No tool execution, approval UI, model-directed calling, or S16 work.
 
 ## Immediate objectives
-1. External review of S14.1; do not start S15.
+1. External review of S15; do not start S16.
 2. Keep `LocalAI.Core` provider/UI/storage-independent; Storage may reference Core only.
 3. Preserve non-streaming `IChatProvider`/benchmark behavior and prior live baseline evidence.
 
@@ -181,4 +181,4 @@ S12.3 is externally accepted. S13 is implemented and pending external review; do
 
 `LocalAI.Core.Tools` contains immutable provider-neutral `ToolDefinition`, `ToolInvocationRequest`, `ValidatedToolInvocation`, `ToolInvocationResult`, `ToolInvocationError`, status/error enums, registration identities, risk classifications, and the future `IToolHandler` contract. `ToolRegistry` is created and owned by each host, validates bounded metadata and the existing restricted JSON Schema subset, rejects duplicate deterministic IDs, returns sorted read-only metadata snapshots, validates bounded invocation arguments, and has no global state. Validated invocations have no public constructor, bind to registry/registration identity, and must pass `IsCurrent` before any future admission.
 
-Tool classifications are metadata only. Registration does not authorize execution. S14.1 adds exact validated-invocation fingerprints, immutable policy IDs, strict registration/scope identity validation, and fail-closed classification handling. S14 uses host-issued exact registration/scope grants and explicit denials with deny-by-default evaluation: read/analysis/proposal may be allowed, modification is approval-required, and destructive/system execution is denied. Decisions are immutable point-in-time evidence; future execution must recheck current registration, current policy, and trusted scope. No dispatcher, model-directed calling, approval workflow, persistence, filesystem/process operation, or live inference was added. Combined tool tests pass 36/36 and the final full suite passed 313/313 before a nullable/style-only cleanup. A bounded blame-hang run completed WPF 57/57 in 12.0557 seconds. Preserve S12 residual desktop verification debt and existing technical limitations. Output-schema enforcement remains deferred to S16.
+Tool classifications are metadata only. Registration does not authorize execution. S14.1 adds exact validated-invocation fingerprints, immutable policy IDs, strict registration/scope identity validation, and fail-closed classification handling. S14 uses host-issued exact registration/scope grants and explicit denials with deny-by-default evaluation: read/analysis/proposal may be allowed, modification is approval-required, and destructive/system execution is denied. S15 adds a host-owned approval coordinator bound to exact invocation fingerprint, registration, policy, and trusted scope. Only fresh ApprovalRequired decisions enter Pending; terminal resolution is single-winner, expiry is deterministic, and admission checking does not execute tools. No dispatcher, model-directed calling, approval UI, persistence, filesystem/process operation, or live inference was added. S15 focused tests pass 46/46. Preserve S12 residual desktop verification debt and existing technical limitations. Output-schema enforcement and execution remain deferred to S16.

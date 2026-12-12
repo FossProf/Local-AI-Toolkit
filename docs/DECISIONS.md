@@ -254,3 +254,10 @@
 - **Decision:** Keep permission evaluation in `LocalAI.Core.Tools` as a deterministic, stateless host-policy evaluation boundary. Policies contain exact registration-and-scope grants plus explicit denials; evaluation requires a current registry-bound invocation and trusted host scope.
 - **Rationale:** This separates validation, authorization, approval, and execution while making the default-deny and fail-closed rules testable without provider, UI, model, or tool-handler dependencies.
 - **Impact:** ReadOnly/Analysis/Proposal grants produce `Allowed`; Modification produces `ApprovalRequired`; Destructive/SystemExecution and all stale, cross-registry, ungranted, out-of-scope, or explicitly denied requests produce `Denied`. Decisions are point-in-time and do not execute tools. `ToolErrorCode.InvalidRequest` is reserved for future request-construction failures.
+
+# S15 decisions
+
+- **Status:** Implemented (pending external review)
+- **Decision:** Keep human approval as an instance-scoped host coordinator over current permission decisions. Approval requests are immutable snapshots tied to exact invocation fingerprint, registration, policy snapshot, and trusted scope; host-only resolution is terminal and single-winner.
+- **Rationale:** This preserves separation between validation, permission, approval, and execution while making expiry, invalidation, concurrency, and future admission checks deterministic without a database, UI, model authority, or handler dispatch.
+- **Impact:** Only fresh `ApprovalRequired` decisions can create pending requests. Changed invocation, registration, policy, scope, or permission invalidates them. Approval is not execution; single-use consumption and actual execution remain S16 scope.
