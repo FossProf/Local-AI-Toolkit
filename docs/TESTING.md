@@ -17,6 +17,12 @@ $dotnet = if (Test-Path .\.dotnet\dotnet.exe) { ".\.dotnet\dotnet.exe" } else { 
 & $dotnet test LocalAI.Toolkit.sln -c Release --no-build --filter "Category!=Live"
 ```
 
+## S13 tool contract and registry verification
+
+- Confirmed the pre-S13 deterministic baseline at **277/277** (Core 74, Ollama 84, Benchmarks 15, Storage 47, WPF 57).
+- Added focused `ToolRegistryTests`: **14/14 passed**. Coverage includes valid metadata discovery, identifier and schema rejection, duplicate registration/removal, registry isolation, immutable snapshots, concurrent access, argument validation, invalid invocation contracts, and correlation/status preservation.
+- S13 verification remains deterministic only; no live inference is required or claimed. The registry exposes metadata and validated invocation contracts but does not execute tools or grant authorization.
+
 ## Opt-in live Ollama smoke test (not required for normal unit tests)
 Requires a running local Ollama instance and model `qwen2.5:7b` already installed. Does not install models.
 

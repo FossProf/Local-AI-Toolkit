@@ -135,6 +135,11 @@
 - **Description:** Structured execution validates complete JSON against a bounded local JSON Schema 2020-12 subset. `$ref`, external retrieval, unsupported keywords, and oversized payloads are rejected. Schema validity does not establish factual or semantic correctness.
 - **Status:** Documented; pending external review.
 
+## S13 tool execution boundary
+
+- **Status:** Intentional scope boundary; pending external review.
+- **Description:** S13 defines provider-neutral tool metadata, invocation/result correlation, validated arguments, and a host-owned registry. Registration and risk classification do not authorize execution. There is no dispatcher, model-directed calling, permission enforcement, approval workflow, handler discovery, filesystem/process operation, or audit integration; these remain unauthorized future slices.
+
 ## KI-024 - S12 host workflow live verification
 
 - **Observed:** S12 implementation.

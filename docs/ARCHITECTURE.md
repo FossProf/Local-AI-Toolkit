@@ -4,7 +4,7 @@
 
 | Project | Target | Responsibility | References |
 |---|---|---|---|
-| `LocalAI.Core` | `net10.0` | Provider-, UI-, and storage-independent abstractions/contracts/models (chat request/response/messages/options/metrics, provider interfaces, streaming events, conversation orchestration, persistence contracts). No provider/UI/storage/app deps. | (none) |
+| `LocalAI.Core` | `net10.0` | Provider-, UI-, and storage-independent abstractions/contracts/models (chat request/response/messages/options/metrics, provider interfaces, streaming events, conversation orchestration, persistence contracts, structured validation, and tool contracts/registry). No provider/UI/storage/app deps. | (none) |
 | `LocalAI.Providers.Ollama` | `net10.0` | Ollama implementation of Core abstractions; HTTP/local-runtime integration. | `LocalAI.Core` |
 | `LocalAI.Storage` | `net10.0` | Local SQLite conversation persistence implementing Core persistence contracts. | `LocalAI.Core` |
 | `LocalAI.Chat.Wpf` | `net10.0-windows` | Embeddable WPF chat control (MVVM). Consumes Core abstractions only. | `LocalAI.Core` |
@@ -24,6 +24,12 @@ Future (when required): `LocalAI.Agent`, `LocalAI.Documents` - each added only a
 - Hosts compose; reusable libraries do not reference hosts.
 - No circular dependencies.
 - No application-specific domain logic in reusable libraries.
+
+## S13 tool boundary
+
+`LocalAI.Core.Tools` defines immutable `ToolDefinition`, `ToolInvocationRequest`, `ValidatedToolInvocation`, `ToolInvocationResult`, typed status/error contracts, and the future `IToolHandler` contract. `ToolRegistry` is explicitly host-owned and instance-scoped; registration validates the existing restricted JSON Schema subset, uses ordinal deterministic identifiers, rejects duplicates, and returns metadata snapshots only. Tool risk classifications are descriptive metadata and do not grant permission.
+
+The registry does not expose handlers, delegates, credentials, or host services. Nothing in S13 dispatches tools, authorizes model-directed calls, persists tool data, performs filesystem/process operations, or injects tools into chat/headless requests. Permission enforcement, approval, execution, and audit boundaries remain future slices.
 
 ## S1/S1.1 public contracts (Core)
 - `IChatProvider` (`ProviderId`, `SendChatAsync`, `ListModelsAsync`, `IsModelAvailableAsync`).

@@ -240,3 +240,10 @@
 - Treat inference completion, structured validation, typed deserialization, and application proposal publication as separate outcomes. Only a current, non-cancelled, identity-matching result may become a pending proposal.
 - Clear prior proposals at review admission and retain the shared operation lease through result publication and cleanup. Cancellation callbacks run outside application state locks; stale results cannot republish after source edits or shutdown.
 - Validate identity mappings before association and reject duplicate or malformed conversation GUIDs. The SampleHost database remains dedicated and existing persisted records are never silently reassigned.
+
+# S13 decisions
+
+- **Status:** Implemented (pending external review)
+- **Decision:** Keep tool contracts and `ToolRegistry` in `LocalAI.Core.Tools`; a separate `LocalAI.Agents` project is not justified while this slice defines no orchestration or execution. Registries are host-owned, instance-scoped, thread-safe, and use ordinal stable identifiers.
+- **Rationale:** Tool metadata and future invocation contracts are provider/UI/storage-independent and can be consumed by multiple hosts without creating a second infrastructure owner.
+- **Impact:** Registration validates the existing restricted structured-schema subset and returns immutable metadata snapshots. Risk classification is descriptive only; no registration grants permission, exposes handlers, invokes models, or performs operations. Permission, approval, execution, and audit remain future boundaries.

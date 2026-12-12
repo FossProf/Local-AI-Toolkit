@@ -20,6 +20,7 @@ Status legend: **[C]** current slice scope / implemented foundation, **[F]** fut
 - **FR-10 [C/S11]** Support stateless structured headless execution with explicit JSON Schema validation, raw response preservation, typed deserialization after validation, separate inference/validation outcomes, and explicit unsupported-provider behavior. Core remains provider-independent; Ollama may use native schema formatting.
 - **FR-10a [C/S11.1]** Enforce the documented restricted JSON Schema 2020-12 subset recursively before provider execution, including numeric/string/array bounds, semantic enum/const equality, duplicate-property rejection, bounded validation depth/diagnostics, and explicit resource-limit outcomes without claiming full dialect compliance.
 - **FR-11 [F/S13-16]** Support agent tools with permission enforcement and approval flow.
+- **FR-11a [C/S13]** Define provider-neutral immutable tool metadata, invocation/result correlation, typed status/error, and future handler contracts. Provide independent host-owned registries with deterministic identifiers, duplicate rejection, existing restricted-schema validation, immutable discovery snapshots, and thread-safe lifecycle operations. Registration and classification do not authorize or execute tools.
 - **FR-12 [F/S17]** Support audit logging.
 - **FR-13 [F/S18]** Support attachments.
 - **FR-14 [F/S18+]** Support offline dictation (scope to be confirmed).
@@ -55,3 +56,9 @@ The SampleHost demonstration consumes public Core, Storage, provider, and reusab
 - Project transition must be atomic at the host operation boundary: restore conversation, assign current context, and publish active UI state under one shared lease.
 - Review proposals must be freshness-checked against stable project identity, exact source snapshot/revision, and execution identity. Acceptance must preserve original observations and store only derived review data.
 - SampleHost persistence must be isolated from Standalone persistence and use stable GUID identity rather than mutable names.
+
+# S13 requirements closure
+
+- Tool contracts are provider/UI/storage-independent and expose metadata only; no model-directed invocation, dispatcher, permission, approval, filesystem, or process capability is present.
+- Each host creates and owns its own `ToolRegistry`; registrations are validated and immutable from callers' perspective, while discovery omits delegates, credentials, and unrestricted host state.
+- Tool invocation contracts carry a stable tool identifier and correlation GUID, validated JSON arguments, cancellation, and structured typed results. Execution remains a future boundary.

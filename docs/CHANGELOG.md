@@ -1,5 +1,10 @@
 # Changelog - LocalAI Toolkit
 
+### Added (S13 - Agent tool abstractions; pending external review)
+- Added provider-neutral immutable tool definition, invocation, validated-argument, result, typed status/error, risk-classification, and future handler contracts under `LocalAI.Core.Tools`.
+- Added instance-scoped thread-safe `ToolRegistry` with deterministic identifiers, duplicate rejection, existing restricted-schema validation, immutable discovery snapshots, lookup, enumeration, removal, and invocation argument validation.
+- Kept registration metadata-only: no dispatcher, model-directed invocation, handler discovery, permission, approval, filesystem, process, or persistence behavior was added.
+
 ### Fixed (S12.2 - Host publication and isolation integrity; pending external review)
 - Distinguished inference, schema validation, deserialization, and application proposal publication outcomes; cleared stale proposals on admitted review and rejected cancelled, failed, and stale results.
 - Added controlled regressions for source edits during review, failed review, cancellation/shutdown, conflicting acceptance, duplicate identity mappings, and mismatched project/conversation sends.

@@ -73,6 +73,39 @@ public static class StructuredAiLimits
     public const int MaxNumericScale = 28;
 }
 
+public static class StructuredSchemaValidator
+{
+    public static void ValidateDefinition(string schemaJson, int maxCharacters = StructuredAiLimits.DefaultMaxSchemaCharacters)
+    {
+        try
+        {
+            using var document = StructuredSchema.ParseAndValidate(schemaJson, maxCharacters);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            throw new ArgumentException("The JSON Schema is invalid or outside the supported structured-schema subset.", nameof(schemaJson), ex);
+        }
+    }
+
+    public static IReadOnlyList<string> ValidateInstance(string schemaJson, string json, int maxSchemaCharacters = StructuredAiLimits.DefaultMaxSchemaCharacters)
+    {
+        try
+        {
+            using var schema = StructuredSchema.ParseAndValidate(schemaJson, maxSchemaCharacters);
+            using var value = JsonDocument.Parse(json);
+            return StructuredSchema.Validate(value.RootElement, schema.RootElement);
+        }
+        catch (JsonException ex)
+        {
+            throw new ArgumentException("The JSON instance is invalid.", nameof(json), ex);
+        }
+        catch (Exception ex) when (ex is StructuredSchemaException)
+        {
+            throw new ArgumentException("The JSON Schema is invalid or outside the supported structured-schema subset.", nameof(schemaJson), ex);
+        }
+    }
+}
+
 internal static class StructuredSchema
 {
     private static readonly HashSet<string> Keywords = new(StringComparer.Ordinal)

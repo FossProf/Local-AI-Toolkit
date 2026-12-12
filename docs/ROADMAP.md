@@ -9,15 +9,15 @@ Slices are sequential; later boundaries are provisional and refined at review. N
 | S2 | Automated hardware/model benchmarks on target machine (baseline `qwen2.5:7b`; further manual model selection deferred) | Externally accepted |
 | S3 | Provider hardening (config, errors, timeouts, health checks) | Externally accepted (incl. S3.1 review corrections) |
 | S4 | Reusable streaming chat (Core + provider) | Externally accepted (incl. S4.1 review corrections) |
-| S5 | Conversation persistence | Implemented; pending external review |
-| S6 | Profiles (model/system prompt/parameters) | Planned |
-| S7 | Embeddable WPF chat control (functional MVVM) | Planned |
-| S8 | Standalone assistant (composition, UX polish) | Planned |
-| S9 | Host context injection | Planned |
-| S10 | Headless programmatic requests | Planned |
-| S11 | Structured output | Planned |
-| S12 | Sample host integration demonstrating embedding/headless use | Planned |
-| S13 | Agent tool abstractions | Planned |
+| S5 | Conversation persistence | Externally accepted |
+| S6 | Profiles (model/system prompt/parameters) | Externally accepted |
+| S7 | Embeddable WPF chat control (functional MVVM) | Externally accepted |
+| S8 | Standalone assistant (composition, UX polish) | Externally accepted |
+| S9 | Host context injection | Externally accepted |
+| S10 | Headless programmatic requests | Externally accepted |
+| S11 | Structured output | Externally accepted |
+| S12 | Sample host integration demonstrating embedding/headless use | Externally accepted |
+| S13 | Agent tool abstractions | Implemented; pending external review |
 | S14 | Tool permission enforcement | Planned |
 | S15 | Approval flow | Planned |
 | S16 | Tool execution integration | Planned |

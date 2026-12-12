@@ -13,12 +13,12 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S12.3 - Acceptance reconciliation and chat scrolling.**
+- **S13 - Agent tool abstractions.**
 - **Status:** Implemented; **pending external review** (no self-approval).
-- Scope: record S12 desktop acceptance and add reusable ChatControl automatic latest-message following. No provider/storage changes and no S13 work.
+- Scope: provider-neutral tool contracts and a host-controlled metadata registry. No tool execution, permissions, approval flow, model-directed calling, or S14 work.
 
 ## Immediate objectives
-1. External review of S12.3; do not start S13.
+1. External review of S13; do not start S14.
 2. Keep `LocalAI.Core` provider/UI/storage-independent; Storage may reference Core only.
 3. Preserve non-streaming `IChatProvider`/benchmark behavior and prior live baseline evidence.
 
@@ -32,6 +32,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 
 ## Architecture constraints
 - `LocalAI.Core`: provider-, UI-, and storage-independent; no EF Core/SQLite/provider/application-specific logic.
+- `LocalAI.Core.Tools`: provider/UI/storage-independent tool contracts and host-owned registry; reuses the existing structured-schema validator and has no execution or host-service dependencies.
 - `LocalAI.Storage`: local persistence implementation; references `LocalAI.Core` only.
 - `LocalAI.Providers.*`: implement Core abstractions; provider/client specifics stay here.
 - `LocalAI.Chat.Wpf`: Core-only dependency; UI concerns only.
@@ -136,7 +137,7 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 
 # S9 - Host context injection
 
-S0-S11.2 are externally accepted. S12.2 is implemented and pending external review; do not start S13. Final S8 user acceptance was 9/9 passed with no additional observations; the deterministic S8 baseline was 220 tests. Deferred UI enhancements and residual application-management hardening remain documented and unchanged.
+S0-S12.3 are externally accepted. S13 is implemented and pending external review; do not start S14. Final S8 user acceptance was 9/9 passed with no additional observations; the deterministic S8 baseline was 220 tests. Deferred UI enhancements and residual application-management hardening remain documented and unchanged.
 
 Core now exposes `LocalAI.Core.Context.HostContextItem`, `HostContextScope`, `ContextBudget`, and immutable `HostContextSnapshot`. `ChatConversation` supports explicit conversation context replacement/removal/clear and optional request-scoped context on `SendAsync`/`StreamAsync`; `ChatViewModel` exposes coordinated async replacement/removal. SampleHost demonstrates synthetic `HOST_ALPHA` and `HOST_BETA` replacement.
 
@@ -164,7 +165,7 @@ S10.1 is externally accepted. The public streaming wrapper captures the immutabl
 
 Focused lifecycle tests pass 12/12; S10.1 is externally accepted. Its qwen2.5:7b evidence remains in `docs/TESTING.md`.
 
-S0-S11.2 are externally accepted. S12.2 is implemented and pending external review; do not start S13.
+S0-S12.3 are externally accepted. S13 is implemented and pending external review; do not start S14.
 
 ## S12 independent application integration
 
@@ -172,4 +173,12 @@ S0-S11.2 are externally accepted. S12.2 is implemented and pending external revi
 
 The sample workflow has two synthetic projects with editable observations, separate persisted project conversations, project-scoped context markers, a dedicated structured inspection profile, validated JSON preview, and explicit accept/reject controls. Rejected results leave source observations unchanged; accepted results retain only derived application state. The schema permits unavailable facts to remain null and schema validity is not an engineering-accuracy claim.
 
-Deterministic S12 coverage is included in the WPF test assembly: five public-path integration tests. Release verification passed 263/263 after elevated restore/build execution. No fresh SampleHost desktop or qwen2.5:7b live workflow was run in S12, so live review, restart, cancellation, shutdown, and Standalone-launch evidence remain unavailable for this slice. See `docs/INTEGRATION.md` for the manual acceptance procedure and integration boundaries.
+Deterministic S12 coverage is included in the WPF test assembly: five public-path integration tests. S12.3 user acceptance was 5/5 PASS with no additional observations. See `docs/INTEGRATION.md` for the manual acceptance procedure and integration boundaries.
+
+## S13 agent tool abstractions
+
+S12.3 is externally accepted. S13 is implemented and pending external review; do not start S14.
+
+`LocalAI.Core.Tools` contains immutable provider-neutral `ToolDefinition`, `ToolInvocationRequest`, `ValidatedToolInvocation`, `ToolInvocationResult`, `ToolInvocationError`, status/error enums, risk classifications, and the future `IToolHandler` contract. `ToolRegistry` is created and owned by each host, validates the existing restricted JSON Schema subset, rejects duplicate deterministic IDs, returns sorted immutable metadata snapshots, validates invocation arguments, and has no global state.
+
+Tool classifications are metadata only. Registration does not authorize execution. Discovery never exposes delegates, handlers, credentials, or host services; no dispatcher, model-directed calling, permission enforcement, approval, persistence, filesystem/process operation, or live inference was added. Focused S13 tests pass 14/14; the confirmed pre-S13 deterministic baseline was 277/277. Preserve S12 residual desktop verification debt and existing technical limitations.
