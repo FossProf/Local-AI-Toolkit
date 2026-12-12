@@ -244,6 +244,7 @@ public sealed class ToolApprovalCoordinator
         if (!fresh.Matches(context.Invocation, context.Policy, context.Scope) || fresh.Outcome != ToolPermissionDecisionOutcome.ApprovalRequired)
             throw new InvalidOperationException("Permission changed before approval admission.");
 
+        lock (ToolAdmissionGate.CompositionSyncRoot)
         lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
@@ -274,6 +275,7 @@ public sealed class ToolApprovalCoordinator
 
     public ToolApprovalRequestSnapshot? Get(Guid requestId)
     {
+        lock (ToolAdmissionGate.CompositionSyncRoot)
         lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
@@ -286,6 +288,7 @@ public sealed class ToolApprovalCoordinator
 
     public IReadOnlyList<ToolApprovalRequestSnapshot> ListPending()
     {
+        lock (ToolAdmissionGate.CompositionSyncRoot)
         lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
@@ -299,6 +302,7 @@ public sealed class ToolApprovalCoordinator
     public int RemoveTerminalRequests(int maximumToRemove = int.MaxValue)
     {
         if (maximumToRemove < 0) throw new ArgumentOutOfRangeException(nameof(maximumToRemove));
+        lock (ToolAdmissionGate.CompositionSyncRoot)
         lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
@@ -311,6 +315,7 @@ public sealed class ToolApprovalCoordinator
 
     public ToolApprovalRequestSnapshot Revoke(Guid requestId)
     {
+        lock (ToolAdmissionGate.CompositionSyncRoot)
         lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
@@ -328,6 +333,7 @@ public sealed class ToolApprovalCoordinator
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(context);
+        lock (ToolAdmissionGate.CompositionSyncRoot)
         lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
@@ -357,6 +363,7 @@ public sealed class ToolApprovalCoordinator
     public ToolApprovalRequestSnapshot Cancel(Guid requestId) => Resolve(requestId, ToolApprovalStatus.Cancelled, ToolApprovalResolutionReason.CancelledByHost);
     public ToolApprovalRequestSnapshot Expire(Guid requestId)
     {
+        lock (ToolAdmissionGate.CompositionSyncRoot)
         lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
@@ -374,6 +381,7 @@ public sealed class ToolApprovalCoordinator
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(context);
+        lock (ToolAdmissionGate.CompositionSyncRoot)
         lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
@@ -446,6 +454,7 @@ public sealed class ToolApprovalCoordinator
 
     private ToolApprovalRequestSnapshot Resolve(Guid requestId, ToolApprovalStatus status, ToolApprovalResolutionReason reason)
     {
+        lock (ToolAdmissionGate.CompositionSyncRoot)
         lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {

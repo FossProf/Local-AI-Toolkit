@@ -8,6 +8,10 @@
 - Serialized authority composition and local-to-shared ownership transitions with a process-local composition barrier, preserving preflight-before-attachment semantics and the existing shared admission gate.
 - Added controlled regressions for conflicting composition, concurrent binding mutation, corrected remove-only rebinding behavior, stale cleanup, and rejection of old approvals against replacement registrations.
 
+### Fixed (S16.3.2 - Complete composition synchronization; pending external review)
+- Synchronized public approval creation, resolution, revocation, expiration, cleanup, and admission queries across the composition-to-shared-gate transition without acquiring the composition barrier from execution admission.
+- Corrected shared-authority and stale-cleanup regressions, and added controlled approval-consumption/composition coverage.
+
 ### Fixed (S16.2 - Execution trust boundary enforcement; pending external review)
 - Removed authority-free and caller-authorized execution compatibility paths.
 - Consolidated authorization, registration, handler binding, approval, replay, and mutation coordination behind one shared admission gate and explicit `TryAdmit` linearization point.

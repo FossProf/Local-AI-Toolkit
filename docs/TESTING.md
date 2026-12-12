@@ -22,9 +22,9 @@ The focused execution suite now requires a non-null authority and covers failed-
 
 ## S16.3 handler identity coverage
 
-Focused execution regressions cover initial and duplicate binding, remove-then-rebind rejection while the registration remains current, new-registration binding, stale cleanup after registry removal, cross-registry identity conflict under one authority, and composition failure without partial attachment. S16.3.1 adds deterministic coverage for concurrent conflicting composition, concurrent handler mutation during attachment, and old-approval rejection after replacement. The handler identity metadata limit is bounded; no handler code executes during composition or admission.
+Focused execution regressions cover initial and duplicate binding, remove-then-rebind rejection while the registration remains current, new-registration binding, stale cleanup after registry removal, cross-registry identity conflict under one authority, and composition failure without partial attachment. S16.3.1 added deterministic coverage for concurrent conflicting composition, concurrent handler mutation during attachment, and old-approval rejection after replacement. S16.3.2 adds approval mutation/consumption versus composition coverage. The handler identity metadata limit is bounded; no handler code executes during composition or admission.
 
-The focused `ToolExecutionTests` run passes 25/25. Composition uses a process-local barrier with lock order `CompositionSyncRoot -> shared admission gate -> component state lock`; competing authorities cannot partially attach a shared component graph. This guarantee is in-process only.
+The focused `ToolExecutionTests` run passes 27/27, and the combined tool execution/approval focus passes 48/48. Composition and public approval operations use `CompositionSyncRoot -> shared admission gate -> component state lock`. Execution admission's internal approval consumption uses only `shared admission gate -> approval state lock`, so the composition barrier is never acquired beneath an already-held shared gate. Competing authorities cannot partially attach a shared component graph. This guarantee is in-process only.
 
 ## Commands
 
