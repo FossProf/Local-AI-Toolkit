@@ -172,27 +172,27 @@ public sealed class ToolApprovalCoordinator
         if (!fresh.Matches(context.Invocation, context.Policy, context.Scope) || fresh.Outcome != ToolPermissionDecisionOutcome.ApprovalRequired)
             throw new InvalidOperationException("Permission changed before approval admission.");
 
-        var now = _timeProvider.GetUtcNow();
-        var entry = new Entry
-        {
-            RequestId = Guid.NewGuid(),
-            Invocation = context.Invocation,
-            PermissionDecision = fresh,
-            Scope = context.Scope,
-            Preview = preview,
-            CreatedAt = now,
-            ExpiresAt = now + lifetime
-        };
         lock (_gate)
         {
+            var now = _timeProvider.GetUtcNow();
             ExpireDueLocked(now);
-            RemoveTerminalLocked(ToolApprovalLimits.MaxRetainedRequests - 1);
+            var key = new ApprovalKey(context.Invocation.ArgumentsFingerprint, context.Invocation.Registration, context.Policy.PolicyId, context.Scope);
+            if (_entries.Values.Any(item => IsActive(item, now) && Key(item) == key))
+                throw new InvalidOperationException("An active approval request already exists for this invocation, registration, policy, and scope.");
             if (_entries.Values.Count(item => item.Status == ToolApprovalStatus.Pending) >= ToolApprovalLimits.MaxPendingRequests)
                 throw new InvalidOperationException("The pending approval request limit has been reached.");
-            if (_entries.Count >= ToolApprovalLimits.MaxRetainedRequests)
-                throw new InvalidOperationException("The retained approval request limit has been reached; remove terminal requests before creating another.");
-            if (_entries.Values.Any(item => item.Status == ToolApprovalStatus.Pending && Key(item) == Key(entry)))
-                throw new InvalidOperationException("An active approval request already exists for this invocation, registration, policy, and scope.");
+            if (_entries.Count >= ToolApprovalLimits.MaxRetainedRequests && RemoveTerminalLocked(1) == 0)
+                throw new InvalidOperationException("The retained approval request limit has been reached by active approvals.");
+            var entry = new Entry
+            {
+                RequestId = Guid.NewGuid(),
+                Invocation = context.Invocation,
+                PermissionDecision = fresh,
+                Scope = context.Scope,
+                Preview = preview,
+                CreatedAt = now,
+                ExpiresAt = now + lifetime
+            };
             _entries.Add(entry.RequestId, entry);
             return Snapshot(entry);
         }
@@ -288,6 +288,7 @@ public sealed class ToolApprovalCoordinator
             var fresh = new ToolPermissionEvaluator().Evaluate(registry, context);
             if (!fresh.Matches(context.Invocation, context.Policy, context.Scope) || fresh.Outcome != ToolPermissionDecisionOutcome.ApprovalRequired)
                 return Admission(requestId, context, false, ToolApprovalAdmissionReason.PermissionChanged);
+            if (_timeProvider.GetUtcNow() >= entry.ExpiresAt) return Admission(requestId, context, false, ToolApprovalAdmissionReason.ApprovalExpired);
             return Admission(requestId, context, true, ToolApprovalAdmissionReason.Eligible);
         }
     }
@@ -339,15 +340,29 @@ public sealed class ToolApprovalCoordinator
     private int RemoveTerminalLocked(int maximumToRemove)
     {
         if (maximumToRemove == 0) return 0;
+        var now = _timeProvider.GetUtcNow();
         var terminal = _entries.Values
-            .Where(entry => entry.Status != ToolApprovalStatus.Pending)
-            .OrderBy(entry => entry.Resolution?.ResolvedAt ?? entry.CreatedAt)
+            .Where(entry => IsInactive(entry, now))
+            .OrderBy(InactiveAt)
             .ThenBy(entry => entry.RequestId)
             .Take(maximumToRemove)
             .ToArray();
         foreach (var entry in terminal) _entries.Remove(entry.RequestId);
         return terminal.Length;
     }
+
+    private static bool IsActive(Entry entry, DateTimeOffset now) =>
+        entry.Status == ToolApprovalStatus.Pending
+        || entry.Status == ToolApprovalStatus.Approved && entry.ExpiresAt > now;
+
+    private static bool IsInactive(Entry entry, DateTimeOffset now) =>
+        entry.Status != ToolApprovalStatus.Pending
+        && (entry.Status != ToolApprovalStatus.Approved || entry.ExpiresAt <= now);
+
+    private static DateTimeOffset InactiveAt(Entry entry) =>
+        entry.Status == ToolApprovalStatus.Approved
+            ? entry.ExpiresAt
+            : entry.Resolution?.ResolvedAt ?? entry.CreatedAt;
 
     private static ToolApprovalRequestSnapshot Snapshot(Entry entry) => new(entry.RequestId, entry.Invocation, entry.PermissionDecision, entry.Scope, entry.Preview, entry.CreatedAt, entry.ExpiresAt, entry.Status, entry.Resolution);
 

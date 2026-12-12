@@ -28,6 +28,10 @@
 - Expired approved requests now retain historical resolution while failing future admission with a typed expiration reason.
 - Added exact-deadline approval checks, deterministic terminal cleanup with bounded retention, and atomic duplicate pending-request rejection.
 
+### Fixed (S15.2 - Approval retention and eligibility integrity; pending external review)
+- Corrected capacity handling to evict only the exact number of inactive records required, preserving pending and unexpired approved requests.
+- Added active duplicate protection for unexpired approvals and final deadline checks before eligible admission is returned.
+
 ### Fixed (S12.2 - Host publication and isolation integrity; pending external review)
 - Distinguished inference, schema validation, deserialization, and application proposal publication outcomes; cleared stale proposals on admitted review and rejected cancelled, failed, and stale results.
 - Added controlled regressions for source edits during review, failed review, cancellation/shutdown, conflicting acceptance, duplicate identity mappings, and mismatched project/conversation sends.

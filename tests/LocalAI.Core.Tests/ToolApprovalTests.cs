@@ -98,6 +98,36 @@ public sealed class ToolApprovalTests
     }
 
     [Fact]
+    public void ExpiredApprovedRequestCanBeCleanedExplicitly()
+    {
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
+        var setup = CreateSetup();
+        var coordinator = new ToolApprovalCoordinator(clock);
+        var approved = coordinator.CreatePending(setup.Registry, setup.Context, setup.Decision, "preview", TimeSpan.FromMinutes(1));
+        coordinator.Approve(approved.RequestId, setup.Registry, setup.Context);
+        clock.Advance(TimeSpan.FromMinutes(1));
+
+        Assert.Equal(1, coordinator.RemoveTerminalRequests());
+        Assert.Null(coordinator.Get(approved.RequestId));
+    }
+
+    [Fact]
+    public void AdmissionChecksDeadlineImmediatelyBeforeReturningEligible()
+    {
+        var clock = new BoundaryTimeProvider(DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddMinutes(1), boundaryCall: 6);
+        var setup = CreateSetup();
+        var coordinator = new ToolApprovalCoordinator(clock);
+        var approved = coordinator.CreatePending(setup.Registry, setup.Context, setup.Decision, "preview", TimeSpan.FromMinutes(1));
+        coordinator.Approve(approved.RequestId, setup.Registry, setup.Context);
+
+        var admission = coordinator.CheckAdmission(approved.RequestId, setup.Registry, setup.Context);
+
+        Assert.False(admission.IsEligible);
+        Assert.Equal(ToolApprovalAdmissionReason.ApprovalExpired, admission.Reason);
+        Assert.Equal(ToolApprovalStatus.Approved, coordinator.Get(approved.RequestId)!.Status);
+    }
+
+    [Fact]
     public void ExplicitExpirationBeforeDeadlineIsNotClockExpiration()
     {
         var setup = CreateSetup();
@@ -139,6 +169,23 @@ public sealed class ToolApprovalTests
     }
 
     [Fact]
+    public void CreationBelowCapacityRetainsTerminalAndValidApprovalRecords()
+    {
+        var coordinator = new ToolApprovalCoordinator();
+        var approvedSetup = CreateSetup();
+        var approved = coordinator.CreatePending(approvedSetup.Registry, approvedSetup.Context, approvedSetup.Decision, "approved", TimeSpan.FromMinutes(1));
+        coordinator.Approve(approved.RequestId, approvedSetup.Registry, approvedSetup.Context);
+        var terminalSetup = CreateSetup();
+        var terminal = coordinator.CreatePending(terminalSetup.Registry, terminalSetup.Context, terminalSetup.Decision, "terminal", TimeSpan.FromMinutes(1));
+        coordinator.Reject(terminal.RequestId);
+        var newSetup = CreateSetup();
+        coordinator.CreatePending(newSetup.Registry, newSetup.Context, newSetup.Decision, "new", TimeSpan.FromMinutes(1));
+
+        Assert.Equal(ToolApprovalStatus.Approved, coordinator.Get(approved.RequestId)!.Status);
+        Assert.Equal(ToolApprovalStatus.Rejected, coordinator.Get(terminal.RequestId)!.Status);
+    }
+
+    [Fact]
     public void DuplicateActiveApprovalIsRejected()
     {
         var setup = CreateSetup();
@@ -149,15 +196,29 @@ public sealed class ToolApprovalTests
     }
 
     [Fact]
+    public void UnexpiredApprovedRequestIsAnActiveDuplicate()
+    {
+        var setup = CreateSetup();
+        var coordinator = new ToolApprovalCoordinator();
+        var approved = coordinator.CreatePending(setup.Registry, setup.Context, setup.Decision, "preview", TimeSpan.FromMinutes(1));
+        coordinator.Approve(approved.RequestId, setup.Registry, setup.Context);
+
+        Assert.Throws<InvalidOperationException>(() => coordinator.CreatePending(setup.Registry, setup.Context, setup.Decision, "duplicate", TimeSpan.FromMinutes(1)));
+    }
+
+    [Fact]
     public void TerminalRetentionIsBoundedWithoutEvictingPendingRequests()
     {
         var coordinator = new ToolApprovalCoordinator();
         var pendingSetup = CreateSetup();
         var pending = coordinator.CreatePending(pendingSetup.Registry, pendingSetup.Context, pendingSetup.Decision, "pending", TimeSpan.FromMinutes(1));
+        var approvedSetup = CreateSetup();
+        var approved = coordinator.CreatePending(approvedSetup.Registry, approvedSetup.Context, approvedSetup.Decision, "approved", TimeSpan.FromMinutes(1));
+        coordinator.Approve(approved.RequestId, approvedSetup.Registry, approvedSetup.Context);
         var firstTerminal = Guid.Empty;
         var lastTerminal = Guid.Empty;
 
-        for (var index = 0; index < ToolApprovalLimits.MaxRetainedRequests + 1; index++)
+        for (var index = 0; index < ToolApprovalLimits.MaxRetainedRequests - 1; index++)
         {
             var setup = CreateSetup();
             var created = coordinator.CreatePending(setup.Registry, setup.Context, setup.Decision, "terminal", TimeSpan.FromMinutes(1));
@@ -167,6 +228,7 @@ public sealed class ToolApprovalTests
         }
 
         Assert.Equal(ToolApprovalStatus.Pending, coordinator.Get(pending.RequestId)!.Status);
+        Assert.Equal(ToolApprovalStatus.Approved, coordinator.Get(approved.RequestId)!.Status);
         Assert.Null(coordinator.Get(firstTerminal));
         Assert.Equal(ToolApprovalStatus.Rejected, coordinator.Get(lastTerminal)!.Status);
         Assert.DoesNotContain(coordinator.ListPending(), item => item.RequestId != pending.RequestId);
@@ -313,9 +375,9 @@ public sealed class ToolApprovalTests
         public void Advance(TimeSpan duration) => _now += duration;
     }
 
-    private sealed class BoundaryTimeProvider(DateTimeOffset initial, DateTimeOffset boundary) : TimeProvider
+    private sealed class BoundaryTimeProvider(DateTimeOffset initial, DateTimeOffset boundary, int boundaryCall = 4) : TimeProvider
     {
         private int _calls;
-        public override DateTimeOffset GetUtcNow() => Interlocked.Increment(ref _calls) >= 4 ? boundary : initial;
+        public override DateTimeOffset GetUtcNow() => Interlocked.Increment(ref _calls) >= boundaryCall ? boundary : initial;
     }
 }

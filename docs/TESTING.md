@@ -43,7 +43,7 @@ $dotnet = if (Test-Path .\.dotnet\dotnet.exe) { ".\.dotnet\dotnet.exe" } else { 
 
 ## S15 human approval workflow verification
 
-- Focused `ToolApprovalTests`, `ToolPermissionTests`, and `ToolRegistryTests` pass **53/53**. Coverage includes current ApprovalRequired admission, Allowed/Denied rejection, approval/rejection/cancellation/invalidation/expiry, approved-request expiry eligibility, exact deadline publication, premature explicit-expiration rejection, changed argument/registration/policy/scope invalidation, fresh permission recheck, immutable snapshots, independent coordinators, bounded previews and terminal retention, deterministic clocks, duplicate and concurrent duplicate admission, concurrent single-winner resolution, and non-executing admission eligibility.
+- Focused `ToolApprovalTests`, `ToolPermissionTests`, and `ToolRegistryTests` pass **57/57**. Coverage includes current ApprovalRequired admission, Allowed/Denied rejection, approval/rejection/cancellation/invalidation/expiry, approved-request expiry eligibility, exact deadline publication, premature explicit-expiration rejection, changed argument/registration/policy/scope invalidation, fresh permission recheck, immutable snapshots, independent coordinators, bounded previews and terminal retention, protected pending/unexpired approvals, exact-capacity eviction, expired cleanup, deterministic clocks, duplicate and concurrent duplicate admission, concurrent single-winner resolution, and non-executing admission eligibility.
 - Approval tests use an injectable manual `TimeProvider`; no sleeps, background timer, persistent approval store, UI, provider, model, handler, filesystem, or process operation is involved.
 
 ## Opt-in live Ollama smoke test (not required for normal unit tests)
