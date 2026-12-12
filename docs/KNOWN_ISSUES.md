@@ -7,6 +7,11 @@
 - S11 structured follow-up debt remains documented for explicit timeout, array item/length, and response numeric-precision boundary review coverage.
 - S12 user acceptance did not test cancellation recovery, restart restoration, shutdown during inference, or Standalone regression. Overall AI output quality was not assessed.
 
+## S16 execution boundaries
+- Controlled execution is host-owned and in-process. There is no persistent execution/audit store, model-directed tool calling, approval UI, permission-management UI, handler sandbox, filesystem/process capability, or automatic retry.
+- `ToolExecutionCoordinator` uses a bounded in-memory replay set and one active operation per coordinator. A noncooperative handler can retain that coordinator's admission until it returns; hosts must provide cancellation-aware handlers and own handler resources.
+- Output-schema validation occurs after handler output is received and does not establish factual or semantic correctness. Structured validator limitations documented for S11 remain applicable.
+
 ## KI-001 - .NET 10 SDK not installed system-wide (environment)
 - **Observed:** 2026-12-07
 - **Severity:** Medium (environment)

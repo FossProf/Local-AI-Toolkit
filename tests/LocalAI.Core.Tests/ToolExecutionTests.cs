@@ -1,0 +1,243 @@
+using LocalAI.Core.Tools;
+using Xunit;
+
+namespace LocalAI.Core.Tests;
+
+public sealed class ToolExecutionTests
+{
+    [Fact]
+    public async Task AllowedReadOnlyHandlerExecutesAndValidatesOutput()
+    {
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly, "{\"type\":\"object\",\"required\":[\"ok\"]}");
+        var handler = new ResultHandler(_ => new ToolInvocationResult(setup.Invocation.Request.InvocationId, setup.Identity.ToolId, ToolInvocationStatus.Succeeded, "{\"ok\":true}"));
+        var handlers = new ToolHandlerRegistry();
+        handlers.Bind(setup.Registry, setup.Identity, handler);
+        var coordinator = new ToolExecutionCoordinator(setup.Registry, handlers, new ToolApprovalCoordinator());
+
+        var result = await coordinator.ExecuteAsync(new ToolExecutionRequest(setup.Invocation, setup.Context, setup.Decision));
+
+        Assert.Equal(ToolExecutionStatus.Succeeded, result.Status);
+        Assert.True(result.HandlerInvoked);
+        Assert.True(result.OutputValidation.IsValid);
+        Assert.Equal(1, handler.Count);
+    }
+
+    [Fact]
+    public async Task ModificationRequiresCurrentSingleUseApproval()
+    {
+        var setup = CreateSetup(ToolRiskClassification.Modification);
+        var handlers = new ToolHandlerRegistry();
+        var handler = new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}"));
+        handlers.Bind(setup.Registry, setup.Identity, handler);
+        var approvals = new ToolApprovalCoordinator();
+        var coordinator = new ToolExecutionCoordinator(setup.Registry, handlers, approvals);
+
+        var withoutApproval = await coordinator.ExecuteAsync(new ToolExecutionRequest(setup.Invocation, setup.Context, setup.Decision));
+        var pending = approvals.CreatePending(setup.Registry, setup.Context, setup.Decision, "modify", TimeSpan.FromMinutes(1));
+        var approved = approvals.Approve(pending.RequestId, setup.Registry, setup.Context);
+        var request = new ToolExecutionRequest(setup.Invocation, setup.Context, approved.PermissionDecision, pending.RequestId);
+        var executed = await coordinator.ExecuteAsync(request);
+        var replay = await coordinator.ExecuteAsync(request);
+
+        Assert.Equal(ToolExecutionStatus.Rejected, withoutApproval.Status);
+        Assert.Equal(ToolExecutionAdmissionReason.ApprovalRequired, withoutApproval.AdmissionReason);
+        Assert.Equal(ToolExecutionStatus.Succeeded, executed.Status);
+        Assert.Equal(ToolExecutionStatus.Rejected, replay.Status);
+        Assert.Equal(ToolExecutionAdmissionReason.ReplayDetected, replay.AdmissionReason);
+        Assert.Equal(1, handler.Count);
+    }
+
+    [Fact]
+    public async Task RevokedAndExpiredApprovalsCannotExecute()
+    {
+        var setup = CreateSetup(ToolRiskClassification.Modification);
+        var handlers = new ToolHandlerRegistry();
+        handlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}")));
+        var approvals = new ToolApprovalCoordinator();
+        var coordinator = new ToolExecutionCoordinator(setup.Registry, handlers, approvals);
+        var pending = approvals.CreatePending(setup.Registry, setup.Context, setup.Decision, "modify", TimeSpan.FromMinutes(1));
+        var approved = approvals.Approve(pending.RequestId, setup.Registry, setup.Context);
+        approvals.Revoke(pending.RequestId);
+
+        var result = await coordinator.ExecuteAsync(new ToolExecutionRequest(setup.Invocation, setup.Context, approved.PermissionDecision, pending.RequestId));
+
+        Assert.Equal(ToolExecutionStatus.Rejected, result.Status);
+        Assert.Equal(ToolExecutionAdmissionReason.ApprovalRevoked, result.AdmissionReason);
+    }
+
+    [Theory]
+    [InlineData(ToolRiskClassification.Destructive)]
+    [InlineData(ToolRiskClassification.SystemExecution)]
+    public async Task DestructiveAndSystemExecutionAreAlwaysDenied(ToolRiskClassification classification)
+    {
+        var setup = CreateSetup(classification);
+        var handlers = new ToolHandlerRegistry();
+        var handler = new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}"));
+        handlers.Bind(setup.Registry, setup.Identity, handler);
+        var result = await new ToolExecutionCoordinator(setup.Registry, handlers, new ToolApprovalCoordinator())
+            .ExecuteAsync(new ToolExecutionRequest(setup.Invocation, setup.Context, setup.Decision));
+
+        Assert.Equal(ToolExecutionStatus.Rejected, result.Status);
+        Assert.Equal(ToolExecutionAdmissionReason.ClassificationDenied, result.AdmissionReason);
+        Assert.Equal(0, handler.Count);
+    }
+
+    [Fact]
+    public async Task StaleHandlerBindingAndCrossRegistryInvocationAreRejected()
+    {
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly);
+        var handlers = new ToolHandlerRegistry();
+        handlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}")));
+        setup.Registry.Remove(setup.Identity.ToolId);
+        var stale = await new ToolExecutionCoordinator(setup.Registry, handlers, new ToolApprovalCoordinator())
+            .ExecuteAsync(new ToolExecutionRequest(setup.Invocation, setup.Context, setup.Decision));
+
+        var other = CreateSetup(ToolRiskClassification.ReadOnly);
+        var cross = await new ToolExecutionCoordinator(other.Registry, handlers, new ToolApprovalCoordinator())
+            .ExecuteAsync(new ToolExecutionRequest(setup.Invocation, setup.Context, setup.Decision));
+
+        Assert.Equal(ToolExecutionStatus.Rejected, stale.Status);
+        Assert.Equal(ToolExecutionAdmissionReason.StaleInvocation, stale.AdmissionReason);
+        Assert.Equal(ToolExecutionAdmissionReason.CrossRegistry, cross.AdmissionReason);
+    }
+
+    [Fact]
+    public async Task CancellationBeforeAndDuringExecutionPreservesOwnership()
+    {
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly);
+        var handler = new BlockingHandler();
+        var handlers = new ToolHandlerRegistry();
+        handlers.Bind(setup.Registry, setup.Identity, handler);
+        var coordinator = new ToolExecutionCoordinator(setup.Registry, handlers, new ToolApprovalCoordinator());
+        using var before = new CancellationTokenSource();
+        before.Cancel();
+        var rejected = await coordinator.ExecuteAsync(new ToolExecutionRequest(setup.Invocation, setup.Context, setup.Decision), before.Token);
+        using var during = new CancellationTokenSource();
+        var running = coordinator.ExecuteAsync(new ToolExecutionRequest(setup.Invocation, setup.Context, setup.Decision), during.Token);
+        await handler.Started.Task;
+        during.Cancel();
+        var competing = await coordinator.ExecuteAsync(CreateRequest(setup));
+        handler.Release.TrySetResult(null);
+        var completed = await running;
+
+        Assert.Equal(ToolExecutionStatus.Cancelled, rejected.Status);
+        Assert.False(rejected.HandlerInvoked);
+        Assert.Equal(ToolExecutionStatus.Rejected, competing.Status);
+        Assert.Equal(ToolExecutionAdmissionReason.Busy, competing.AdmissionReason);
+        Assert.Equal(ToolExecutionStatus.Cancelled, completed.Status);
+    }
+
+    [Fact]
+    public async Task HandlerFailureAndMalformedCorrelationAreClassified()
+    {
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly);
+        var handlers = new ToolHandlerRegistry();
+        handlers.Bind(setup.Registry, setup.Identity, new ResultHandler(_ => throw new InvalidOperationException("secret details")));
+        var coordinator = new ToolExecutionCoordinator(setup.Registry, handlers, new ToolApprovalCoordinator());
+        var failed = await coordinator.ExecuteAsync(new ToolExecutionRequest(setup.Invocation, setup.Context, setup.Decision));
+
+        var malformedHandlers = new ToolHandlerRegistry();
+        malformedHandlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation => new ToolInvocationResult(Guid.NewGuid(), invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}")));
+        var malformed = await new ToolExecutionCoordinator(setup.Registry, malformedHandlers, new ToolApprovalCoordinator())
+            .ExecuteAsync(CreateRequest(setup));
+
+        Assert.Equal(ToolExecutionStatus.Failed, failed.Status);
+        Assert.Equal(ToolExecutionErrorKind.HandlerFailure, failed.Error!.Kind);
+        Assert.DoesNotContain("secret", failed.Error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(ToolExecutionStatus.InvalidHandlerResult, malformed.Status);
+    }
+
+    [Fact]
+    public async Task OutputSchemaViolationIsNotExecutionSuccess()
+    {
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly, "{\"type\":\"object\",\"required\":[\"value\"],\"properties\":{\"value\":{\"type\":\"string\"}}}");
+        var handlers = new ToolHandlerRegistry();
+        handlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{\"value\":3}")));
+        var result = await new ToolExecutionCoordinator(setup.Registry, handlers, new ToolApprovalCoordinator())
+            .ExecuteAsync(new ToolExecutionRequest(setup.Invocation, setup.Context, setup.Decision));
+
+        Assert.Equal(ToolExecutionStatus.OutputSchemaViolation, result.Status);
+        Assert.True(result.HandlerInvoked);
+        Assert.False(result.OutputValidation.IsValid);
+    }
+
+    [Fact]
+    public async Task BusyAdmissionIsNonqueuedAndIndependentCoordinatorsDoNotShareState()
+    {
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly);
+        var handler = new BlockingHandler();
+        var handlers = new ToolHandlerRegistry();
+        handlers.Bind(setup.Registry, setup.Identity, handler);
+        var first = new ToolExecutionCoordinator(setup.Registry, handlers, new ToolApprovalCoordinator());
+        var independentHandlers = new ToolHandlerRegistry();
+        independentHandlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}")));
+        var second = new ToolExecutionCoordinator(setup.Registry, independentHandlers, new ToolApprovalCoordinator());
+        var running = first.ExecuteAsync(new ToolExecutionRequest(setup.Invocation, setup.Context, setup.Decision));
+        await handler.Started.Task;
+        var independent = await second.ExecuteAsync(CreateRequest(setup));
+        handler.Release.TrySetResult(null);
+        await running;
+
+        Assert.NotEqual(ToolExecutionAdmissionReason.Busy, independent.AdmissionReason);
+        Assert.Equal(ToolExecutionStatus.Succeeded, independent.Status);
+    }
+
+    private static Setup CreateSetup(ToolRiskClassification classification, string? outputSchema = null)
+    {
+        var registry = new ToolRegistry();
+        var definition = new ToolDefinition
+        {
+            ToolId = "synthetic.execute",
+            DisplayName = "Synthetic execution",
+            Description = "Deterministic execution test handler",
+            InputSchemaJson = "{\"type\":\"object\"}",
+            OutputSchemaJson = outputSchema,
+            Classification = classification
+        };
+        var identity = registry.Register(definition);
+        var invocation = registry.ValidateInvocation(new ToolInvocationRequest { ToolId = identity.ToolId, InvocationId = Guid.NewGuid(), ArgumentsJson = "{}" });
+        var scope = new ToolScopeIdentity("test-scope");
+        var policy = new ToolPermissionPolicy([new ToolPermissionGrant(identity, scope)]);
+        var context = new ToolPermissionEvaluationContext(invocation, scope, policy);
+        var decision = new ToolPermissionEvaluator().Evaluate(registry, context);
+        return new Setup(registry, identity, invocation, scope, policy, context, decision);
+    }
+
+    private static ValidatedToolInvocation CreateInvocation(Setup setup) => setup.Registry.ValidateInvocation(new ToolInvocationRequest
+    {
+        ToolId = setup.Identity.ToolId,
+        InvocationId = Guid.NewGuid(),
+        ArgumentsJson = "{}"
+    });
+
+    private static ToolExecutionRequest CreateRequest(Setup setup)
+    {
+        var invocation = CreateInvocation(setup);
+        var context = new ToolPermissionEvaluationContext(invocation, setup.Scope, setup.Policy);
+        return new ToolExecutionRequest(invocation, context, new ToolPermissionEvaluator().Evaluate(setup.Registry, context));
+    }
+
+    private sealed record Setup(ToolRegistry Registry, ToolRegistrationIdentity Identity, ValidatedToolInvocation Invocation, ToolScopeIdentity Scope, ToolPermissionPolicy Policy, ToolPermissionEvaluationContext Context, ToolPermissionDecision Decision);
+
+    private sealed class ResultHandler(Func<ValidatedToolInvocation, ToolInvocationResult> resultFactory) : IToolHandler
+    {
+        public int Count { get; private set; }
+        public Task<ToolInvocationResult> InvokeAsync(ValidatedToolInvocation invocation, CancellationToken cancellationToken = default)
+        {
+            Count++;
+            return Task.FromResult(resultFactory(invocation));
+        }
+    }
+
+    private sealed class BlockingHandler : IToolHandler
+    {
+        public TaskCompletionSource<object?> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<object?> Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task<ToolInvocationResult> InvokeAsync(ValidatedToolInvocation invocation, CancellationToken cancellationToken = default)
+        {
+            Started.TrySetResult(null);
+            await Release.Task.ConfigureAwait(false);
+            return new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}");
+        }
+    }
+}

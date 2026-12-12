@@ -237,6 +237,14 @@ The method records the successful store deletion directly. Failures before that 
 
 The message action is a fixed-size transparent WPF `Button` in a `Grid` overlay, aligned to the bubble's upper-right header. Its minimal template supplies only the three-dot glyph and subtle hover/focus background; header clearance is reserved without narrowing the wrapped message body. The existing native context menu and read-only selection behavior are unchanged.
 
+## S16 controlled tool execution
+
+`ToolHandlerRegistry` is a host-owned, instance-scoped binding table. A binding is tied to the exact `ToolRegistry` registration identity and is not included in discovery metadata. `ToolExecutionCoordinator` admits one operation at a time, rechecks current registration, handler binding, policy, trusted scope, classification, and invocation fingerprint, and never calls a handler while holding its coordination lock.
+
+Modification execution consumes a current, approved `ToolApprovalRequestSnapshot` atomically before invoking the handler. Consumption is single-use and never restored. Destructive and system-execution classifications remain denied. Replay keys are retained in a bounded fail-closed set, and active ownership remains held through cancellation, deadlines, handler failure, and noncooperative completion.
+
+Execution results distinguish admission rejection, handler invocation, handler-reported failure/cancellation, timeout, cancellation, malformed handler results, and output-schema validation failure. Output validation reuses the restricted structured-schema validator; successful handler execution does not imply valid output. Providers, UI, storage, model discovery, and tool execution authorization remain outside Core's provider-neutral contracts.
+
 ## S12 independent host composition
 
 `LocalAI.SampleHost` is an application-bound demonstration that consumes only public contracts from Core, Storage, Ollama, and Chat.Wpf. It owns exactly one provider, store, operation coordinator, embedded chat view model, and headless service. Chat and structured review share the provider and coordinator; the host closes admission and drains operations before disposing those resources.

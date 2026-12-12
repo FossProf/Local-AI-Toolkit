@@ -1,7 +1,7 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S15.1 - Approval lifecycle integrity
+- **Slice:** S16 - Controlled tool execution
 - **Status:** Implemented (pending external review; no self-approval)
 
 ## S0/S0.1/S1/S2 status
@@ -18,9 +18,14 @@
 
 ## S15 implementation status
 - `LocalAI.Core.Tools` provides immutable provider-neutral tool definitions, invocation/result contracts, typed status/error metadata, and a future asynchronous handler contract. Tool classifications are descriptive metadata only and do not authorize execution.
+
+## S16 implementation status
+- `ToolHandlerRegistry` binds host handlers to exact live registration identities without exposing handlers through discovery.
+- `ToolExecutionCoordinator` performs nonqueued, single-operation admission and rechecks registry, handler, permission, trusted scope, classification, invocation fingerprint, and approval state. Modification approvals are consumed atomically before invocation; replay protection is bounded and fail-closed.
+- Handler cancellation, deadlines, exceptions, malformed results, and output-schema validation are distinct typed outcomes. Ownership remains until handler completion, including noncooperative cancellation. No provider, UI, storage, filesystem, process, model-directed invocation, or approval UI integration was added.
 - `ToolRegistry` is host-owned and instance-scoped. It validates stable ordinal tool identifiers and the existing restricted JSON Schema subset, rejects duplicates, returns immutable metadata snapshots, validates bounded invocation arguments, and provides thread-safe registration, lookup, enumeration, and removal. Validated invocations carry registry and registration identities; removal/re-registration invalidates prior snapshots. It exposes no delegates, credentials, or host services.
 - S13.1 enforces construction boundaries for validated invocations, bounded metadata/arguments/results, absolute identifier matching, defensive diagnostics snapshots, and typed result status/error/correlation invariants.
-- `ToolPermissionPolicy`, `ToolPermissionEvaluationContext`, `ToolPermissionEvaluator`, immutable scope/grant/denial contracts, and typed permission decisions implement deny-by-default host authorization. Decisions require a current registry-bound invocation and exact trusted scope grant; modification is approval-required, destructive/system classifications are denied, and explicit denials take precedence. S14 remains pending external review.
+- `ToolPermissionPolicy`, `ToolPermissionEvaluationContext`, `ToolPermissionEvaluator`, immutable scope/grant/denial contracts, and typed permission decisions implement deny-by-default host authorization. Decisions require a current registry-bound invocation and exact trusted scope grant; modification is approval-required, destructive/system classifications are denied, and explicit denials take precedence. S14/S14.1 are externally accepted.
 - S14.1 binds decisions to the exact validated invocation argument fingerprint and immutable policy snapshot ID. It rejects malformed registration/scope identities and unknown classifications fail closed. Focused permission/registry tests pass 36/36; the final full suite passed 313/313 before a nullable/style-only cleanup. S14.1 remains pending external review.
 - `ToolApprovalCoordinator` creates approval requests only from fresh `ApprovalRequired` decisions, binds them to invocation fingerprint, registration, policy snapshot, and trusted scope, and resolves them exactly once through immutable terminal snapshots. Approval is host-controlled and never executes a tool.
 - S15.2 corrects retention admission: creation captures time under the lifecycle lock, performs duplicate/capacity checks before cleanup, removes only the exact number of inactive records required at capacity, protects pending and unexpired approved requests, and treats pending/unexpired approved requests as active duplicates. Focused approval/permission/registry tests pass 57/57; the full deterministic Release suite passes 334/334 (Core 131, Ollama 84, Benchmarks 15, Storage 47, WPF 57). S15.2 remains pending external review.

@@ -261,3 +261,10 @@
 - **Decision:** Keep human approval as an instance-scoped host coordinator over current permission decisions. Approval requests are immutable snapshots tied to exact invocation fingerprint, registration, policy snapshot, and trusted scope; host-only resolution is terminal and single-winner.
 - **Rationale:** This preserves separation between validation, permission, approval, and execution while making expiry, invalidation, concurrency, and future admission checks deterministic without a database, UI, model authority, or handler dispatch.
 - **Impact:** Only fresh `ApprovalRequired` decisions can create pending requests. Changed invocation, registration, policy, scope, or permission invalidates them. Approval is not execution; single-use consumption and actual execution remain S16 scope.
+
+# S16 decisions
+
+- **Status:** Implemented (pending external review)
+- **Decision:** Keep controlled execution in `LocalAI.Core.Tools` with a host-owned `ToolHandlerRegistry` and instance-scoped `ToolExecutionCoordinator`; do not create an agent project or provider-specific dispatcher.
+- **Rationale:** Execution must remain explicitly host-admitted while preserving the existing separation between schema validation, permission, human approval, and handler invocation. Exact registration identities and immutable validated invocations provide the boundary needed for stale/cross-host rejection.
+- **Impact:** Read-only/analysis/proposal execution requires a current `Allowed` decision; modification requires a current `ApprovalRequired` decision and atomic approval consumption; destructive/system execution is denied. Handlers are invoked outside locks, one operation is active per coordinator, and cancellation/deadline ownership lasts through actual handler completion. Output-schema validation remains distinct from handler success.

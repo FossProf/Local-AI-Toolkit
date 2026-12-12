@@ -4,6 +4,12 @@
 - .NET 10 SDK matching `global.json` (`10.0.100`, roll-forward latestFeature).
 - On this machine (2026-12-07) a local SDK is installed at `.\.dotnet\` (gitignored); use `.\.dotnet\dotnet.exe` in commands below if no system .NET 10 SDK is present.
 
+## S16 controlled execution coverage
+
+`ToolExecutionTests` exercises the actual `ToolExecutionCoordinator` and host `ToolHandlerRegistry` paths: successful read-only execution and output-schema validation, atomic single-use modification approval, revoked/expired approval rejection, destructive/system fail-closed classification, stale and cross-registry handler rejection, cancellation before and during noncooperative execution, handler failure and malformed correlation, nonqueued busy admission, and independent coordinator ownership. Handlers are synthetic in-memory delegates; no provider, model, filesystem, process, UI, or persistence integration is used.
+
+Execution retains ownership until the handler returns, even after caller cancellation. A cancelled or timed-out operation cannot publish a successful result, and a later operation is admitted only after cleanup. Output-schema validation is reported separately from handler invocation status.
+
 ## Commands
 
 ```powershell

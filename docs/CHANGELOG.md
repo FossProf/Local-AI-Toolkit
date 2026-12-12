@@ -1,5 +1,10 @@
 # Changelog - LocalAI Toolkit
 
+### Added (S16 - Controlled tool execution; pending external review)
+- Added host-owned handler bindings and a provider-neutral execution coordinator with exact registry/registration identity checks, nonqueued single-operation admission, cancellation/deadline handling, and bounded replay protection.
+- Added atomic single-use consumption of current approved modification requests; destructive and system-execution classifications remain fail-closed.
+- Added typed execution results for rejection, success, handler failure, cancellation, timeout, malformed handler results, and output-schema violations. Output validation reuses the existing restricted structured-schema validator.
+
 ### Added (S13 - Agent tool abstractions; pending external review)
 - Added provider-neutral immutable tool definition, invocation, validated-argument, result, typed status/error, risk-classification, and future handler contracts under `LocalAI.Core.Tools`.
 - Added instance-scoped thread-safe `ToolRegistry` with deterministic identifiers, duplicate rejection, existing restricted-schema validation, immutable discovery snapshots, lookup, enumeration, removal, and invocation argument validation.

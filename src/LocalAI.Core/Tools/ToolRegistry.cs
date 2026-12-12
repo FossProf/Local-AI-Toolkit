@@ -80,6 +80,16 @@ public sealed class ToolRegistry
         }
     }
 
+    public bool IsCurrent(ToolRegistrationIdentity registration)
+    {
+        lock (_gate)
+        {
+            return registration.RegistryId == _registryId
+                && _entries.TryGetValue(registration.ToolId, out var entry)
+                && entry.Identity == registration;
+        }
+    }
+
     public ValidatedToolInvocation ValidateInvocation(ToolInvocationRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);

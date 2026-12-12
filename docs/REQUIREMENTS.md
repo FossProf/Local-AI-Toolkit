@@ -64,3 +64,10 @@ The SampleHost demonstration consumes public Core, Storage, provider, and reusab
 - Tool contracts are provider/UI/storage-independent and expose metadata only; no model-directed invocation, dispatcher, permission, approval, filesystem, or process capability is present.
 - Each host creates and owns its own `ToolRegistry`; registrations are validated and immutable from callers' perspective, while discovery omits delegates, credentials, and unrestricted host state.
 - Tool invocation contracts carry a stable tool identifier and correlation GUID, validated JSON arguments, cancellation, and structured typed results. Execution remains a future boundary.
+
+# S16 requirements closure
+
+- Tool handlers are host-bound to exact current registration identities; discovery never exposes delegates or host services.
+- Execution admission rechecks registration, handler binding, permission, trusted scope, classification, and exact invocation fingerprint. Permission and approval are not model capabilities.
+- Approval consumption is atomic, single-use, bounded by replay protection, and performed before handler invocation. Active execution ownership remains through handler cleanup; borrowed providers and host resources are not disposed by Core.
+- Execution outcomes distinguish rejection, cancellation, timeout, handler failure, malformed result, successful invocation, and output-schema violation. Structured output validation is separate from inference/handler completion and uses the existing restricted schema validator.
