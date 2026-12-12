@@ -18,8 +18,29 @@ public sealed class ToolExecutionTests
 
         Assert.Equal(ToolExecutionStatus.Succeeded, result.Status);
         Assert.True(result.HandlerInvoked);
+        Assert.True(result.SideEffectsMayHaveOccurred);
         Assert.True(result.OutputValidation.IsValid);
+        Assert.Equal(ToolInvocationStatus.Succeeded, result.HandlerReportedStatus);
+        Assert.NotNull(result.HandlerResult);
         Assert.Equal(1, handler.Count);
+    }
+
+    [Fact]
+    public void ExecutionEvidenceBoundsDiagnosticsWithoutExposingUntrustedDetails()
+    {
+        var diagnostics = Enumerable.Repeat(new string('x', ToolExecutionLimits.MaxAggregateDiagnosticCharacters / ToolExecutionLimits.MaxDiagnosticCount), ToolExecutionLimits.MaxDiagnosticCount);
+        var error = new ToolExecutionError(ToolExecutionErrorKind.HandlerFailure, "sanitized handler failure", diagnostics);
+
+        Assert.Equal(ToolExecutionLimits.MaxDiagnosticCount, error.Diagnostics.Count);
+        Assert.All(error.Diagnostics, item => Assert.Equal(ToolExecutionLimits.MaxAggregateDiagnosticCharacters / ToolExecutionLimits.MaxDiagnosticCount, item.Length));
+        Assert.Throws<ArgumentException>(() => new ToolExecutionError(
+            ToolExecutionErrorKind.HandlerFailure,
+            "sanitized handler failure",
+            [new string('x', ToolExecutionLimits.MaxDiagnosticCharacters + 1)]));
+        Assert.Throws<ArgumentException>(() => new ToolExecutionError(
+            ToolExecutionErrorKind.HandlerFailure,
+            "sanitized handler failure",
+            Enumerable.Repeat(new string('x', ToolExecutionLimits.MaxDiagnosticCharacters), 9)));
     }
 
     [Fact]
@@ -157,6 +178,9 @@ public sealed class ToolExecutionTests
         Assert.DoesNotContain("secret", failed.Error.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(ToolExecutionStatus.InvalidHandlerResult, malformed.Status);
         Assert.Equal(ToolHandlerCompletionStatus.Returned, malformed.HandlerCompletion);
+        Assert.Null(malformed.HandlerResult);
+        Assert.Null(malformed.HandlerReportedStatus);
+        Assert.True(malformed.SideEffectsMayHaveOccurred);
     }
 
     [Fact]
@@ -195,7 +219,8 @@ public sealed class ToolExecutionTests
         Assert.Equal(ToolExecutionStatus.Cancelled, result.Status);
         Assert.Equal(ToolExecutionErrorKind.Cancellation, result.Error!.Kind);
         Assert.True(result.HandlerInvoked);
-        Assert.NotNull(result.HandlerResult);
+        Assert.Null(result.HandlerResult);
+        Assert.Equal(ToolInvocationStatus.Succeeded, result.HandlerReportedStatus);
         Assert.Equal(ToolHandlerCompletionStatus.Returned, result.HandlerCompletion);
     }
 
@@ -218,7 +243,8 @@ public sealed class ToolExecutionTests
         Assert.Equal(ToolExecutionStatus.TimedOut, result.Status);
         Assert.Equal(ToolExecutionErrorKind.Timeout, result.Error!.Kind);
         Assert.Equal(ToolHandlerCompletionStatus.Returned, result.HandlerCompletion);
-        Assert.NotNull(result.HandlerResult);
+        Assert.Null(result.HandlerResult);
+        Assert.Equal(ToolInvocationStatus.Succeeded, result.HandlerReportedStatus);
     }
 
     [Fact]

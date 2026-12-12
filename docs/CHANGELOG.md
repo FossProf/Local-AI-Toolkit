@@ -1,5 +1,10 @@
 # Changelog - LocalAI Toolkit
 
+### Fixed (S16.5 - Execution evidence and final acceptance; pending external review)
+- Removed the independent real-time deadline CTS timer; the injected `TimeProvider` timer now provides the only cooperative cancellation signal, while monotonic elapsed time classifies deadlines.
+- Kept execution ownership through handler completion, validation, cleanup, final classification, and terminal result construction. Added sanitized immutable evidence, side-effect uncertainty, bounded diagnostics, and safe retention of only correlated successful schema-valid output.
+- Added focused evidence-boundary and diagnostic-limit regressions; the combined execution/approval focus passes 53/53.
+
 ### Fixed (S16.4.1 - Final outcome consistency; pending external review)
 - Unified admitted execution finalization behind one classifier with deterministic deadline, cancellation, failure, invalid-result, schema, and success precedence.
 - Added injectable monotonic deadline timing, explicit handler completion evidence, independent cleanup attempts, and bounded cleanup diagnostics that do not replace primary execution evidence.

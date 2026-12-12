@@ -273,11 +273,19 @@ public sealed class ToolExecutionError
     {
         if (!Enum.IsDefined(kind) || kind == ToolExecutionErrorKind.None) throw new ArgumentOutOfRangeException(nameof(kind));
         if (string.IsNullOrWhiteSpace(message) || message.Length > ToolExecutionLimits.MaxErrorMessageCharacters) throw new ArgumentException("A bounded error message is required.", nameof(message));
-        var values = (diagnostics ?? []).Take(ToolExecutionLimits.MaxDiagnosticCount).ToArray();
-        if (values.Any(item => string.IsNullOrWhiteSpace(item) || item.Length > ToolExecutionLimits.MaxDiagnosticCharacters) || values.Sum(item => item.Length) > ToolExecutionLimits.MaxAggregateDiagnosticCharacters) throw new ArgumentException("Diagnostics must be bounded and nonempty.", nameof(diagnostics));
+        var values = new List<string>(ToolExecutionLimits.MaxDiagnosticCount);
+        var aggregateLength = 0;
+        foreach (var item in diagnostics ?? [])
+        {
+            if (values.Count == ToolExecutionLimits.MaxDiagnosticCount) break;
+            if (string.IsNullOrWhiteSpace(item) || item.Length > ToolExecutionLimits.MaxDiagnosticCharacters || aggregateLength + item.Length > ToolExecutionLimits.MaxAggregateDiagnosticCharacters)
+                throw new ArgumentException("Diagnostics must be bounded and nonempty.", nameof(diagnostics));
+            values.Add(item);
+            aggregateLength += item.Length;
+        }
         Kind = kind;
         Message = message;
-        Diagnostics = Array.AsReadOnly(values);
+        Diagnostics = Array.AsReadOnly(values.ToArray());
     }
 
     public ToolExecutionErrorKind Kind { get; }
@@ -291,7 +299,18 @@ public sealed class ToolOutputValidationResult
     {
         IsApplicable = applicable;
         IsValid = valid;
-        Diagnostics = Array.AsReadOnly(diagnostics.Take(ToolExecutionLimits.MaxDiagnosticCount).Select(item => item.Length <= ToolExecutionLimits.MaxDiagnosticCharacters ? item : item[..ToolExecutionLimits.MaxDiagnosticCharacters]).ToArray());
+        var bounded = new List<string>(ToolExecutionLimits.MaxDiagnosticCount);
+        var aggregateLength = 0;
+        foreach (var item in diagnostics)
+        {
+            if (bounded.Count == ToolExecutionLimits.MaxDiagnosticCount) break;
+            if (string.IsNullOrWhiteSpace(item)) continue;
+            var value = item.Length <= ToolExecutionLimits.MaxDiagnosticCharacters ? item : item[..ToolExecutionLimits.MaxDiagnosticCharacters];
+            if (aggregateLength + value.Length > ToolExecutionLimits.MaxAggregateDiagnosticCharacters) break;
+            bounded.Add(value);
+            aggregateLength += value.Length;
+        }
+        Diagnostics = Array.AsReadOnly(bounded.ToArray());
     }
 
     public bool IsApplicable { get; }
@@ -307,6 +326,7 @@ public sealed class ToolExecutionResult
         ToolExecutionAdmissionReason admissionReason,
         bool handlerInvoked,
         ToolHandlerCompletionStatus handlerCompletion,
+        ToolInvocationStatus? handlerReportedStatus,
         ToolInvocationResult? handlerResult,
         ToolOutputValidationResult outputValidation,
         ToolExecutionError? error,
@@ -318,6 +338,7 @@ public sealed class ToolExecutionResult
         AdmissionReason = admissionReason;
         HandlerInvoked = handlerInvoked;
         HandlerCompletion = handlerCompletion;
+        HandlerReportedStatus = handlerReportedStatus;
         HandlerResult = handlerResult;
         OutputValidation = outputValidation;
         Error = error;
@@ -330,7 +351,9 @@ public sealed class ToolExecutionResult
     public ToolExecutionStatus Status { get; }
     public ToolExecutionAdmissionReason AdmissionReason { get; }
     public bool HandlerInvoked { get; }
+    public bool SideEffectsMayHaveOccurred => HandlerInvoked;
     public ToolHandlerCompletionStatus HandlerCompletion { get; }
+    public ToolInvocationStatus? HandlerReportedStatus { get; }
     public ToolInvocationResult? HandlerResult { get; }
     public ToolOutputValidationResult OutputValidation { get; }
     public ToolExecutionError? Error { get; }
@@ -368,7 +391,7 @@ public sealed class ToolExecutionCoordinator
     {
         var stopwatch = Stopwatch.StartNew();
         if (cancellationToken.IsCancellationRequested)
-            return new ToolExecutionResult(request, ToolExecutionStatus.Cancelled, ToolExecutionAdmissionReason.CallerCancelled, false, ToolHandlerCompletionStatus.NotInvoked, null, new ToolOutputValidationResult(false, true, Array.Empty<string>()), new ToolExecutionError(ToolExecutionErrorKind.Cancellation, "Tool execution was cancelled before admission."), null, stopwatch.Elapsed);
+            return new ToolExecutionResult(request, ToolExecutionStatus.Cancelled, ToolExecutionAdmissionReason.CallerCancelled, false, ToolHandlerCompletionStatus.NotInvoked, null, null, new ToolOutputValidationResult(false, true, Array.Empty<string>()), new ToolExecutionError(ToolExecutionErrorKind.Cancellation, "Tool execution was cancelled before admission."), null, stopwatch.Elapsed);
 
         IToolHandler handler;
         lock (_gate)
@@ -385,7 +408,9 @@ public sealed class ToolExecutionCoordinator
         var deadlineStarted = false;
         var handlerInvoked = false;
         var handlerCompletion = ToolHandlerCompletionStatus.NotInvoked;
+        ToolInvocationStatus? handlerReportedStatus = null;
         ToolInvocationResult? handlerResult = null;
+        var correlationValid = false;
         ToolExecutionStatus? handlerStatus = null;
         ToolExecutionError? executionError = null;
         ToolOutputValidationResult outputValidation = new(false, true, Array.Empty<string>());
@@ -393,17 +418,19 @@ public sealed class ToolExecutionCoordinator
         ToolExecutionError? cleanupError = null;
         try
         {
+        try
+        {
             try
             {
                 deadlineStart = _timeProvider.GetTimestamp();
                 deadlineStarted = true;
-                timeoutSource = new CancellationTokenSource(request.Deadline);
+                timeoutSource = new CancellationTokenSource();
                 linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
                 deadlineTimer = _timeProvider.CreateTimer(
                     static state =>
                     {
                         try { ((CancellationTokenSource)state!).Cancel(); }
-                        catch (ObjectDisposedException) { }
+                        catch (Exception) { }
                     },
                     timeoutSource,
                     request.Deadline,
@@ -421,7 +448,8 @@ public sealed class ToolExecutionCoordinator
                     handlerInvoked = true;
                     handlerResult = await handler.InvokeAsync(request.Invocation, linkedSource!.Token).ConfigureAwait(false);
                     handlerCompletion = ToolHandlerCompletionStatus.Returned;
-                    handlerStatus = ClassifyHandlerResult(request, handlerResult, out executionError);
+                    handlerStatus = ClassifyHandlerResult(request, handlerResult, out executionError, out correlationValid);
+                    handlerReportedStatus = correlationValid ? handlerResult?.Status : null;
                 }
                 catch (OperationCanceledException)
                 {
@@ -456,7 +484,6 @@ public sealed class ToolExecutionCoordinator
             catch (Exception) { cleanupError ??= new ToolExecutionError(ToolExecutionErrorKind.HandlerFailure, "Execution resource cleanup failed."); }
             try { timeoutSource?.Dispose(); }
             catch (Exception) { cleanupError ??= new ToolExecutionError(ToolExecutionErrorKind.HandlerFailure, "Execution resource cleanup failed."); }
-            lock (_gate) _active = false;
         }
 
         var final = ClassifyFinalOutcome(
@@ -470,7 +497,15 @@ public sealed class ToolExecutionCoordinator
             outputValidation,
             cancellationToken.IsCancellationRequested,
             DeadlineExceeded(deadlineStart, request.Deadline, deadlineStarted));
-        return new ToolExecutionResult(request, final.Status, ToolExecutionAdmissionReason.None, handlerInvoked, handlerCompletion, handlerResult, outputValidation, final.Error, cleanupError, stopwatch.Elapsed);
+        var safeHandlerResult = final.Status == ToolExecutionStatus.Succeeded && correlationValid && handlerStatus == ToolExecutionStatus.Succeeded && outputValidation.IsValid
+            ? handlerResult
+            : null;
+        return new ToolExecutionResult(request, final.Status, ToolExecutionAdmissionReason.None, handlerInvoked, handlerCompletion, handlerReportedStatus, safeHandlerResult, outputValidation, final.Error, cleanupError, stopwatch.Elapsed);
+        }
+        finally
+        {
+            lock (_gate) _active = false;
+        }
     }
 
     private bool DeadlineExceeded(long startTimestamp, TimeSpan deadline, bool started) =>
@@ -504,13 +539,14 @@ public sealed class ToolExecutionCoordinator
         if (validationError is not null)
             return (ToolExecutionStatus.InvalidHandlerResult, validationError);
         if (handlerStatus == ToolExecutionStatus.Succeeded && !outputValidation.IsValid)
-            return (ToolExecutionStatus.OutputSchemaViolation, new ToolExecutionError(ToolExecutionErrorKind.InvalidHandlerResult, "The handler output failed the declared output schema.", outputValidation.Diagnostics));
+            return (ToolExecutionStatus.OutputSchemaViolation, new ToolExecutionError(ToolExecutionErrorKind.InvalidHandlerResult, "The handler output failed the declared output schema."));
         return (handlerStatus.Value, null);
     }
 
-    private static ToolExecutionStatus ClassifyHandlerResult(ToolExecutionRequest request, ToolInvocationResult? result, out ToolExecutionError? error)
+    private static ToolExecutionStatus ClassifyHandlerResult(ToolExecutionRequest request, ToolInvocationResult? result, out ToolExecutionError? error, out bool correlationValid)
     {
         error = null;
+        correlationValid = false;
         if (result is null)
         {
             error = new ToolExecutionError(ToolExecutionErrorKind.InvalidHandlerResult, "The handler returned no result.");
@@ -522,6 +558,7 @@ public sealed class ToolExecutionCoordinator
             error = new ToolExecutionError(ToolExecutionErrorKind.InvalidHandlerResult, "The handler result did not match the invocation.");
             return ToolExecutionStatus.InvalidHandlerResult;
         }
+        correlationValid = true;
         return result.Status switch
         {
             ToolInvocationStatus.Succeeded => ToolExecutionStatus.Succeeded,
@@ -542,9 +579,9 @@ public sealed class ToolExecutionCoordinator
         if (request.Invocation.Definition.OutputSchemaJson is null) return new ToolOutputValidationResult(false, true, Array.Empty<string>());
         if (result?.OutputJson is null) return new ToolOutputValidationResult(true, false, new[] { "A declared output schema requires JSON output." });
         var diagnostics = StructuredSchemaValidator.ValidateInstance(request.Invocation.Definition.OutputSchemaJson, result.OutputJson);
-        return new ToolOutputValidationResult(true, diagnostics.Count == 0, Array.AsReadOnly(diagnostics.Take(ToolExecutionLimits.MaxDiagnosticCharacters).ToArray()));
+        return new ToolOutputValidationResult(true, diagnostics.Count == 0, diagnostics.Count == 0 ? Array.Empty<string>() : new[] { "Output schema validation failed." });
     }
 
     private static ToolExecutionResult Rejected(ToolExecutionRequest request, ToolExecutionAdmissionReason reason, TimeSpan elapsed) =>
-        new(request, ToolExecutionStatus.Rejected, reason, false, ToolHandlerCompletionStatus.NotInvoked, null, new ToolOutputValidationResult(false, true, Array.Empty<string>()), null, null, elapsed);
+        new(request, ToolExecutionStatus.Rejected, reason, false, ToolHandlerCompletionStatus.NotInvoked, null, null, new ToolOutputValidationResult(false, true, Array.Empty<string>()), null, null, elapsed);
 }
