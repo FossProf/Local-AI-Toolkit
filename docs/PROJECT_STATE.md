@@ -1,7 +1,7 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S13 - Agent tool abstractions
+- **Slice:** S13.1 - Tool contract integrity
 - **Status:** Implemented (pending external review; no self-approval)
 
 ## S0/S0.1/S1/S2 status
@@ -16,8 +16,8 @@
 
 ## S13 implementation status
 - `LocalAI.Core.Tools` provides immutable provider-neutral tool definitions, invocation/result contracts, typed status/error metadata, and a future asynchronous handler contract. Tool classifications are descriptive metadata only and do not authorize execution.
-- `ToolRegistry` is host-owned and instance-scoped. It validates stable ordinal tool identifiers and the existing restricted JSON Schema subset, rejects duplicates, returns immutable metadata snapshots, validates invocation arguments, and provides thread-safe registration, lookup, enumeration, and removal. It exposes no delegates, credentials, or host services.
-- Focused S13 tests pass 14/14. No tool dispatcher, model-directed invocation, permission system, approval workflow, filesystem/process operation, or live inference was added. S13 remains pending external review.
+- `ToolRegistry` is host-owned and instance-scoped. It validates stable ordinal tool identifiers and the existing restricted JSON Schema subset, rejects duplicates, returns immutable metadata snapshots, validates bounded invocation arguments, and provides thread-safe registration, lookup, enumeration, and removal. Validated invocations carry registry and registration identities; removal/re-registration invalidates prior snapshots. It exposes no delegates, credentials, or host services.
+- S13.1 enforces construction boundaries for validated invocations, bounded metadata/arguments/results, absolute identifier matching, defensive diagnostics snapshots, and typed result status/error/correlation invariants. Focused S13.1 tests pass 18/18. No tool dispatcher, model-directed invocation, permission system, approval workflow, filesystem/process operation, or live inference was added. S13.1 remains pending external review.
 
 ## S12.2 implementation status
 - SampleHost distinguishes inference, structured validation, deserialization, and application proposal publication. Reviews clear prior proposals on admission and reject cancelled, stale, or failed results.

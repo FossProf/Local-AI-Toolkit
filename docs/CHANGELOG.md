@@ -5,6 +5,10 @@
 - Added instance-scoped thread-safe `ToolRegistry` with deterministic identifiers, duplicate rejection, existing restricted-schema validation, immutable discovery snapshots, lookup, enumeration, removal, and invocation argument validation.
 - Kept registration metadata-only: no dispatcher, model-directed invocation, handler discovery, permission, approval, filesystem, process, or persistence behavior was added.
 
+### Fixed (S13.1 - Tool contract integrity; pending external review)
+- Prevented public construction of validated invocations and bound them to originating registry and registration identities, with current-registration checks invalidated by removal/re-registration.
+- Added bounded tool metadata, argument, and result JSON limits, absolute identifier validation, read-only registry snapshots, defensive diagnostics copies, and strict result status/error/correlation invariants.
+
 ### Fixed (S12.2 - Host publication and isolation integrity; pending external review)
 - Distinguished inference, schema validation, deserialization, and application proposal publication outcomes; cleared stale proposals on admitted review and rejected cancelled, failed, and stale results.
 - Added controlled regressions for source edits during review, failed review, cancellation/shutdown, conflicting acceptance, duplicate identity mappings, and mismatched project/conversation sends.

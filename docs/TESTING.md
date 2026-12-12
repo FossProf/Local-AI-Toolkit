@@ -23,6 +23,12 @@ $dotnet = if (Test-Path .\.dotnet\dotnet.exe) { ".\.dotnet\dotnet.exe" } else { 
 - Added focused `ToolRegistryTests`: **14/14 passed**. Coverage includes valid metadata discovery, identifier and schema rejection, duplicate registration/removal, registry isolation, immutable snapshots, concurrent access, argument validation, invalid invocation contracts, and correlation/status preservation.
 - S13 verification remains deterministic only; no live inference is required or claimed. The registry exposes metadata and validated invocation contracts but does not execute tools or grant authorization.
 
+## S13.1 tool contract integrity
+
+- Focused `ToolRegistryTests`: **18/18 passed**. Added coverage for the public construction boundary, cross-registry rejection, stale registration identities after removal/re-registration, identifier minimum/maximum and control-character boundaries, oversized metadata/arguments, contradictory result states, correlation mismatch, and defensive diagnostics/discovery snapshots.
+- `ValidatedToolInvocation` has no public constructor and is created only by registry validation. Future execution must call `ToolRegistry.IsCurrent` at admission; validation remains distinct from authorization.
+- Tool metadata, argument JSON, and result JSON are bounded. Output-schema enforcement is intentionally deferred to the future execution slice.
+
 ## Opt-in live Ollama smoke test (not required for normal unit tests)
 Requires a running local Ollama instance and model `qwen2.5:7b` already installed. Does not install models.
 

@@ -32,6 +32,17 @@ public sealed class ToolRegistryTests
     }
 
     [Fact]
+    public void IdentifierBoundariesRejectTrailingControlsAndOversizeValues()
+    {
+        var registry = new ToolRegistry();
+        registry.Register(Definition("a", ToolRiskClassification.ReadOnly));
+        registry.Register(Definition(new string('b', ToolContractLimits.MaxToolIdLength), ToolRiskClassification.ReadOnly));
+
+        Assert.Throws<ArgumentException>(() => registry.Register(Definition("inspect\n", ToolRiskClassification.ReadOnly)));
+        Assert.Throws<ArgumentException>(() => registry.Register(Definition(new string('c', ToolContractLimits.MaxToolIdLength + 1), ToolRiskClassification.ReadOnly)));
+    }
+
+    [Fact]
     public void InvalidDefinitionSchemasAreRejectedBeforeRegistration()
     {
         var registry = new ToolRegistry();
@@ -60,6 +71,52 @@ public sealed class ToolRegistryTests
 
         Assert.NotNull(first.Get("inspect.one"));
         Assert.Null(second.Get("inspect.one"));
+    }
+
+    [Fact]
+    public void ValidatedInvocationCannotBeConstructedOrReusedAcrossRegistries()
+    {
+        var first = new ToolRegistry();
+        var second = new ToolRegistry();
+        var firstRegistration = first.Register(Definition("inspect.identity", ToolRiskClassification.Analysis));
+        second.Register(Definition("inspect.identity", ToolRiskClassification.Analysis));
+        var request = new ToolInvocationRequest { ToolId = "inspect.identity", InvocationId = Guid.NewGuid(), ArgumentsJson = "{\"value\":\"alpha\"}" };
+        var validated = first.ValidateInvocation(request);
+
+        Assert.Equal(firstRegistration, validated.Registration);
+        Assert.True(first.IsCurrent(validated));
+        Assert.False(second.IsCurrent(validated));
+        Assert.Empty(typeof(ValidatedToolInvocation).GetConstructors(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance));
+    }
+
+    [Fact]
+    public void RemovalAndReregistrationInvalidatePreviousRegistrationIdentity()
+    {
+        var registry = new ToolRegistry();
+        var firstIdentity = registry.Register(Definition("inspect.revision", ToolRiskClassification.Analysis));
+        var validated = registry.ValidateInvocation(new ToolInvocationRequest { ToolId = "inspect.revision", InvocationId = Guid.NewGuid(), ArgumentsJson = "{\"value\":\"alpha\"}" });
+
+        Assert.True(registry.Remove("inspect.revision"));
+        var secondIdentity = registry.Register(Definition("inspect.revision", ToolRiskClassification.Analysis));
+
+        Assert.NotEqual(firstIdentity, secondIdentity);
+        Assert.False(registry.IsCurrent(validated));
+    }
+
+    [Fact]
+    public void OversizedArgumentsAndMetadataAreRejected()
+    {
+        var registry = new ToolRegistry();
+        Assert.Throws<ArgumentException>(() => registry.Register(Definition("inspect.long-name", ToolRiskClassification.Analysis) with { DisplayName = new string('x', ToolContractLimits.MaxDisplayNameLength + 1) }));
+        Assert.Throws<ArgumentException>(() => registry.Register(Definition("inspect.long-description", ToolRiskClassification.Analysis) with { Description = new string('x', ToolContractLimits.MaxDescriptionLength + 1) }));
+        registry.Register(Definition("inspect.arguments", ToolRiskClassification.Analysis));
+
+        Assert.Throws<ArgumentException>(() => registry.ValidateInvocation(new ToolInvocationRequest
+        {
+            ToolId = "inspect.arguments",
+            InvocationId = Guid.NewGuid(),
+            ArgumentsJson = new string('x', ToolContractLimits.MaxArgumentJsonCharacters + 1)
+        }));
     }
 
     [Fact]
@@ -114,17 +171,17 @@ public sealed class ToolRegistryTests
     public async Task InvocationResultPreservesCorrelationAndTypedErrorStatus()
     {
         var invocationId = Guid.NewGuid();
-        var result = await Task.FromResult(new ToolInvocationResult
-        {
-            ToolId = "inspect.validate",
-            InvocationId = invocationId,
-            Status = ToolInvocationStatus.Failed,
-            Error = new ToolInvocationError { Code = ToolErrorCode.Failed, Message = "Synthetic failure" }
-        });
+        var request = new ToolInvocationRequest { ToolId = "inspect.validate", InvocationId = invocationId, ArgumentsJson = "{}" };
+        var result = await Task.FromResult(new ToolInvocationResult(invocationId, "inspect.validate", ToolInvocationStatus.Failed, error: new ToolInvocationError(ToolErrorCode.Failed, "Synthetic failure", ["diagnostic"])));
 
         Assert.Equal(invocationId, result.InvocationId);
         Assert.Equal(ToolInvocationStatus.Failed, result.Status);
         Assert.Equal(ToolErrorCode.Failed, result.Error!.Code);
+        result.ValidateCorrelation(request);
+        Assert.Single(result.Error.Diagnostics);
+        Assert.Throws<ArgumentException>(() => result.ValidateCorrelation(request with { InvocationId = Guid.NewGuid() }));
+        Assert.Throws<ArgumentException>(() => new ToolInvocationResult(invocationId, "inspect.validate", ToolInvocationStatus.Succeeded, error: result.Error));
+        Assert.Throws<ArgumentException>(() => new ToolInvocationResult(invocationId, "inspect.validate", ToolInvocationStatus.Cancelled));
     }
 
     private static ToolDefinition Definition(string toolId, ToolRiskClassification classification) => new()

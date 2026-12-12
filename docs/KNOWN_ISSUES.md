@@ -139,6 +139,7 @@
 
 - **Status:** Intentional scope boundary; pending external review.
 - **Description:** S13 defines provider-neutral tool metadata, invocation/result correlation, validated arguments, and a host-owned registry. Registration and risk classification do not authorize execution. There is no dispatcher, model-directed calling, permission enforcement, approval workflow, handler discovery, filesystem/process operation, or audit integration; these remain unauthorized future slices.
+- **S13.1 note:** Registration identity is available for future admission checks, but no execution dispatcher exists in this slice. Output-schema enforcement, permissions, approval, and handler lifecycle remain deferred by scope.
 
 ## KI-024 - S12 host workflow live verification
 
