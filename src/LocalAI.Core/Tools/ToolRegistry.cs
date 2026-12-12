@@ -19,6 +19,7 @@ public sealed class ToolRegistry
         ArgumentNullException.ThrowIfNull(definition);
         ValidateDefinition(definition);
         var snapshot = definition with { };
+        lock (ToolAdmissionGate.CompositionSyncRoot)
         lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
@@ -36,6 +37,7 @@ public sealed class ToolRegistry
     public bool Remove(string toolId)
     {
         ToolIdentifier.Validate(toolId, nameof(toolId));
+        lock (ToolAdmissionGate.CompositionSyncRoot)
         lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {

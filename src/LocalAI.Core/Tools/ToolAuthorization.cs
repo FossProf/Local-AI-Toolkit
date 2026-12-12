@@ -40,6 +40,7 @@ public sealed class ToolAuthorizationAuthority
     {
         ArgumentNullException.ThrowIfNull(policy);
         if (scope == default) throw new ArgumentException("A valid scope identity is required.", nameof(scope));
+        lock (ToolAdmissionGate.CompositionSyncRoot)
         lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {

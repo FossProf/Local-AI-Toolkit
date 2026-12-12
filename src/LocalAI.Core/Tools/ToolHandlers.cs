@@ -17,6 +17,7 @@ public sealed class ToolHandlerRegistry
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(handler);
+        lock (ToolAdmissionGate.CompositionSyncRoot)
         lock (_admissionGate?.SyncRoot ?? _gate)
         {
             ValidateRegistration(registry, registration);
@@ -40,6 +41,7 @@ public sealed class ToolHandlerRegistry
     public bool Remove(ToolRegistry registry, ToolRegistrationIdentity registration)
     {
         ArgumentNullException.ThrowIfNull(registry);
+        lock (ToolAdmissionGate.CompositionSyncRoot)
         lock (_admissionGate?.SyncRoot ?? _gate)
         {
             ValidateRegistrationIdentity(registry, registration);

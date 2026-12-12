@@ -13,12 +13,12 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S16.3 - Handler identity integrity.**
+- **S16.3.1 - Composition atomicity and regression precision.**
 - **Status:** Implemented; **pending external review** (no self-approval).
-- Scope: immutable handler-binding lifetime and failure-safe authority composition layered on S16.2. Mandatory trusted authority, shared admission gate, replay commit, finalization evidence, sanitized diagnostics, and approval hardening remain preserved. No model-directed calling, execution UI, provider/storage integration, filesystem/process capability, or S17 work.
+- Scope: immutable handler-binding lifetime and atomic in-process authority composition layered on S16.2. Mandatory trusted authority, shared admission gate, replay commit, finalization evidence, sanitized diagnostics, and approval hardening remain preserved. No model-directed calling, execution UI, provider/storage integration, filesystem/process capability, or S16.4/S17 work.
 
 ## Immediate objectives
-1. External review of S16.3; do not start S17.
+1. External review of S16.3.1; do not start S16.4 or S17.
 2. Keep `LocalAI.Core` provider/UI/storage-independent; Storage may reference Core only.
 3. Preserve non-streaming `IChatProvider`/benchmark behavior and prior live baseline evidence.
 
@@ -96,8 +96,10 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 
 ## S16.3 handler identity semantics
 - `ToolHandlerRegistry` retains a bounded tombstone for every registration identity that has ever acquired a binding. Removing the active handler clears only the callable binding; it never clears the identity reservation, so remove-then-bind and same-identity rebinding are rejected.
-- `ToolExecutionAuthority` reserves binding identities across every attached handler registry. Composition preflights authorization, registry, handler, and approval gate ownership plus existing binding identities before attaching any component, so failed composition leaves the candidate components unattached.
+- `ToolExecutionAuthority` reserves binding identities across every attached handler registry. S16.3.1 wraps composition preflight and attachment in a process-local `CompositionSyncRoot`, then acquires the shared admission gate before component locks. Registry, handler, and authorization mutations use the same transition ordering. Failed composition leaves candidate ownership unchanged; this is an in-process guarantee, not distributed locking.
 - A new registry registration identity can acquire a new binding. Stale binding cleanup remains safe after registry removal, but handler lifetime and disposal remain host-owned.
+
+S16.3.1 focused execution regressions pass 25/25, including concurrent conflicting composition, failed composition without partial state, concurrent handler mutation during attachment, duplicate/removed binding behavior, stale cleanup, and rejection of an old approval against a replacement registration. Remaining execution-finalization, diagnostic-sanitization, and approval debt is intentionally outside this slice.
 
 ## Outstanding findings / tech debt
 - S12.2 separates inference, schema validation, deserialization, and application publication. A completed inference without a current valid proposal is displayed as such; cancellation, source edits, stale execution identity, failed validation, and failed deserialization clear publication. Identity documents are validated and before-send rejects mismatched project/conversation mappings.

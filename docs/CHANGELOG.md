@@ -4,6 +4,10 @@
 - Made handler registration identity reservations permanent for the bounded lifetime of a handler registry; removal no longer permits rebinding.
 - Extended binding identity ownership across handler registries sharing one execution authority and preflighted composition to avoid partial attachment.
 
+### Fixed (S16.3.1 - Composition atomicity and regression precision; pending external review)
+- Serialized authority composition and local-to-shared ownership transitions with a process-local composition barrier, preserving preflight-before-attachment semantics and the existing shared admission gate.
+- Added controlled regressions for conflicting composition, concurrent binding mutation, corrected remove-only rebinding behavior, stale cleanup, and rejection of old approvals against replacement registrations.
+
 ### Fixed (S16.2 - Execution trust boundary enforcement; pending external review)
 - Removed authority-free and caller-authorized execution compatibility paths.
 - Consolidated authorization, registration, handler binding, approval, replay, and mutation coordination behind one shared admission gate and explicit `TryAdmit` linearization point.

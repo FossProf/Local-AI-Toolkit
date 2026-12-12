@@ -265,11 +265,13 @@ public sealed class ToolExecutionTests
         var setup = CreateSetup(ToolRiskClassification.ReadOnly);
         var handlers = new ToolHandlerRegistry();
         handlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}")));
-        setup.Registry.Remove(setup.Identity.ToolId);
 
         Assert.True(handlers.Remove(setup.Registry, setup.Identity));
         Assert.False(handlers.Remove(setup.Registry, setup.Identity));
         Assert.Throws<InvalidOperationException>(() => handlers.Bind(setup.Registry, setup.Identity, new ResultHandler(_ => throw new InvalidOperationException())));
+
+        setup.Registry.Remove(setup.Identity.ToolId);
+        Assert.False(handlers.Remove(setup.Registry, setup.Identity));
 
         var replacement = setup.Registry.Register(new ToolDefinition
         {
@@ -280,6 +282,109 @@ public sealed class ToolExecutionTests
             Classification = ToolRiskClassification.ReadOnly
         });
         handlers.Bind(setup.Registry, replacement, new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}")));
+    }
+
+    [Fact]
+    public async Task ConcurrentConflictingCompositionHasOneWinnerAndNoPartialAttachment()
+    {
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly);
+        var handlers = new ToolHandlerRegistry();
+        handlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}")));
+        var first = new ToolExecutionAuthority(new ToolAuthorizationAuthority(setup.Policy, setup.Scope));
+        var second = new ToolExecutionAuthority(new ToolAuthorizationAuthority(setup.Policy, setup.Scope));
+        var barrier = new Barrier(2);
+
+        static Task<Exception?> ComposeAsync(Barrier barrier, ToolRegistry registry, ToolHandlerRegistry handlers, ToolExecutionAuthority authority) => Task.Run(() =>
+        {
+            barrier.SignalAndWait();
+            try
+            {
+                _ = new ToolExecutionCoordinator(registry, handlers, new ToolApprovalCoordinator(), authority);
+                return (Exception?)null;
+            }
+            catch (Exception exception)
+            {
+                return exception;
+            }
+        });
+
+        var results = await Task.WhenAll(
+            ComposeAsync(barrier, setup.Registry, handlers, first),
+            ComposeAsync(barrier, setup.Registry, handlers, second));
+
+        Assert.Equal(1, results.Count(exception => exception is null));
+        Assert.Equal(1, results.Count(exception => exception is InvalidOperationException));
+
+        var isolated = CreateSetup(ToolRiskClassification.ReadOnly);
+        var isolatedHandlers = new ToolHandlerRegistry();
+        isolatedHandlers.Bind(isolated.Registry, isolated.Identity, new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}")));
+        _ = new ToolExecutionCoordinator(isolated.Registry, isolatedHandlers, new ToolApprovalCoordinator(), new ToolExecutionAuthority(new ToolAuthorizationAuthority(isolated.Policy, isolated.Scope)));
+    }
+
+    [Fact]
+    public async Task ConcurrentHandlerMutationDuringCompositionRemainsConsistent()
+    {
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly);
+        var second = CreateSetup(ToolRiskClassification.ReadOnly);
+        var handlers = new ToolHandlerRegistry();
+        handlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}")));
+        var authority = new ToolExecutionAuthority(new ToolAuthorizationAuthority(setup.Policy, setup.Scope));
+        var barrier = new Barrier(2);
+
+        var compose = Task.Run(() =>
+        {
+            barrier.SignalAndWait();
+            _ = new ToolExecutionCoordinator(setup.Registry, handlers, new ToolApprovalCoordinator(), authority);
+        });
+        var mutate = Task.Run(() =>
+        {
+            barrier.SignalAndWait();
+            handlers.Bind(second.Registry, second.Identity, new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}")));
+        });
+
+        await Task.WhenAll(compose, mutate);
+        Assert.True(handlers.IsBound(setup.Registry, setup.Identity));
+        Assert.True(handlers.IsBound(second.Registry, second.Identity));
+    }
+
+    [Fact]
+    public async Task OldApprovalCannotAuthorizeReplacementRegistration()
+    {
+        var setup = CreateSetup(ToolRiskClassification.Modification);
+        var handlers = new ToolHandlerRegistry();
+        var oldHandler = new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}"));
+        handlers.Bind(setup.Registry, setup.Identity, oldHandler);
+        var approvals = new ToolApprovalCoordinator();
+        var authority = new ToolExecutionAuthority(new ToolAuthorizationAuthority(setup.Policy, setup.Scope));
+        _ = new ToolExecutionCoordinator(setup.Registry, handlers, approvals, authority);
+        var pending = approvals.CreatePending(setup.Registry, setup.Context, setup.Decision, "modify", TimeSpan.FromMinutes(1));
+        _ = approvals.Approve(pending.RequestId, setup.Registry, setup.Context);
+
+        Assert.True(handlers.Remove(setup.Registry, setup.Identity));
+        Assert.True(setup.Registry.Remove(setup.Identity.ToolId));
+        var replacement = setup.Registry.Register(new ToolDefinition
+        {
+            ToolId = setup.Identity.ToolId,
+            DisplayName = "Replacement",
+            Description = "Replacement synthetic handler",
+            InputSchemaJson = "{\"type\":\"object\"}",
+            Classification = ToolRiskClassification.Modification
+        });
+        var replacementHandler = new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}"));
+        handlers.Bind(setup.Registry, replacement, replacementHandler);
+        var invocation = setup.Registry.ValidateInvocation(new ToolInvocationRequest { ToolId = replacement.ToolId, InvocationId = Guid.NewGuid(), ArgumentsJson = "{}" });
+        var policy = new ToolPermissionPolicy([new ToolPermissionGrant(replacement, setup.Scope)]);
+        authority.Authorization.Replace(policy, setup.Scope);
+        var context = new ToolPermissionEvaluationContext(invocation, setup.Scope, policy);
+        var decision = new ToolPermissionEvaluator().Evaluate(setup.Registry, context);
+
+        var result = await new ToolExecutionCoordinator(setup.Registry, handlers, approvals, authority)
+            .ExecuteAsync(new ToolExecutionRequest(invocation, context, decision, pending.RequestId));
+
+        Assert.Equal(ToolExecutionStatus.Rejected, result.Status);
+        Assert.Equal(ToolExecutionAdmissionReason.ApprovalUnavailable, result.AdmissionReason);
+        Assert.Equal(0, replacementHandler.Count);
+        Assert.Equal(0, oldHandler.Count);
     }
 
     [Fact]

@@ -70,18 +70,24 @@ public sealed class ToolExecutionAuthority
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(handlers);
         ArgumentNullException.ThrowIfNull(approvals);
-        Authorization.ValidateAdmissionGate(_admissionGate);
-        registry.ValidateAdmissionGate(_admissionGate);
-        handlers.ValidateAdmissionGate(_admissionGate);
-        approvals.ValidateAdmissionGate(_admissionGate);
-        lock (_admissionGate.SyncRoot)
+        lock (ToolAdmissionGate.CompositionSyncRoot)
         {
-            handlers.ValidateExecutionAuthority(this);
-            Authorization.AttachAdmissionGate(_admissionGate);
-            registry.AttachAdmissionGate(_admissionGate);
-            approvals.AttachAdmissionGate(_admissionGate);
-            handlers.AttachAdmissionGate(_admissionGate);
-            handlers.AttachExecutionAuthority(this);
+            // Preflight and attachment are one process-local transaction. The
+            // shared gate is acquired before component locks so composition
+            // cannot deadlock with admission or mutation.
+            lock (_admissionGate.SyncRoot)
+            {
+                Authorization.ValidateAdmissionGate(_admissionGate);
+                registry.ValidateAdmissionGate(_admissionGate);
+                handlers.ValidateAdmissionGate(_admissionGate);
+                approvals.ValidateAdmissionGate(_admissionGate);
+                handlers.ValidateExecutionAuthority(this);
+                Authorization.AttachAdmissionGate(_admissionGate);
+                registry.AttachAdmissionGate(_admissionGate);
+                approvals.AttachAdmissionGate(_admissionGate);
+                handlers.AttachAdmissionGate(_admissionGate);
+                handlers.AttachExecutionAuthority(this);
+            }
         }
     }
 
