@@ -1,5 +1,10 @@
 # Changelog - LocalAI Toolkit
 
+### Fixed (S16.4 - Execution finalization and cancellation integrity; pending external review)
+- Separated public approval consumption from the internal admission-only path; public consumption participates in composition synchronization while internal consumption requires ownership of the attached shared admission gate.
+- Kept admitted execution ownership through cancellation-source setup, handler completion or fault, output validation, result construction, and cleanup, with deterministic deadline/cancellation precedence and recovery for subsequent execution.
+- Preserved handler evidence for terminal cancellation, timeout, and validation outcomes; unrelated cancellation exceptions remain handler failures. Added focused lifecycle regressions; the combined execution/approval focus passes 51/51.
+
 ### Fixed (S16.3 - Handler identity integrity; pending external review)
 - Made handler registration identity reservations permanent for the bounded lifetime of a handler registry; removal no longer permits rebinding.
 - Extended binding identity ownership across handler registries sharing one execution authority and preflighted composition to avoid partial attachment.

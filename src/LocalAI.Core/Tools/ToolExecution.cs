@@ -181,7 +181,7 @@ public sealed class ToolExecutionAuthority
             }
             if (fresh.Outcome == ToolPermissionDecisionOutcome.ApprovalRequired)
             {
-                var consumed = approvals.TryConsume(request.ApprovalRequestId!.Value, registry, currentContext);
+                var consumed = approvals.TryConsumeForAdmission(_admissionGate, request.ApprovalRequestId!.Value, registry, currentContext);
                 if (!consumed.IsConsumed)
                 {
                     reason = MapConsumptionReason(consumed.Reason);
@@ -362,50 +362,96 @@ public sealed class ToolExecutionCoordinator
             _active = true;
         }
 
-        if (cancellationToken.IsCancellationRequested)
-        {
-            lock (_gate) _active = false;
-            return new ToolExecutionResult(request, ToolExecutionStatus.Cancelled, ToolExecutionAdmissionReason.None, false, null, new ToolOutputValidationResult(false, true, Array.Empty<string>()), new ToolExecutionError(ToolExecutionErrorKind.Cancellation, "Tool execution was cancelled before handler invocation."), stopwatch.Elapsed);
-        }
-
-        var timeoutSource = new CancellationTokenSource(request.Deadline);
-        var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
+        CancellationTokenSource? timeoutSource = null;
+        CancellationTokenSource? linkedSource = null;
+        CancellationTokenRegistration timeoutRegistration = default;
+        var hasTimeoutRegistration = false;
         var timedOut = 0;
-        using var timeoutRegistration = timeoutSource.Token.Register(() => Interlocked.Exchange(ref timedOut, 1));
         ToolInvocationResult? handlerResult = null;
-        ToolExecutionError? error = null;
-        ToolExecutionStatus status;
+        var outputValidation = new ToolOutputValidationResult(false, true, Array.Empty<string>());
+        var handlerInvoked = false;
+
+        bool DeadlineObserved() => Volatile.Read(ref timedOut) != 0 || timeoutSource?.IsCancellationRequested == true;
+        ToolExecutionResult Result(ToolExecutionStatus status, ToolExecutionError? error) =>
+            new(request, status, ToolExecutionAdmissionReason.None, handlerInvoked, handlerResult, outputValidation, error, stopwatch.Elapsed);
+
         try
         {
-            handlerResult = await handler.InvokeAsync(request.Invocation, linkedSource.Token).ConfigureAwait(false);
-            status = ClassifyHandlerResult(request, handlerResult, out error);
-            if (Volatile.Read(ref timedOut) != 0) { status = ToolExecutionStatus.TimedOut; error = new ToolExecutionError(ToolExecutionErrorKind.Timeout, "Tool execution exceeded its deadline."); }
-            else if (cancellationToken.IsCancellationRequested) { status = ToolExecutionStatus.Cancelled; error = new ToolExecutionError(ToolExecutionErrorKind.Cancellation, "Tool execution was cancelled."); }
-            var outputValidation = ValidateOutput(request, handlerResult);
-            if (status == ToolExecutionStatus.Succeeded && !outputValidation.IsValid)
+            try
             {
-                status = ToolExecutionStatus.OutputSchemaViolation;
-                error = new ToolExecutionError(ToolExecutionErrorKind.InvalidHandlerResult, "The handler output failed the declared output schema.", outputValidation.Diagnostics);
+                timeoutSource = new CancellationTokenSource(request.Deadline);
+                linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
+                timeoutRegistration = timeoutSource.Token.Register(() => Interlocked.Exchange(ref timedOut, 1));
+                hasTimeoutRegistration = true;
             }
-            return new ToolExecutionResult(request, status, ToolExecutionAdmissionReason.None, true, handlerResult, outputValidation, error, stopwatch.Elapsed);
-        }
-        catch (OperationCanceledException)
-        {
-            var timeout = Volatile.Read(ref timedOut) != 0;
-            status = timeout ? ToolExecutionStatus.TimedOut : ToolExecutionStatus.Cancelled;
-            error = new ToolExecutionError(timeout ? ToolExecutionErrorKind.Timeout : ToolExecutionErrorKind.Cancellation, timeout ? "Tool execution exceeded its deadline." : "Tool execution was cancelled.");
-            return new ToolExecutionResult(request, status, ToolExecutionAdmissionReason.None, true, handlerResult, new ToolOutputValidationResult(false, true, Array.Empty<string>()), error, stopwatch.Elapsed);
-        }
-        catch (Exception)
-        {
-            error = new ToolExecutionError(ToolExecutionErrorKind.HandlerFailure, "The tool handler failed.");
-            return new ToolExecutionResult(request, ToolExecutionStatus.Failed, ToolExecutionAdmissionReason.None, true, handlerResult, new ToolOutputValidationResult(false, true, Array.Empty<string>()), error, stopwatch.Elapsed);
+            catch (Exception)
+            {
+                return Result(ToolExecutionStatus.Failed, new ToolExecutionError(ToolExecutionErrorKind.HandlerFailure, "Tool execution initialization failed."));
+            }
+
+            if (DeadlineObserved())
+                return Result(ToolExecutionStatus.TimedOut, new ToolExecutionError(ToolExecutionErrorKind.Timeout, "Tool execution exceeded its deadline before handler invocation."));
+            if (cancellationToken.IsCancellationRequested)
+                return Result(ToolExecutionStatus.Cancelled, new ToolExecutionError(ToolExecutionErrorKind.Cancellation, "Tool execution was cancelled before handler invocation."));
+
+            ToolExecutionStatus status;
+            ToolExecutionError? error;
+            try
+            {
+                handlerInvoked = true;
+                handlerResult = await handler.InvokeAsync(request.Invocation, linkedSource.Token).ConfigureAwait(false);
+                status = ClassifyHandlerResult(request, handlerResult, out error);
+            }
+            catch (OperationCanceledException)
+            {
+                if (DeadlineObserved())
+                    return Result(ToolExecutionStatus.TimedOut, new ToolExecutionError(ToolExecutionErrorKind.Timeout, "Tool execution exceeded its deadline."));
+                if (cancellationToken.IsCancellationRequested)
+                    return Result(ToolExecutionStatus.Cancelled, new ToolExecutionError(ToolExecutionErrorKind.Cancellation, "Tool execution was cancelled."));
+                return Result(ToolExecutionStatus.Failed, new ToolExecutionError(ToolExecutionErrorKind.HandlerFailure, "The tool handler raised an unrelated cancellation exception."));
+            }
+            catch (Exception)
+            {
+                if (DeadlineObserved())
+                    return Result(ToolExecutionStatus.TimedOut, new ToolExecutionError(ToolExecutionErrorKind.Timeout, "Tool execution exceeded its deadline."));
+                if (cancellationToken.IsCancellationRequested)
+                    return Result(ToolExecutionStatus.Cancelled, new ToolExecutionError(ToolExecutionErrorKind.Cancellation, "Tool execution was cancelled."));
+                return Result(ToolExecutionStatus.Failed, new ToolExecutionError(ToolExecutionErrorKind.HandlerFailure, "The tool handler failed."));
+            }
+
+            // Observe cancellation at the handler boundary, then still validate the
+            // returned evidence before making the final publication decision.
+            var deadlineAfterHandler = DeadlineObserved();
+            var cancellationAfterHandler = cancellationToken.IsCancellationRequested;
+            try
+            {
+                outputValidation = ValidateOutput(request, handlerResult);
+            }
+            catch (Exception)
+            {
+                return Result(ToolExecutionStatus.InvalidHandlerResult, new ToolExecutionError(ToolExecutionErrorKind.InvalidHandlerResult, "The handler output could not be validated."));
+            }
+
+            if (deadlineAfterHandler || DeadlineObserved())
+                return Result(ToolExecutionStatus.TimedOut, new ToolExecutionError(ToolExecutionErrorKind.Timeout, "Tool execution exceeded its deadline."));
+            if (cancellationAfterHandler || cancellationToken.IsCancellationRequested)
+                return Result(ToolExecutionStatus.Cancelled, new ToolExecutionError(ToolExecutionErrorKind.Cancellation, "Tool execution was cancelled."));
+            if (status == ToolExecutionStatus.Succeeded && !outputValidation.IsValid)
+                return Result(ToolExecutionStatus.OutputSchemaViolation, new ToolExecutionError(ToolExecutionErrorKind.InvalidHandlerResult, "The handler output failed the declared output schema.", outputValidation.Diagnostics));
+            return Result(status, error);
         }
         finally
         {
-            linkedSource.Dispose();
-            timeoutSource.Dispose();
-            lock (_gate) _active = false;
+            try
+            {
+                if (hasTimeoutRegistration) timeoutRegistration.Dispose();
+                linkedSource?.Dispose();
+                timeoutSource?.Dispose();
+            }
+            finally
+            {
+                lock (_gate) _active = false;
+            }
         }
     }
 

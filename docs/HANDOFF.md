@@ -13,12 +13,12 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S16.3.2 - Complete composition synchronization.**
+- **S16.4 - Execution finalization and cancellation integrity.**
 - **Status:** Implemented; **pending external review** (no self-approval).
-- Scope: immutable handler-binding lifetime, atomic in-process authority composition, and approval transition synchronization layered on S16.2. Mandatory trusted authority, shared admission gate, replay commit, finalization evidence, sanitized diagnostics, and approval hardening remain preserved. No model-directed calling, execution UI, provider/storage integration, filesystem/process capability, or S16.4/S17 work.
+- Scope: approval consumption boundary separation and deterministic execution finalization layered on S16.3.2. Mandatory trusted authority, shared admission gate, immutable handler identity, replay commit, single-use approval consumption, and composition synchronization remain preserved. No model-directed calling, execution UI, provider/storage integration, filesystem/process capability, or S16.5/S17 work.
 
 ## Immediate objectives
-1. External review of S16.3.2; do not start S16.4 or S17.
+1. External review of S16.4; do not start S16.5 or S17.
 2. Keep `LocalAI.Core` provider/UI/storage-independent; Storage may reference Core only.
 3. Preserve non-streaming `IChatProvider`/benchmark behavior and prior live baseline evidence.
 
@@ -99,7 +99,14 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - `ToolExecutionAuthority` reserves binding identities across every attached handler registry. S16.3.1 wraps composition preflight and attachment in a process-local `CompositionSyncRoot`, then acquires the shared admission gate before component locks. Registry, handler, and authorization mutations use the same transition ordering. Failed composition leaves candidate ownership unchanged; this is an in-process guarantee, not distributed locking.
 - A new registry registration identity can acquire a new binding. Stale binding cleanup remains safe after registry removal, but handler lifetime and disposal remain host-owned.
 
-S16.3.2 focused execution/approval regressions pass 48/48 (27 execution-focused and 21 approval-focused), including concurrent conflicting composition, failed composition without partial state, concurrent handler mutation during attachment, exact shared-authority identity conflict, current-registration remove/rebind rejection, stale cleanup after registration removal, old-approval replacement rejection, and approval consumption concurrent with composition. Public approval operations use `CompositionSyncRoot -> shared admission gate -> approval state`; internal consumption uses only `shared admission gate -> approval state` while execution admission holds the shared gate. Remaining execution-finalization, diagnostic-sanitization, and approval debt is intentionally outside this slice.
+## S16.4 execution finalization semantics
+- Public approval consumption enters the composition transition in `ToolApprovalCoordinator.TryConsume`: `CompositionSyncRoot -> shared admission gate -> approval state`. Execution admission uses the internal `TryConsumeForAdmission` path only while owning the correct shared gate, so it never acquires the composition barrier beneath that gate.
+- An admitted execution owns the coordinator slot from admission through cancellation-source initialization, handler invocation/completion, output validation, result construction, and resource cleanup. The slot is released in one finalization boundary; a noncooperative handler therefore continues to block a competing execution until it actually returns.
+- Final outcome precedence is deadline observed, then caller cancellation, then handler/result classification, then output-schema validation. An unrelated `OperationCanceledException` is a handler failure. Handler results remain attached as evidence when a later cancellation, deadline, or validation outcome changes the final status.
+- Deadline measurement begins after admission during timeout-source initialization and is checked before invocation, after handler completion/fault, after output validation, and before publication. Cancellation/deadline can classify the outcome but cannot imply that handler side effects were reversed. Cleanup is best-effort only for owned in-memory resources; provider/handler ownership remains with the host.
+- S16.4 focused execution/approval regressions pass 51/51 in the current Core test run. Remaining S16.5 debt is diagnostic sanitization, approval expiration hardening, and replay-focused test debt; no execution redesign is claimed here.
+
+S16.3.2 focused execution/approval regressions pass 48/48 (27 execution-focused and 21 approval-focused), including concurrent conflicting composition, failed composition without partial state, concurrent handler mutation during attachment, exact shared-authority identity conflict, current-registration remove/rebind rejection, stale cleanup after registration removal, old-approval replacement rejection, and approval consumption concurrent with composition. S16.4 adds three execution regressions; the current combined focus passes 51/51 and the full deterministic Release suite passes 364/364 (Core 161, Ollama 84, Benchmarks 15, Storage 47, WPF 57). Public approval operations use `CompositionSyncRoot -> shared admission gate -> approval state`; internal consumption uses only `shared admission gate -> approval state` while execution admission holds the shared gate.
 
 ## Outstanding findings / tech debt
 - S12.2 separates inference, schema validation, deserialization, and application publication. A completed inference without a current valid proposal is displayed as such; cancellation, source edits, stale execution identity, failed validation, and failed deserialization clear publication. Identity documents are validated and before-send rejects mismatched project/conversation mappings.

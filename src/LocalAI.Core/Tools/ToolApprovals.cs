@@ -417,39 +417,58 @@ public sealed class ToolApprovalCoordinator
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(context);
+        lock (ToolAdmissionGate.CompositionSyncRoot)
         lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
-            var now = _timeProvider.GetUtcNow();
-            ExpireDueLocked(now);
-            MarkObservedExpiredLocked(now);
-            if (!_entries.TryGetValue(requestId, out var entry)) return ConsumeFailure(ToolApprovalConsumptionReason.UnknownRequest);
-            if (entry.Status != ToolApprovalStatus.Approved) return ConsumeFailure(ToolApprovalConsumptionReason.NotApproved);
-            if (entry.IsConsumed) return ConsumeFailure(ToolApprovalConsumptionReason.ApprovalConsumed, entry);
-            if (entry.IsRevoked) return ConsumeFailure(ToolApprovalConsumptionReason.ApprovalRevoked, entry);
-            if (entry.ExpirationObserved || now >= entry.ExpiresAt)
-            {
-                entry.ExpirationObserved = true;
-                return ConsumeFailure(ToolApprovalConsumptionReason.ApprovalExpired, entry);
-            }
-            if (entry.Invocation.ArgumentsFingerprint != context.Invocation.ArgumentsFingerprint) return ConsumeFailure(ToolApprovalConsumptionReason.InvocationMismatch, entry);
-            if (entry.Registration != context.Invocation.Registration) return ConsumeFailure(ToolApprovalConsumptionReason.RegistrationMismatch, entry);
-            if (entry.PolicyId != context.Policy.PolicyId) return ConsumeFailure(ToolApprovalConsumptionReason.PolicyMismatch, entry);
-            if (entry.Scope != context.Scope) return ConsumeFailure(ToolApprovalConsumptionReason.ScopeMismatch, entry);
-            if (!registry.IsCurrent(context.Invocation)) return ConsumeFailure(ToolApprovalConsumptionReason.StaleRegistration, entry);
-            var fresh = new ToolPermissionEvaluator().Evaluate(registry, context);
-            if (!fresh.Matches(context.Invocation, context.Policy, context.Scope) || fresh.Outcome != ToolPermissionDecisionOutcome.ApprovalRequired)
-                return ConsumeFailure(ToolApprovalConsumptionReason.PermissionChanged, entry);
-            var consumedAt = _timeProvider.GetUtcNow();
-            if (consumedAt >= entry.ExpiresAt)
-            {
-                entry.ExpirationObserved = true;
-                return ConsumeFailure(ToolApprovalConsumptionReason.ApprovalExpired, entry);
-            }
-            entry.IsConsumed = true;
-            entry.ConsumedAt = consumedAt;
-            return new ToolApprovalConsumptionResult(true, ToolApprovalConsumptionReason.Consumed, Snapshot(entry));
+            return TryConsumeLocked(requestId, registry, context);
         }
+    }
+
+    internal ToolApprovalConsumptionResult TryConsumeForAdmission(ToolAdmissionGate gate, Guid requestId, ToolRegistry registry, ToolPermissionEvaluationContext context)
+    {
+        ArgumentNullException.ThrowIfNull(gate);
+        ArgumentNullException.ThrowIfNull(registry);
+        ArgumentNullException.ThrowIfNull(context);
+        if (!ReferenceEquals(_admissionGate, gate) || !Monitor.IsEntered(gate.SyncRoot))
+            throw new InvalidOperationException("Internal approval consumption requires ownership of the attached admission gate.");
+        lock (_gate)
+        {
+            return TryConsumeLocked(requestId, registry, context);
+        }
+    }
+
+    private ToolApprovalConsumptionResult TryConsumeLocked(Guid requestId, ToolRegistry registry, ToolPermissionEvaluationContext context)
+    {
+        var now = _timeProvider.GetUtcNow();
+        ExpireDueLocked(now);
+        MarkObservedExpiredLocked(now);
+        if (!_entries.TryGetValue(requestId, out var entry)) return ConsumeFailure(ToolApprovalConsumptionReason.UnknownRequest);
+        if (entry.Status != ToolApprovalStatus.Approved) return ConsumeFailure(ToolApprovalConsumptionReason.NotApproved);
+        if (entry.IsConsumed) return ConsumeFailure(ToolApprovalConsumptionReason.ApprovalConsumed, entry);
+        if (entry.IsRevoked) return ConsumeFailure(ToolApprovalConsumptionReason.ApprovalRevoked, entry);
+        if (entry.ExpirationObserved || now >= entry.ExpiresAt)
+        {
+            entry.ExpirationObserved = true;
+            return ConsumeFailure(ToolApprovalConsumptionReason.ApprovalExpired, entry);
+        }
+        if (entry.Invocation.ArgumentsFingerprint != context.Invocation.ArgumentsFingerprint) return ConsumeFailure(ToolApprovalConsumptionReason.InvocationMismatch, entry);
+        if (entry.Registration != context.Invocation.Registration) return ConsumeFailure(ToolApprovalConsumptionReason.RegistrationMismatch, entry);
+        if (entry.PolicyId != context.Policy.PolicyId) return ConsumeFailure(ToolApprovalConsumptionReason.PolicyMismatch, entry);
+        if (entry.Scope != context.Scope) return ConsumeFailure(ToolApprovalConsumptionReason.ScopeMismatch, entry);
+        if (!registry.IsCurrent(context.Invocation)) return ConsumeFailure(ToolApprovalConsumptionReason.StaleRegistration, entry);
+        var fresh = new ToolPermissionEvaluator().Evaluate(registry, context);
+        if (!fresh.Matches(context.Invocation, context.Policy, context.Scope) || fresh.Outcome != ToolPermissionDecisionOutcome.ApprovalRequired)
+            return ConsumeFailure(ToolApprovalConsumptionReason.PermissionChanged, entry);
+        var consumedAt = _timeProvider.GetUtcNow();
+        if (consumedAt >= entry.ExpiresAt)
+        {
+            entry.ExpirationObserved = true;
+            return ConsumeFailure(ToolApprovalConsumptionReason.ApprovalExpired, entry);
+        }
+        entry.IsConsumed = true;
+        entry.ConsumedAt = consumedAt;
+        return new ToolApprovalConsumptionResult(true, ToolApprovalConsumptionReason.Consumed, Snapshot(entry));
     }
 
     private ToolApprovalRequestSnapshot Resolve(Guid requestId, ToolApprovalStatus status, ToolApprovalResolutionReason reason)

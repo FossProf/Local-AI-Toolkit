@@ -156,6 +156,63 @@ public sealed class ToolExecutionTests
     }
 
     [Fact]
+    public async Task UnrelatedCancellationExceptionIsFailureAndOwnershipRecovers()
+    {
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly);
+        var handlers = new ToolHandlerRegistry();
+        handlers.Bind(setup.Registry, setup.Identity, new SequenceHandler(
+            _ => throw new OperationCanceledException("unrelated"),
+            invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}")));
+        var coordinator = CreateCoordinator(setup, handlers, new ToolApprovalCoordinator());
+
+        var failed = await coordinator.ExecuteAsync(CreateRequest(setup));
+        var recovered = await coordinator.ExecuteAsync(CreateRequest(setup));
+
+        Assert.Equal(ToolExecutionStatus.Failed, failed.Status);
+        Assert.Equal(ToolExecutionErrorKind.HandlerFailure, failed.Error!.Kind);
+        Assert.Equal(ToolExecutionStatus.Succeeded, recovered.Status);
+    }
+
+    [Fact]
+    public async Task CancellationAfterHandlerCompletionWinsAfterOutputValidation()
+    {
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly);
+        using var cancellation = new CancellationTokenSource();
+        var handlers = new ToolHandlerRegistry();
+        handlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation =>
+        {
+            cancellation.Cancel();
+            return new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}");
+        }));
+        var coordinator = CreateCoordinator(setup, handlers, new ToolApprovalCoordinator());
+
+        var result = await coordinator.ExecuteAsync(CreateRequest(setup), cancellation.Token);
+
+        Assert.Equal(ToolExecutionStatus.Cancelled, result.Status);
+        Assert.Equal(ToolExecutionErrorKind.Cancellation, result.Error!.Kind);
+        Assert.True(result.HandlerInvoked);
+        Assert.NotNull(result.HandlerResult);
+    }
+
+    [Fact]
+    public async Task HandlerFailureAfterCallerCancellationUsesCallerOutcome()
+    {
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly);
+        using var cancellation = new CancellationTokenSource();
+        var handlers = new ToolHandlerRegistry();
+        handlers.Bind(setup.Registry, setup.Identity, new ResultHandler(_ =>
+        {
+            cancellation.Cancel();
+            throw new InvalidOperationException("handler failed after cancellation");
+        }));
+        var result = await CreateCoordinator(setup, handlers, new ToolApprovalCoordinator())
+            .ExecuteAsync(CreateRequest(setup), cancellation.Token);
+
+        Assert.Equal(ToolExecutionStatus.Cancelled, result.Status);
+        Assert.Equal(ToolExecutionErrorKind.Cancellation, result.Error!.Kind);
+    }
+
+    [Fact]
     public async Task OutputSchemaViolationIsNotExecutionSuccess()
     {
         var setup = CreateSetup(ToolRiskClassification.ReadOnly, "{\"type\":\"object\",\"required\":[\"value\"],\"properties\":{\"value\":{\"type\":\"string\"}}}");
@@ -594,6 +651,17 @@ public sealed class ToolExecutionTests
         {
             Count++;
             return Task.FromResult(resultFactory(invocation));
+        }
+    }
+
+    private sealed class SequenceHandler(params Func<ValidatedToolInvocation, ToolInvocationResult>[] results) : IToolHandler
+    {
+        private int _index;
+
+        public Task<ToolInvocationResult> InvokeAsync(ValidatedToolInvocation invocation, CancellationToken cancellationToken = default)
+        {
+            var index = Math.Min(Interlocked.Increment(ref _index) - 1, results.Length - 1);
+            return Task.FromResult(results[index](invocation));
         }
     }
 
