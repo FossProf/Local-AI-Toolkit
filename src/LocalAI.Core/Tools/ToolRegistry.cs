@@ -104,6 +104,16 @@ public sealed class ToolRegistry
         }
     }
 
+    internal void ValidateAdmissionGate(ToolAdmissionGate gate)
+    {
+        ArgumentNullException.ThrowIfNull(gate);
+        lock (_gate)
+        {
+            if (_admissionGate is not null && !ReferenceEquals(_admissionGate, gate))
+                throw new InvalidOperationException("A tool registry cannot belong to multiple execution admission authorities.");
+        }
+    }
+
     public ValidatedToolInvocation ValidateInvocation(ToolInvocationRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);

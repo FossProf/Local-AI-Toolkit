@@ -13,12 +13,12 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S16.2 - Execution trust boundary enforcement.**
+- **S16.3 - Handler identity integrity.**
 - **Status:** Implemented; **pending external review** (no self-approval).
-- Scope: mandatory trusted authority, atomic admission, immutable handler identity, replay commit, finalization evidence, sanitized diagnostics, and approval hardening layered on S16. No model-directed calling, execution UI, provider/storage integration, filesystem/process capability, or S17 work.
+- Scope: immutable handler-binding lifetime and failure-safe authority composition layered on S16.2. Mandatory trusted authority, shared admission gate, replay commit, finalization evidence, sanitized diagnostics, and approval hardening remain preserved. No model-directed calling, execution UI, provider/storage integration, filesystem/process capability, or S17 work.
 
 ## Immediate objectives
-1. External review of S16.2; do not start S17.
+1. External review of S16.3; do not start S17.
 2. Keep `LocalAI.Core` provider/UI/storage-independent; Storage may reference Core only.
 3. Preserve non-streaming `IChatProvider`/benchmark behavior and prior live baseline evidence.
 
@@ -93,6 +93,11 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Every `ToolExecutionCoordinator` requires a non-null `ToolExecutionAuthority`; no caller-supplied policy/scope can authorize execution. The authority attaches one shared admission gate to the authorization, registry, handler, and approval state used by its coordinators.
 - `TryAdmit` is the admission linearization point: it checks current authorization, registration, immutable handler binding, permission, replay capacity/identity, and approval consumption under the shared gate, then commits replay identities only after all checks succeed. Handler code runs after the gate is released.
 - Failed pre-admission requests do not consume replay capacity. Successful admission never releases replay protection or restores approval, including cancellation, timeout, handler failure, or validation failure. Stale bindings can be removed, but rebinding requires a new registration identity.
+
+## S16.3 handler identity semantics
+- `ToolHandlerRegistry` retains a bounded tombstone for every registration identity that has ever acquired a binding. Removing the active handler clears only the callable binding; it never clears the identity reservation, so remove-then-bind and same-identity rebinding are rejected.
+- `ToolExecutionAuthority` reserves binding identities across every attached handler registry. Composition preflights authorization, registry, handler, and approval gate ownership plus existing binding identities before attaching any component, so failed composition leaves the candidate components unattached.
+- A new registry registration identity can acquire a new binding. Stale binding cleanup remains safe after registry removal, but handler lifetime and disposal remain host-owned.
 
 ## Outstanding findings / tech debt
 - S12.2 separates inference, schema validation, deserialization, and application publication. A completed inference without a current valid proposal is displayed as such; cancellation, source edits, stale execution identity, failed validation, and failed deserialization clear publication. Identity documents are validated and before-send rejects mismatched project/conversation mappings.

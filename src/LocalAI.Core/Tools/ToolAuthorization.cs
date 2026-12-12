@@ -78,6 +78,16 @@ public sealed class ToolAuthorizationAuthority
         }
     }
 
+    internal void ValidateAdmissionGate(ToolAdmissionGate gate)
+    {
+        ArgumentNullException.ThrowIfNull(gate);
+        lock (_gate)
+        {
+            if (_admissionGate is not null && !ReferenceEquals(_admissionGate, gate))
+                throw new InvalidOperationException("An authorization authority cannot belong to multiple execution admission authorities.");
+        }
+    }
+
     private ToolAuthorizationSnapshot SnapshotLocked() => new()
     {
         AuthorityId = _authorityId,

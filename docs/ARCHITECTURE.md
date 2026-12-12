@@ -259,6 +259,12 @@ The S16.2 admission transaction is guarded by one `ToolAdmissionGate` owned by `
 
 The coordinator has no compatibility path without an authority. A handler binding is immutable for one registration identity; stale removal is allowed, but replacement requires the registry to issue a new identity. Replay reservations survive all terminal outcomes and are shared by every coordinator attached to the authority. Handler execution and callbacks occur after all admission locks are released.
 
+## S16.3 handler identity integrity
+
+`ToolHandlerRegistry` separates active callable bindings from retained identity metadata. The first binding of a registration identity permanently reserves that identity in a bounded tombstone set; `Remove` clears the active handler but not the reservation. A later `Bind` for the same identity therefore fails, while a newly registered identity can bind normally. The authority also retains ownership of binding identities across handler registries, preventing a second registry attached to the same execution authority from inheriting an old registration's authorization.
+
+Authority composition is preflighted before mutation: current gate ownership, authorization/registry/approval attachment, handler authority ownership, binding identity conflicts, and bounded metadata capacity are checked first. Only after all checks pass are component attachments published. This is an in-process host boundary; it does not provide distributed locking or handler sandboxing.
+
 ## S12 independent host composition
 
 `LocalAI.SampleHost` is an application-bound demonstration that consumes only public contracts from Core, Storage, Ollama, and Chat.Wpf. It owns exactly one provider, store, operation coordinator, embedded chat view model, and headless service. Chat and structured review share the provider and coordinator; the host closes admission and drains operations before disposing those resources.

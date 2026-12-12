@@ -20,6 +20,10 @@ Focused `ToolExecutionTests` cover current policy replacement, shared-authority 
 
 The focused execution suite now requires a non-null authority and covers failed-admission replay preservation, replay-capacity fail-closed behavior, actual expired-approval rejection, shared coordinator replay, stale registration replacement, trusted policy replacement, and synthetic approved state modification. No authority-free coordinator path remains.
 
+## S16.3 handler identity coverage
+
+Focused execution regressions cover initial and duplicate binding, remove-then-rebind rejection, new-registration binding, stale cleanup after registry removal, cross-registry identity conflict under one authority, and composition failure without partial attachment. The handler identity metadata limit is bounded; no handler code executes during composition or admission.
+
 ## Commands
 
 ```powershell

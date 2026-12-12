@@ -214,6 +214,16 @@ public sealed class ToolApprovalCoordinator
         }
     }
 
+    internal void ValidateAdmissionGate(ToolAdmissionGate gate)
+    {
+        ArgumentNullException.ThrowIfNull(gate);
+        lock (_gate)
+        {
+            if (_admissionGate is not null && !ReferenceEquals(_admissionGate, gate))
+                throw new InvalidOperationException("An approval coordinator cannot belong to multiple execution admission authorities.");
+        }
+    }
+
     public ToolApprovalRequestSnapshot CreatePending(
         ToolRegistry registry,
         ToolPermissionEvaluationContext context,

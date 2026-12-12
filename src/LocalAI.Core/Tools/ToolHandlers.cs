@@ -9,7 +9,9 @@ public sealed class ToolHandlerRegistry
 {
     private readonly object _gate = new();
     private readonly Dictionary<ToolRegistrationIdentity, IToolHandler> _handlers = new();
+    private readonly HashSet<ToolRegistrationIdentity> _boundIdentities = new();
     private ToolAdmissionGate? _admissionGate;
+    private ToolExecutionAuthority? _executionAuthority;
 
     public ToolHandlerBindingSnapshot Bind(ToolRegistry registry, ToolRegistrationIdentity registration, IToolHandler handler)
     {
@@ -20,6 +22,13 @@ public sealed class ToolHandlerRegistry
             ValidateRegistration(registry, registration);
             lock (_gate)
             {
+                if (_boundIdentities.Contains(registration))
+                    throw new InvalidOperationException("A registration identity can have only one handler binding for its lifetime.");
+                if (_boundIdentities.Count >= ToolExecutionLimits.MaxBindingIdentities)
+                    throw new InvalidOperationException("The retained handler binding identity limit has been reached.");
+                if (_executionAuthority is not null && !_executionAuthority.ReserveHandlerBinding(registration, this))
+                    throw new InvalidOperationException("The registration identity is already reserved by this execution authority.");
+                _boundIdentities.Add(registration);
                 if (_handlers.ContainsKey(registration))
                     throw new InvalidOperationException("A handler is already bound to this registration identity.");
                 _handlers.Add(registration, handler);
@@ -60,6 +69,38 @@ public sealed class ToolHandlerRegistry
             if (_admissionGate is not null && !ReferenceEquals(_admissionGate, gate))
                 throw new InvalidOperationException("A handler registry cannot belong to multiple execution admission authorities.");
             _admissionGate = gate;
+        }
+    }
+
+    internal void ValidateAdmissionGate(ToolAdmissionGate gate)
+    {
+        ArgumentNullException.ThrowIfNull(gate);
+        lock (_gate)
+        {
+            if (_admissionGate is not null && !ReferenceEquals(_admissionGate, gate))
+                throw new InvalidOperationException("A handler registry cannot belong to multiple execution admission authorities.");
+        }
+    }
+
+    internal void ValidateExecutionAuthority(ToolExecutionAuthority authority)
+    {
+        ArgumentNullException.ThrowIfNull(authority);
+        lock (_gate)
+        {
+            if (_executionAuthority is not null && !ReferenceEquals(_executionAuthority, authority))
+                throw new InvalidOperationException("A handler registry cannot belong to multiple execution authorities.");
+            if (!authority.CanReserveHandlerBindings(_boundIdentities, this))
+                throw new InvalidOperationException("A handler binding identity is already reserved by this execution authority or capacity is exhausted.");
+        }
+    }
+
+    internal void AttachExecutionAuthority(ToolExecutionAuthority authority)
+    {
+        lock (_gate)
+        {
+            foreach (var identity in _boundIdentities)
+                authority.ReserveHandlerBinding(identity, this);
+            _executionAuthority = authority;
         }
     }
 

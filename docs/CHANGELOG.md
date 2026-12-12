@@ -1,5 +1,9 @@
 # Changelog - LocalAI Toolkit
 
+### Fixed (S16.3 - Handler identity integrity; pending external review)
+- Made handler registration identity reservations permanent for the bounded lifetime of a handler registry; removal no longer permits rebinding.
+- Extended binding identity ownership across handler registries sharing one execution authority and preflighted composition to avoid partial attachment.
+
 ### Fixed (S16.2 - Execution trust boundary enforcement; pending external review)
 - Removed authority-free and caller-authorized execution compatibility paths.
 - Consolidated authorization, registration, handler binding, approval, replay, and mutation coordination behind one shared admission gate and explicit `TryAdmit` linearization point.

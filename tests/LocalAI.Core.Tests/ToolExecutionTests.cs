@@ -259,6 +259,64 @@ public sealed class ToolExecutionTests
         Assert.Throws<InvalidOperationException>(() => handlers.Bind(setup.Registry, setup.Identity, new ResultHandler(_ => new ToolInvocationResult(Guid.NewGuid(), replacement.ToolId, ToolInvocationStatus.Succeeded, "{}"))));
     }
 
+    [Fact]
+    public void RemoveThenRebindSameIdentityIsRejectedButStaleCleanupSucceeds()
+    {
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly);
+        var handlers = new ToolHandlerRegistry();
+        handlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}")));
+        setup.Registry.Remove(setup.Identity.ToolId);
+
+        Assert.True(handlers.Remove(setup.Registry, setup.Identity));
+        Assert.False(handlers.Remove(setup.Registry, setup.Identity));
+        Assert.Throws<InvalidOperationException>(() => handlers.Bind(setup.Registry, setup.Identity, new ResultHandler(_ => throw new InvalidOperationException())));
+
+        var replacement = setup.Registry.Register(new ToolDefinition
+        {
+            ToolId = setup.Identity.ToolId,
+            DisplayName = "Replacement",
+            Description = "Replacement synthetic handler",
+            InputSchemaJson = "{\"type\":\"object\"}",
+            Classification = ToolRiskClassification.ReadOnly
+        });
+        handlers.Bind(setup.Registry, replacement, new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}")));
+    }
+
+    [Fact]
+    public void HandlerRegistryCompositionRejectsIdentityOwnedByAnotherRegistry()
+    {
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly);
+        var authority = new ToolExecutionAuthority(new ToolAuthorizationAuthority(setup.Policy, setup.Scope));
+        var firstHandlers = new ToolHandlerRegistry();
+        firstHandlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}")));
+        _ = CreateCoordinator(setup, firstHandlers, new ToolApprovalCoordinator());
+
+        var secondHandlers = new ToolHandlerRegistry();
+        secondHandlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}")));
+
+        Assert.Throws<InvalidOperationException>(() => new ToolExecutionCoordinator(setup.Registry, secondHandlers, new ToolApprovalCoordinator(), authority));
+    }
+
+    [Fact]
+    public void FailedCompositionDoesNotAttachPartially()
+    {
+        var setup = CreateSetup(ToolRiskClassification.ReadOnly);
+        var firstAuthority = new ToolExecutionAuthority(new ToolAuthorizationAuthority(setup.Policy, setup.Scope));
+        var firstHandlers = new ToolHandlerRegistry();
+        firstHandlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}")));
+        _ = new ToolExecutionCoordinator(setup.Registry, firstHandlers, new ToolApprovalCoordinator(), firstAuthority);
+
+        var secondHandlers = new ToolHandlerRegistry();
+        secondHandlers.Bind(setup.Registry, setup.Identity, new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}")));
+        Assert.Throws<InvalidOperationException>(() => new ToolExecutionCoordinator(setup.Registry, secondHandlers, new ToolApprovalCoordinator(), firstAuthority));
+
+        var isolatedSetup = CreateSetup(ToolRiskClassification.ReadOnly);
+        secondHandlers.Bind(isolatedSetup.Registry, isolatedSetup.Identity, new ResultHandler(invocation => new ToolInvocationResult(invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded, "{}")));
+        var isolatedAuthority = new ToolExecutionAuthority(new ToolAuthorizationAuthority(isolatedSetup.Policy, isolatedSetup.Scope));
+        var isolatedCoordinator = new ToolExecutionCoordinator(isolatedSetup.Registry, secondHandlers, new ToolApprovalCoordinator(), isolatedAuthority);
+        Assert.NotNull(isolatedCoordinator);
+    }
+
     [Theory]
     [InlineData(ToolRiskClassification.Analysis)]
     [InlineData(ToolRiskClassification.Proposal)]

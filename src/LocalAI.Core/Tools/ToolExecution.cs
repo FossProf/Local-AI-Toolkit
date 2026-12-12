@@ -10,6 +10,7 @@ public static class ToolExecutionLimits
     public const int MaxDiagnosticCharacters = 4096;
     public const int MaxDiagnosticCount = 64;
     public const int MaxAggregateDiagnosticCharacters = 32768;
+    public const int MaxBindingIdentities = 4096;
     public static readonly TimeSpan DefaultDeadline = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan MaximumDeadline = TimeSpan.FromMinutes(10);
 }
@@ -52,6 +53,7 @@ public sealed class ToolExecutionAuthority
     private readonly ToolAdmissionGate _admissionGate = new();
     private readonly HashSet<Guid> _invocations = new();
     private readonly HashSet<Guid> _executions = new();
+    private readonly Dictionary<ToolRegistrationIdentity, ToolHandlerRegistry> _handlerBindings = new();
     private readonly int _capacity;
 
     public ToolExecutionAuthority(ToolAuthorizationAuthority authorization, int replayCapacity = ToolExecutionLimits.MaxReplayEntries)
@@ -68,10 +70,40 @@ public sealed class ToolExecutionAuthority
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(handlers);
         ArgumentNullException.ThrowIfNull(approvals);
-        Authorization.AttachAdmissionGate(_admissionGate);
-        registry.AttachAdmissionGate(_admissionGate);
-        handlers.AttachAdmissionGate(_admissionGate);
-        approvals.AttachAdmissionGate(_admissionGate);
+        Authorization.ValidateAdmissionGate(_admissionGate);
+        registry.ValidateAdmissionGate(_admissionGate);
+        handlers.ValidateAdmissionGate(_admissionGate);
+        approvals.ValidateAdmissionGate(_admissionGate);
+        lock (_admissionGate.SyncRoot)
+        {
+            handlers.ValidateExecutionAuthority(this);
+            Authorization.AttachAdmissionGate(_admissionGate);
+            registry.AttachAdmissionGate(_admissionGate);
+            approvals.AttachAdmissionGate(_admissionGate);
+            handlers.AttachAdmissionGate(_admissionGate);
+            handlers.AttachExecutionAuthority(this);
+        }
+    }
+
+    internal bool ReserveHandlerBinding(ToolRegistrationIdentity registration, ToolHandlerRegistry owner)
+    {
+        lock (_admissionGate.SyncRoot)
+        {
+            if (_handlerBindings.TryGetValue(registration, out var existing)) return ReferenceEquals(existing, owner);
+            if (_handlerBindings.Count >= ToolExecutionLimits.MaxBindingIdentities) return false;
+            _handlerBindings.Add(registration, owner);
+            return true;
+        }
+    }
+
+    internal bool CanReserveHandlerBindings(IEnumerable<ToolRegistrationIdentity> registrations, ToolHandlerRegistry owner)
+    {
+        lock (_admissionGate.SyncRoot)
+        {
+            var additions = registrations.Where(identity => !_handlerBindings.ContainsKey(identity)).Distinct().Count();
+            if (_handlerBindings.Count + additions > ToolExecutionLimits.MaxBindingIdentities) return false;
+            return registrations.All(identity => !_handlerBindings.TryGetValue(identity, out var existing) || ReferenceEquals(existing, owner));
+        }
     }
 
     internal bool TryAdmit(
