@@ -9,26 +9,33 @@ public sealed class ToolHandlerRegistry
 {
     private readonly object _gate = new();
     private readonly Dictionary<ToolRegistrationIdentity, IToolHandler> _handlers = new();
+    private ToolAdmissionGate? _admissionGate;
 
     public ToolHandlerBindingSnapshot Bind(ToolRegistry registry, ToolRegistrationIdentity registration, IToolHandler handler)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(handler);
-        ValidateRegistration(registry, registration);
-        lock (_gate)
+        lock (_admissionGate?.SyncRoot ?? _gate)
         {
-            if (_handlers.ContainsKey(registration))
-                throw new InvalidOperationException("A handler is already bound to this registration identity.");
-            _handlers.Add(registration, handler);
-            return new ToolHandlerBindingSnapshot { Registration = registration };
+            ValidateRegistration(registry, registration);
+            lock (_gate)
+            {
+                if (_handlers.ContainsKey(registration))
+                    throw new InvalidOperationException("A handler is already bound to this registration identity.");
+                _handlers.Add(registration, handler);
+                return new ToolHandlerBindingSnapshot { Registration = registration };
+            }
         }
     }
 
     public bool Remove(ToolRegistry registry, ToolRegistrationIdentity registration)
     {
         ArgumentNullException.ThrowIfNull(registry);
-        ValidateRegistrationIdentity(registry, registration);
-        lock (_gate) return _handlers.Remove(registration);
+        lock (_admissionGate?.SyncRoot ?? _gate)
+        {
+            ValidateRegistrationIdentity(registry, registration);
+            lock (_gate) return _handlers.Remove(registration);
+        }
     }
 
     public bool IsBound(ToolRegistry registry, ToolRegistrationIdentity registration)
@@ -43,6 +50,17 @@ public sealed class ToolHandlerRegistry
         handler = null;
         if (invocation.Registration.RegistryId != registry.RegistryId || !registry.IsCurrent(invocation)) return false;
         lock (_gate) return _handlers.TryGetValue(invocation.Registration, out handler);
+    }
+
+    internal void AttachAdmissionGate(ToolAdmissionGate gate)
+    {
+        ArgumentNullException.ThrowIfNull(gate);
+        lock (_gate)
+        {
+            if (_admissionGate is not null && !ReferenceEquals(_admissionGate, gate))
+                throw new InvalidOperationException("A handler registry cannot belong to multiple execution admission authorities.");
+            _admissionGate = gate;
+        }
     }
 
     private static void ValidateRegistration(ToolRegistry registry, ToolRegistrationIdentity registration)

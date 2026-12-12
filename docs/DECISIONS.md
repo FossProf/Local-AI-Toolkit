@@ -275,3 +275,10 @@
 - **Decision:** Separate trusted host authorization from request correlation and make replay state a host-owned `ToolExecutionAuthority` shared by composed coordinators.
 - **Rationale:** A caller-supplied policy/scope snapshot cannot prove current authorization, and coordinator-local replay state permits bypass through a second coordinator. Shared immutable authority snapshots and bounded identity reservations close both gaps without introducing persistence or a second execution infrastructure.
 - **Impact:** Policy/scope replacement rejects stale requests; invocation IDs and execution IDs are single-use across the authority. Approval is consumed before invocation, handler code executes outside locks, and admitted operations are not retroactively revoked by later policy changes. Timeout/cancellation evidence and bounded sanitized diagnostics remain explicit.
+
+# S16.2 decisions
+
+- **Status:** Implemented (pending external review)
+- **Decision:** Remove authority-optional execution and attach one shared admission gate to all mutable state participating in admission.
+- **Rationale:** Compatibility execution from caller-supplied authorization is an unacceptable trust-boundary bypass. Independent locks allow policy, registration, binding, approval, and replay checks to observe different points in time. A host-owned gate gives the transaction one explicit linearization point without running handler code under the lock.
+- **Impact:** Replay capacity is checked before approval consumption; identities are reserved only on successful admission and never released. Handler replacement cannot inherit authorization, stale cleanup remains possible, and every coordinator must be composed with a trusted authority.

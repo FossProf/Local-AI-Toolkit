@@ -1,5 +1,10 @@
 # Changelog - LocalAI Toolkit
 
+### Fixed (S16.2 - Execution trust boundary enforcement; pending external review)
+- Removed authority-free and caller-authorized execution compatibility paths.
+- Consolidated authorization, registration, handler binding, approval, replay, and mutation coordination behind one shared admission gate and explicit `TryAdmit` linearization point.
+- Committed replay identities only after successful admission, preserved stale-binding cleanup without rebinding, and retained host-owned handler execution outside admission locks.
+
 ### Fixed (S16.1 - Execution admission and lifecycle integrity; pending external review)
 - Added host-owned current authorization snapshots and shared execution authority replay protection across coordinators.
 - Rejected stale policy/scope callers, reused invocation or execution identities, stale handler bindings, and replay-capacity overflow without eviction or reset.

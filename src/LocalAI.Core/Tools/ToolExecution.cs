@@ -49,7 +49,7 @@ public enum ToolExecutionAdmissionReason
 
 public sealed class ToolExecutionAuthority
 {
-    private readonly object _gate = new();
+    private readonly ToolAdmissionGate _admissionGate = new();
     private readonly HashSet<Guid> _invocations = new();
     private readonly HashSet<Guid> _executions = new();
     private readonly int _capacity;
@@ -63,10 +63,45 @@ public sealed class ToolExecutionAuthority
 
     public ToolAuthorizationAuthority Authorization { get; }
 
-    internal bool TryReserve(ToolExecutionRequest request, ToolRegistry registry, out ToolPermissionEvaluationContext currentContext, out ToolPermissionDecision fresh, out ToolExecutionAdmissionReason reason)
+    internal void Attach(ToolRegistry registry, ToolHandlerRegistry handlers, ToolApprovalCoordinator approvals)
     {
-        lock (_gate)
+        ArgumentNullException.ThrowIfNull(registry);
+        ArgumentNullException.ThrowIfNull(handlers);
+        ArgumentNullException.ThrowIfNull(approvals);
+        Authorization.AttachAdmissionGate(_admissionGate);
+        registry.AttachAdmissionGate(_admissionGate);
+        handlers.AttachAdmissionGate(_admissionGate);
+        approvals.AttachAdmissionGate(_admissionGate);
+    }
+
+    internal bool TryAdmit(
+        ToolExecutionRequest request,
+        ToolRegistry registry,
+        ToolHandlerRegistry handlers,
+        ToolApprovalCoordinator approvals,
+        out IToolHandler? handler,
+        out ToolPermissionEvaluationContext currentContext,
+        out ToolPermissionDecision fresh,
+        out ToolExecutionAdmissionReason reason)
+    {
+        lock (_admissionGate.SyncRoot)
         {
+            handler = null;
+            if (request.Invocation.Registration.RegistryId != registry.RegistryId)
+            {
+                currentContext = new ToolPermissionEvaluationContext(request.Invocation, Authorization.Current.Scope, Authorization.Current.Policy);
+                fresh = new ToolPermissionEvaluator().Evaluate(registry, currentContext);
+                reason = ToolExecutionAdmissionReason.CrossRegistry;
+                return false;
+            }
+            if (!registry.IsCurrent(request.Invocation))
+            {
+                var currentAuthorization = Authorization.Current;
+                currentContext = new ToolPermissionEvaluationContext(request.Invocation, currentAuthorization.Scope, currentAuthorization.Policy);
+                fresh = new ToolPermissionEvaluator().Evaluate(registry, currentContext);
+                reason = ToolExecutionAdmissionReason.StaleInvocation;
+                return false;
+            }
             var current = Authorization.Current;
             currentContext = new ToolPermissionEvaluationContext(request.Invocation, current.Scope, current.Policy);
             fresh = new ToolPermissionEvaluator().Evaluate(registry, currentContext);
@@ -91,15 +126,11 @@ public sealed class ToolExecutionAuthority
                 reason = ToolExecutionAdmissionReason.ApprovalRequired;
                 return false;
             }
-            reason = ToolExecutionAdmissionReason.None;
-            return true;
-        }
-    }
-
-    internal bool TryReserveReplay(ToolExecutionRequest request, out ToolExecutionAdmissionReason reason)
-    {
-        lock (_gate)
-        {
+            if (!handlers.TryGetCurrent(registry, request.Invocation, out handler))
+            {
+                reason = ToolExecutionAdmissionReason.HandlerMissing;
+                return false;
+            }
             if (_invocations.Contains(request.Invocation.Request.InvocationId) || _executions.Contains(request.Identity.ExecutionId))
             {
                 reason = ToolExecutionAdmissionReason.ReplayDetected;
@@ -110,12 +141,31 @@ public sealed class ToolExecutionAuthority
                 reason = ToolExecutionAdmissionReason.ReplayProtectionExhausted;
                 return false;
             }
+            if (fresh.Outcome == ToolPermissionDecisionOutcome.ApprovalRequired)
+            {
+                var consumed = approvals.TryConsume(request.ApprovalRequestId!.Value, registry, currentContext);
+                if (!consumed.IsConsumed)
+                {
+                    reason = MapConsumptionReason(consumed.Reason);
+                    handler = null;
+                    return false;
+                }
+            }
             _invocations.Add(request.Invocation.Request.InvocationId);
             _executions.Add(request.Identity.ExecutionId);
             reason = ToolExecutionAdmissionReason.None;
             return true;
         }
     }
+
+    private static ToolExecutionAdmissionReason MapConsumptionReason(ToolApprovalConsumptionReason reason) => reason switch
+    {
+        ToolApprovalConsumptionReason.ApprovalExpired => ToolExecutionAdmissionReason.ApprovalExpired,
+        ToolApprovalConsumptionReason.ApprovalRevoked => ToolExecutionAdmissionReason.ApprovalRevoked,
+        ToolApprovalConsumptionReason.ApprovalConsumed => ToolExecutionAdmissionReason.ApprovalConsumed,
+        ToolApprovalConsumptionReason.StaleRegistration => ToolExecutionAdmissionReason.StaleInvocation,
+        _ => ToolExecutionAdmissionReason.ApprovalUnavailable
+    };
 }
 
 public enum ToolExecutionErrorKind
@@ -243,21 +293,15 @@ public sealed class ToolExecutionCoordinator
     private readonly ToolHandlerRegistry _handlers;
     private readonly ToolApprovalCoordinator _approvals;
     private readonly ToolExecutionAuthority _authority;
-    private readonly bool _legacyAuthorization;
     private bool _active;
 
-    public ToolExecutionCoordinator(ToolRegistry registry, ToolHandlerRegistry handlers, ToolApprovalCoordinator approvals)
-        : this(registry, handlers, approvals, null)
-    {
-    }
-
-    public ToolExecutionCoordinator(ToolRegistry registry, ToolHandlerRegistry handlers, ToolApprovalCoordinator approvals, ToolExecutionAuthority? authority)
+    public ToolExecutionCoordinator(ToolRegistry registry, ToolHandlerRegistry handlers, ToolApprovalCoordinator approvals, ToolExecutionAuthority authority)
     {
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         _handlers = handlers ?? throw new ArgumentNullException(nameof(handlers));
         _approvals = approvals ?? throw new ArgumentNullException(nameof(approvals));
-        _legacyAuthorization = authority is null;
-        _authority = authority ?? new ToolExecutionAuthority(new ToolAuthorizationAuthority(new ToolPermissionPolicy(), new ToolScopeIdentity("legacy")));
+        _authority = authority ?? throw new ArgumentNullException(nameof(authority));
+        _authority.Attach(_registry, _handlers, _approvals);
     }
 
     public Task<ToolExecutionResult> ExecuteAsync(ToolExecutionRequest request, CancellationToken cancellationToken = default)
@@ -273,35 +317,10 @@ public sealed class ToolExecutionCoordinator
             return new ToolExecutionResult(request, ToolExecutionStatus.Cancelled, ToolExecutionAdmissionReason.CallerCancelled, false, null, new ToolOutputValidationResult(false, true, Array.Empty<string>()), new ToolExecutionError(ToolExecutionErrorKind.Cancellation, "Tool execution was cancelled before admission."), stopwatch.Elapsed);
 
         IToolHandler handler;
-        ToolPermissionEvaluationContext currentContext;
-        ToolPermissionDecision fresh;
         lock (_gate)
         {
             if (_active) return Rejected(request, ToolExecutionAdmissionReason.Busy, stopwatch.Elapsed);
-            if (request.Invocation.Registration.RegistryId != _registry.RegistryId) return Rejected(request, ToolExecutionAdmissionReason.CrossRegistry, stopwatch.Elapsed);
-            if (!_registry.IsCurrent(request.Invocation)) return Rejected(request, ToolExecutionAdmissionReason.StaleInvocation, stopwatch.Elapsed);
-            if (_legacyAuthorization)
-            {
-                currentContext = request.Context;
-                fresh = new ToolPermissionEvaluator().Evaluate(_registry, currentContext);
-                if (!request.Decision.Matches(request.Invocation, request.Context.Policy, request.Context.Scope)) return Rejected(request, ToolExecutionAdmissionReason.StaleDecision, stopwatch.Elapsed);
-            }
-            else if (!_authority.TryReserve(request, _registry, out currentContext!, out fresh!, out var admissionReason)) return Rejected(request, admissionReason, stopwatch.Elapsed);
-            if (fresh.Outcome == ToolPermissionDecisionOutcome.Denied)
-                return Rejected(request, fresh.Reason is ToolPermissionDecisionReason.ClassificationDenied or ToolPermissionDecisionReason.UnsupportedClassification ? ToolExecutionAdmissionReason.ClassificationDenied : ToolExecutionAdmissionReason.PermissionDenied, stopwatch.Elapsed);
-            if (fresh.Outcome == ToolPermissionDecisionOutcome.Allowed && request.ApprovalRequestId is not null)
-                return Rejected(request, ToolExecutionAdmissionReason.InvalidRequest, stopwatch.Elapsed);
-            if (fresh.Outcome == ToolPermissionDecisionOutcome.ApprovalRequired && request.ApprovalRequestId is null)
-                return Rejected(request, ToolExecutionAdmissionReason.ApprovalRequired, stopwatch.Elapsed);
-            if (!_handlers.TryGetCurrent(_registry, request.Invocation, out handler!))
-                return Rejected(request, ToolExecutionAdmissionReason.HandlerMissing, stopwatch.Elapsed);
-            if (!_authority.TryReserveReplay(request, out var replayReason)) return Rejected(request, replayReason, stopwatch.Elapsed);
-            if (fresh.Outcome == ToolPermissionDecisionOutcome.ApprovalRequired)
-            {
-                var consumed = _approvals.TryConsume(request.ApprovalRequestId!.Value, _registry, currentContext);
-                if (!consumed.IsConsumed)
-                    return Rejected(request, MapConsumptionReason(consumed.Reason), stopwatch.Elapsed);
-            }
+            if (!_authority.TryAdmit(request, _registry, _handlers, _approvals, out handler!, out _, out _, out var admissionReason)) return Rejected(request, admissionReason, stopwatch.Elapsed);
             _active = true;
         }
 
@@ -388,15 +407,6 @@ public sealed class ToolExecutionCoordinator
         var diagnostics = StructuredSchemaValidator.ValidateInstance(request.Invocation.Definition.OutputSchemaJson, result.OutputJson);
         return new ToolOutputValidationResult(true, diagnostics.Count == 0, Array.AsReadOnly(diagnostics.Take(ToolExecutionLimits.MaxDiagnosticCharacters).ToArray()));
     }
-
-    private static ToolExecutionAdmissionReason MapConsumptionReason(ToolApprovalConsumptionReason reason) => reason switch
-    {
-        ToolApprovalConsumptionReason.ApprovalExpired => ToolExecutionAdmissionReason.ApprovalExpired,
-        ToolApprovalConsumptionReason.ApprovalRevoked => ToolExecutionAdmissionReason.ApprovalRevoked,
-        ToolApprovalConsumptionReason.ApprovalConsumed => ToolExecutionAdmissionReason.ApprovalConsumed,
-        ToolApprovalConsumptionReason.StaleRegistration => ToolExecutionAdmissionReason.StaleInvocation,
-        _ => ToolExecutionAdmissionReason.ApprovalUnavailable
-    };
 
     private static ToolExecutionResult Rejected(ToolExecutionRequest request, ToolExecutionAdmissionReason reason, TimeSpan elapsed) =>
         new(request, ToolExecutionStatus.Rejected, reason, false, null, new ToolOutputValidationResult(false, true, Array.Empty<string>()), null, elapsed);

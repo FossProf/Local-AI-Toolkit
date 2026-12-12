@@ -16,6 +16,7 @@ public sealed class ToolAuthorizationAuthority
     private ToolPermissionPolicy _policy;
     private ToolScopeIdentity _scope;
     private Guid _snapshotId;
+    private ToolAdmissionGate? _admissionGate;
 
     public ToolAuthorizationAuthority(ToolPermissionPolicy policy, ToolScopeIdentity scope)
     {
@@ -39,6 +40,7 @@ public sealed class ToolAuthorizationAuthority
     {
         ArgumentNullException.ThrowIfNull(policy);
         if (scope == default) throw new ArgumentException("A valid scope identity is required.", nameof(scope));
+        lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
             _policy = policy;
@@ -63,6 +65,17 @@ public sealed class ToolAuthorizationAuthority
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         lock (_gate) return snapshot.AuthorityId == _authorityId && snapshot.SnapshotId == _snapshotId;
+    }
+
+    internal void AttachAdmissionGate(ToolAdmissionGate gate)
+    {
+        ArgumentNullException.ThrowIfNull(gate);
+        lock (_gate)
+        {
+            if (_admissionGate is not null && !ReferenceEquals(_admissionGate, gate))
+                throw new InvalidOperationException("An authorization authority cannot belong to multiple execution admission authorities.");
+            _admissionGate = gate;
+        }
     }
 
     private ToolAuthorizationSnapshot SnapshotLocked() => new()

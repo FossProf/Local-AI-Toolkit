@@ -253,6 +253,12 @@ Admission is linearized before handler invocation. Registration and handler bind
 
 Timeout observation uses an atomic flag and has precedence over a cancellation observed after the deadline. Final status and typed error are published together; a returned handler result is retained as evidence even when final status is cancelled, timed out, or fails output validation. Public diagnostics are bounded/sanitized and do not expose raw handler exceptions or mismatched payloads. Hosts own handler lifetime and must provide cancellation-aware handlers.
 
+## S16.2 trust-boundary enforcement
+
+The S16.2 admission transaction is guarded by one `ToolAdmissionGate` owned by `ToolExecutionAuthority` and attached to the current `ToolAuthorizationAuthority`, `ToolRegistry`, `ToolHandlerRegistry`, and `ToolApprovalCoordinator`. Its lock order is coordinator operation gate, then shared admission gate, then component state locks. Registry/handler/authorization/approval mutations use the shared gate, so they cannot interleave with the committed admission decision. The authority's `TryAdmit` method is the linearization point; replay identities are inserted only after capacity, current authorization, handler binding, and approval consumption succeed.
+
+The coordinator has no compatibility path without an authority. A handler binding is immutable for one registration identity; stale removal is allowed, but replacement requires the registry to issue a new identity. Replay reservations survive all terminal outcomes and are shared by every coordinator attached to the authority. Handler execution and callbacks occur after all admission locks are released.
+
 ## S12 independent host composition
 
 `LocalAI.SampleHost` is an application-bound demonstration that consumes only public contracts from Core, Storage, Ollama, and Chat.Wpf. It owns exactly one provider, store, operation coordinator, embedded chat view model, and headless service. Chat and structured review share the provider and coordinator; the host closes admission and drains operations before disposing those resources.

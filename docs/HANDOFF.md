@@ -13,12 +13,12 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S16.1 - Execution admission and lifecycle integrity.**
+- **S16.2 - Execution trust boundary enforcement.**
 - **Status:** Implemented; **pending external review** (no self-approval).
-- Scope: authoritative host authorization, shared replay boundaries, admission linearization, handler identity, deadline/cancellation evidence, and approval hardening layered on S16. No model-directed calling, execution UI, provider/storage integration, filesystem/process capability, or S17 work.
+- Scope: mandatory trusted authority, atomic admission, immutable handler identity, replay commit, finalization evidence, sanitized diagnostics, and approval hardening layered on S16. No model-directed calling, execution UI, provider/storage integration, filesystem/process capability, or S17 work.
 
 ## Immediate objectives
-1. External review of S16.1; do not start S17.
+1. External review of S16.2; do not start S17.
 2. Keep `LocalAI.Core` provider/UI/storage-independent; Storage may reference Core only.
 3. Preserve non-streaming `IChatProvider`/benchmark behavior and prior live baseline evidence.
 
@@ -88,6 +88,11 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - `ToolExecutionAuthority` is the replay boundary shared by coordinators. Invocation IDs are unique across registrations, execution IDs are unique independently, replay state is bounded, and capacity fails closed without eviction or reset.
 - Admission validates authorization, registration, handler binding, approval, and replay in a defined sequence; handler code runs outside locks. Approval is consumed before handler invocation and is never restored. Handler ownership lasts through cancellation/deadline and actual completion/fault.
 - Timeout observation is atomic; final status and typed error agree. Handler results remain available as evidence even when cancellation, timeout, or output validation changes the final execution outcome. Public diagnostics are bounded and sanitized.
+
+## S16.2 trust-boundary semantics
+- Every `ToolExecutionCoordinator` requires a non-null `ToolExecutionAuthority`; no caller-supplied policy/scope can authorize execution. The authority attaches one shared admission gate to the authorization, registry, handler, and approval state used by its coordinators.
+- `TryAdmit` is the admission linearization point: it checks current authorization, registration, immutable handler binding, permission, replay capacity/identity, and approval consumption under the shared gate, then commits replay identities only after all checks succeed. Handler code runs after the gate is released.
+- Failed pre-admission requests do not consume replay capacity. Successful admission never releases replay protection or restores approval, including cancellation, timeout, handler failure, or validation failure. Stale bindings can be removed, but rebinding requires a new registration identity.
 
 ## Outstanding findings / tech debt
 - S12.2 separates inference, schema validation, deserialization, and application publication. A completed inference without a current valid proposal is displayed as such; cancellation, source edits, stale execution identity, failed validation, and failed deserialization clear publication. Identity documents are validated and before-send rejects mismatched project/conversation mappings.

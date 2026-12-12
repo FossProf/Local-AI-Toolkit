@@ -16,6 +16,10 @@ Focused `ToolExecutionTests` cover current policy replacement, shared-authority 
 
 `ToolAuthorizationAuthority` snapshots are trusted host state and are replaced atomically. `ToolExecutionAuthority` is the lifetime boundary for replay reservations; sharing it across coordinators is required when they compose one host. Approval resolution remains historical, while consumption is single-use and uses one captured final-deadline timestamp.
 
+## S16.2 trust-boundary coverage
+
+The focused execution suite now requires a non-null authority and covers failed-admission replay preservation, replay-capacity fail-closed behavior, actual expired-approval rejection, shared coordinator replay, stale registration replacement, trusted policy replacement, and synthetic approved state modification. No authority-free coordinator path remains.
+
 ## Commands
 
 ```powershell

@@ -10,6 +10,7 @@ public sealed class ToolRegistry
     private readonly object _gate = new();
     private readonly Guid _registryId = Guid.NewGuid();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+    private ToolAdmissionGate? _admissionGate;
 
     public Guid RegistryId => _registryId;
 
@@ -18,6 +19,7 @@ public sealed class ToolRegistry
         ArgumentNullException.ThrowIfNull(definition);
         ValidateDefinition(definition);
         var snapshot = definition with { };
+        lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
             if (_entries.ContainsKey(snapshot.ToolId))
@@ -34,6 +36,7 @@ public sealed class ToolRegistry
     public bool Remove(string toolId)
     {
         ToolIdentifier.Validate(toolId, nameof(toolId));
+        lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
             return _entries.Remove(toolId);
@@ -87,6 +90,17 @@ public sealed class ToolRegistry
             return registration.RegistryId == _registryId
                 && _entries.TryGetValue(registration.ToolId, out var entry)
                 && entry.Identity == registration;
+        }
+    }
+
+    internal void AttachAdmissionGate(ToolAdmissionGate gate)
+    {
+        ArgumentNullException.ThrowIfNull(gate);
+        lock (_gate)
+        {
+            if (_admissionGate is not null && !ReferenceEquals(_admissionGate, gate))
+                throw new InvalidOperationException("A tool registry cannot belong to multiple execution admission authorities.");
+            _admissionGate = gate;
         }
     }
 

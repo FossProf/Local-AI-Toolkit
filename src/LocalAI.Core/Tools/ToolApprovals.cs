@@ -195,10 +195,23 @@ public sealed class ToolApprovalCoordinator
     private readonly object _gate = new();
     private readonly TimeProvider _timeProvider;
     private readonly Dictionary<Guid, Entry> _entries = new();
+    private ToolAdmissionGate? _admissionGate;
 
     public ToolApprovalCoordinator(TimeProvider? timeProvider = null)
     {
         _timeProvider = timeProvider ?? TimeProvider.System;
+    }
+
+    internal void AttachAdmissionGate(ToolAdmissionGate gate)
+    {
+        ArgumentNullException.ThrowIfNull(gate);
+        lock (_admissionGate?.SyncRoot ?? _gate)
+        lock (_gate)
+        {
+            if (_admissionGate is not null && !ReferenceEquals(_admissionGate, gate))
+                throw new InvalidOperationException("An approval coordinator cannot belong to multiple execution admission authorities.");
+            _admissionGate = gate;
+        }
     }
 
     public ToolApprovalRequestSnapshot CreatePending(
@@ -221,6 +234,7 @@ public sealed class ToolApprovalCoordinator
         if (!fresh.Matches(context.Invocation, context.Policy, context.Scope) || fresh.Outcome != ToolPermissionDecisionOutcome.ApprovalRequired)
             throw new InvalidOperationException("Permission changed before approval admission.");
 
+        lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
             var now = _timeProvider.GetUtcNow();
@@ -250,6 +264,7 @@ public sealed class ToolApprovalCoordinator
 
     public ToolApprovalRequestSnapshot? Get(Guid requestId)
     {
+        lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
             var now = _timeProvider.GetUtcNow();
@@ -261,6 +276,7 @@ public sealed class ToolApprovalCoordinator
 
     public IReadOnlyList<ToolApprovalRequestSnapshot> ListPending()
     {
+        lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
             var now = _timeProvider.GetUtcNow();
@@ -273,6 +289,7 @@ public sealed class ToolApprovalCoordinator
     public int RemoveTerminalRequests(int maximumToRemove = int.MaxValue)
     {
         if (maximumToRemove < 0) throw new ArgumentOutOfRangeException(nameof(maximumToRemove));
+        lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
             var now = _timeProvider.GetUtcNow();
@@ -284,6 +301,7 @@ public sealed class ToolApprovalCoordinator
 
     public ToolApprovalRequestSnapshot Revoke(Guid requestId)
     {
+        lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
             var entry = GetEntryLocked(requestId);
@@ -300,6 +318,7 @@ public sealed class ToolApprovalCoordinator
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(context);
+        lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
             var entry = GetPendingLocked(requestId);
@@ -328,6 +347,7 @@ public sealed class ToolApprovalCoordinator
     public ToolApprovalRequestSnapshot Cancel(Guid requestId) => Resolve(requestId, ToolApprovalStatus.Cancelled, ToolApprovalResolutionReason.CancelledByHost);
     public ToolApprovalRequestSnapshot Expire(Guid requestId)
     {
+        lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
             if (!_entries.TryGetValue(requestId, out var entry)) throw new KeyNotFoundException("Approval request was not found.");
@@ -344,6 +364,7 @@ public sealed class ToolApprovalCoordinator
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(context);
+        lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
             var now = _timeProvider.GetUtcNow();
@@ -378,6 +399,7 @@ public sealed class ToolApprovalCoordinator
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(context);
+        lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
             var now = _timeProvider.GetUtcNow();
@@ -414,6 +436,7 @@ public sealed class ToolApprovalCoordinator
 
     private ToolApprovalRequestSnapshot Resolve(Guid requestId, ToolApprovalStatus status, ToolApprovalResolutionReason reason)
     {
+        lock (_admissionGate?.SyncRoot ?? _gate)
         lock (_gate)
         {
             return ResolveLocked(GetPendingLocked(requestId), status, reason);

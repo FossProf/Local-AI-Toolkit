@@ -1,7 +1,7 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S16.1 - Execution admission and lifecycle integrity
+- **Slice:** S16.2 - Execution trust boundary enforcement
 - **Status:** Implemented (pending external review; no self-approval)
 
 ## S0/S0.1/S1/S2 status
@@ -24,6 +24,7 @@
 - `ToolExecutionCoordinator` performs nonqueued, single-operation admission and rechecks registry, handler, permission, trusted scope, classification, invocation fingerprint, and approval state. Modification approvals are consumed atomically before invocation; replay protection is bounded and fail-closed.
 - Handler cancellation, deadlines, exceptions, malformed results, and output-schema validation are distinct typed outcomes. Ownership remains until handler completion, including noncooperative cancellation. No provider, UI, storage, filesystem, process, model-directed invocation, or approval UI integration was added.
 - `ToolAuthorizationAuthority` now owns current policy/scope snapshots and `ToolExecutionAuthority` shares bounded invocation/execution replay state across coordinators. Stale caller authorization, duplicate identities, handler replacement, and capacity exhaustion fail closed. S16.1 remains pending external review.
+- S16.2 removes authority-optional execution. One shared admission gate coordinates current authorization, registry/handler state, approval consumption, replay capacity, and ownership. Replay identities are committed only after successful admission; handlers cannot be rebound to an old registration identity. S16.2 remains pending external review.
 - `ToolRegistry` is host-owned and instance-scoped. It validates stable ordinal tool identifiers and the existing restricted JSON Schema subset, rejects duplicates, returns immutable metadata snapshots, validates bounded invocation arguments, and provides thread-safe registration, lookup, enumeration, and removal. Validated invocations carry registry and registration identities; removal/re-registration invalidates prior snapshots. It exposes no delegates, credentials, or host services.
 - S13.1 enforces construction boundaries for validated invocations, bounded metadata/arguments/results, absolute identifier matching, defensive diagnostics snapshots, and typed result status/error/correlation invariants.
 - `ToolPermissionPolicy`, `ToolPermissionEvaluationContext`, `ToolPermissionEvaluator`, immutable scope/grant/denial contracts, and typed permission decisions implement deny-by-default host authorization. Decisions require a current registry-bound invocation and exact trusted scope grant; modification is approval-required, destructive/system classifications are denied, and explicit denials take precedence. S14/S14.1 are externally accepted.

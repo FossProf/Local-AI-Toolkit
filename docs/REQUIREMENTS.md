@@ -78,3 +78,9 @@ The SampleHost demonstration consumes public Core, Storage, provider, and reusab
 - Replay protection is shared across coordinators using one execution authority, reserves invocation and execution identities independently, is bounded without unsafe eviction, and fails closed at capacity.
 - Admission is linearized before handler invocation. Approval consumption, handler binding, registration identity, permission, scope, and replay state are coordinated without executing handler code under locks.
 - Cancellation/deadline outcomes have deterministic precedence and matching typed errors. Handler completion evidence is retained separately from final outcome, and sanitized diagnostics have bounded count, item length, and aggregate size.
+
+# S16.2 requirements closure
+
+- `ToolExecutionCoordinator` requires a non-null trusted `ToolExecutionAuthority`; there is no caller-authorized compatibility path.
+- Authorization, registration, immutable handler binding, replay capacity/identity, approval consumption, and operation ownership are checked and committed under one shared admission gate. Replay reservations occur only after successful admission and are never rolled back.
+- Handler rebinding is forbidden for a registration identity; stale bindings may be removed, and replacement requires a new registration identity. Handler code executes only after admission locks are released.

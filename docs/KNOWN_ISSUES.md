@@ -17,6 +17,10 @@
 - A noncooperative handler can retain coordinator admission until it actually returns. Core does not abort arbitrary handler code or dispose host-owned handlers; cancellation-aware handlers remain a host responsibility.
 - Deadline verification uses the runtime timer for production execution. Deterministic tests use controlled cancellation-aware synthetic handlers; no live provider or desktop verification is part of S16.1.
 
+## S16.2 admission boundary
+- A single `ToolExecutionAuthority` must be shared by all coordinators representing one host. Creating separate authorities intentionally creates separate replay lifetimes; host composition is responsible for selecting the boundary.
+- The shared admission gate serializes participating in-process registry, handler, authorization, and approval mutations. It is not a process-wide or distributed lock, and no persistent audit/replay store is provided.
+
 ## KI-001 - .NET 10 SDK not installed system-wide (environment)
 - **Observed:** 2026-12-07
 - **Severity:** Medium (environment)
