@@ -400,13 +400,14 @@ public sealed class ToolApprovalCoordinator
             var fresh = new ToolPermissionEvaluator().Evaluate(registry, context);
             if (!fresh.Matches(context.Invocation, context.Policy, context.Scope) || fresh.Outcome != ToolPermissionDecisionOutcome.ApprovalRequired)
                 return ConsumeFailure(ToolApprovalConsumptionReason.PermissionChanged, entry);
-            if (_timeProvider.GetUtcNow() >= entry.ExpiresAt)
+            var consumedAt = _timeProvider.GetUtcNow();
+            if (consumedAt >= entry.ExpiresAt)
             {
                 entry.ExpirationObserved = true;
                 return ConsumeFailure(ToolApprovalConsumptionReason.ApprovalExpired, entry);
             }
             entry.IsConsumed = true;
-            entry.ConsumedAt = _timeProvider.GetUtcNow();
+            entry.ConsumedAt = consumedAt;
             return new ToolApprovalConsumptionResult(true, ToolApprovalConsumptionReason.Consumed, Snapshot(entry));
         }
     }

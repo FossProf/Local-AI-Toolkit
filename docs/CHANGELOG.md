@@ -1,5 +1,10 @@
 # Changelog - LocalAI Toolkit
 
+### Fixed (S16.1 - Execution admission and lifecycle integrity; pending external review)
+- Added host-owned current authorization snapshots and shared execution authority replay protection across coordinators.
+- Rejected stale policy/scope callers, reused invocation or execution identities, stale handler bindings, and replay-capacity overflow without eviction or reset.
+- Tightened admission ordering, atomic timeout observation, status/error consistency, approval timestamp capture, handler lifecycle ownership, and bounded sanitized diagnostics.
+
 ### Added (S16 - Controlled tool execution; pending external review)
 - Added host-owned handler bindings and a provider-neutral execution coordinator with exact registry/registration identity checks, nonqueued single-operation admission, cancellation/deadline handling, and bounded replay protection.
 - Added atomic single-use consumption of current approved modification requests; destructive and system-execution classifications remain fail-closed.

@@ -10,6 +10,12 @@
 
 Execution retains ownership until the handler returns, even after caller cancellation. A cancelled or timed-out operation cannot publish a successful result, and a later operation is admitted only after cleanup. Output-schema validation is reported separately from handler invocation status.
 
+## S16.1 admission and lifecycle coverage
+
+Focused `ToolExecutionTests` cover current policy replacement, shared-authority invocation/execution replay, registration replacement with stale binding cleanup, analysis/proposal execution, deadline status/error consistency, and the prior S16 cancellation, approval, handler-failure, schema, and busy-admission paths. Synthetic handlers are in-memory; no filesystem, process, network, or provider integration is used.
+
+`ToolAuthorizationAuthority` snapshots are trusted host state and are replaced atomically. `ToolExecutionAuthority` is the lifetime boundary for replay reservations; sharing it across coordinators is required when they compose one host. Approval resolution remains historical, while consumption is single-use and uses one captured final-deadline timestamp.
+
 ## Commands
 
 ```powershell

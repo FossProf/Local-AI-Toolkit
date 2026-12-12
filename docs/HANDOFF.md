@@ -13,12 +13,12 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S16 - Controlled tool execution.**
+- **S16.1 - Execution admission and lifecycle integrity.**
 - **Status:** Implemented; **pending external review** (no self-approval).
-- Scope: provider-neutral host-controlled handler execution layered on the accepted S13-S15 contracts. No model-directed calling, execution UI, provider/storage integration, filesystem/process capability, or S17 work.
+- Scope: authoritative host authorization, shared replay boundaries, admission linearization, handler identity, deadline/cancellation evidence, and approval hardening layered on S16. No model-directed calling, execution UI, provider/storage integration, filesystem/process capability, or S17 work.
 
 ## Immediate objectives
-1. External review of S16; do not start S17.
+1. External review of S16.1; do not start S17.
 2. Keep `LocalAI.Core` provider/UI/storage-independent; Storage may reference Core only.
 3. Preserve non-streaming `IChatProvider`/benchmark behavior and prior live baseline evidence.
 
@@ -82,6 +82,12 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - `ToolExecutionCoordinator` admits one nonqueued operation, rechecks current registration, handler binding, permission, trusted scope, classification, and exact validated invocation fingerprint, then invokes outside its lock. Read/analysis/proposal require `Allowed`; modification requires current `ApprovalRequired` plus a single-use approval; destructive/system execution is denied.
 - Approval consumption is atomic before handler invocation. Replay keys are bounded and fail closed; consumed approvals are never restored. Cancellation, deadlines, handler failure, malformed result, and output-schema failure remain distinct from admission rejection and successful handler execution. Ownership remains until actual handler completion.
 - Core does not dispose handlers; the host owns handler and coordinator lifetime. Execution is in-memory and nonpersistent. Declared output schemas reuse the existing restricted structured-schema validator.
+
+## S16.1 admission and lifecycle semantics
+- `ToolAuthorizationAuthority` owns the current immutable policy/scope snapshot. Execution ignores caller context as authorization proof and rejects obsolete policy/scope snapshots before admission.
+- `ToolExecutionAuthority` is the replay boundary shared by coordinators. Invocation IDs are unique across registrations, execution IDs are unique independently, replay state is bounded, and capacity fails closed without eviction or reset.
+- Admission validates authorization, registration, handler binding, approval, and replay in a defined sequence; handler code runs outside locks. Approval is consumed before handler invocation and is never restored. Handler ownership lasts through cancellation/deadline and actual completion/fault.
+- Timeout observation is atomic; final status and typed error agree. Handler results remain available as evidence even when cancellation, timeout, or output validation changes the final execution outcome. Public diagnostics are bounded and sanitized.
 
 ## Outstanding findings / tech debt
 - S12.2 separates inference, schema validation, deserialization, and application publication. A completed inference without a current valid proposal is displayed as such; cancellation, source edits, stale execution identity, failed validation, and failed deserialization clear publication. Identity documents are validated and before-send rejects mismatched project/conversation mappings.

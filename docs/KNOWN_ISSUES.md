@@ -12,6 +12,11 @@
 - `ToolExecutionCoordinator` uses a bounded in-memory replay set and one active operation per coordinator. A noncooperative handler can retain that coordinator's admission until it returns; hosts must provide cancellation-aware handlers and own handler resources.
 - Output-schema validation occurs after handler output is received and does not establish factual or semantic correctness. Structured validator limitations documented for S11 remain applicable.
 
+## S16.1 lifecycle boundaries
+- Authorization and replay state are process-local host state. Hosts must share one `ToolExecutionAuthority` across coordinators that represent one execution environment; separate authorities intentionally define separate replay lifetimes.
+- A noncooperative handler can retain coordinator admission until it actually returns. Core does not abort arbitrary handler code or dispose host-owned handlers; cancellation-aware handlers remain a host responsibility.
+- Deadline verification uses the runtime timer for production execution. Deterministic tests use controlled cancellation-aware synthetic handlers; no live provider or desktop verification is part of S16.1.
+
 ## KI-001 - .NET 10 SDK not installed system-wide (environment)
 - **Observed:** 2026-12-07
 - **Severity:** Medium (environment)

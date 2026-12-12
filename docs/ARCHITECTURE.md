@@ -245,6 +245,14 @@ Modification execution consumes a current, approved `ToolApprovalRequestSnapshot
 
 Execution results distinguish admission rejection, handler invocation, handler-reported failure/cancellation, timeout, cancellation, malformed handler results, and output-schema validation failure. Output validation reuses the restricted structured-schema validator; successful handler execution does not imply valid output. Providers, UI, storage, model discovery, and tool execution authorization remain outside Core's provider-neutral contracts.
 
+## S16.1 authoritative admission
+
+`ToolAuthorizationAuthority` is the trusted host owner of the current immutable permission-policy and scope snapshot. A `ToolExecutionRequest` carries caller context for correlation, but `ToolExecutionCoordinator` obtains current authorization from the authority and rejects stale policy/scope snapshots. `ToolExecutionAuthority` supplies the shared replay boundary when multiple coordinators belong to one host: invocation GUIDs are unique across registrations, execution identities are independently unique, capacity is bounded, and no replay entry is evicted or reset.
+
+Admission is linearized before handler invocation. Registration and handler binding are checked, current authorization is reevaluated, approval is consumed once for modification, and replay is reserved before `_active` is published. Handler code is never run under admission or approval locks. The coordinator's lock order is coordinator admission, then authority replay state, then approval state; no callback is invoked under these locks. Once admitted, later policy replacement cannot revoke the already-admitted operation.
+
+Timeout observation uses an atomic flag and has precedence over a cancellation observed after the deadline. Final status and typed error are published together; a returned handler result is retained as evidence even when final status is cancelled, timed out, or fails output validation. Public diagnostics are bounded/sanitized and do not expose raw handler exceptions or mismatched payloads. Hosts own handler lifetime and must provide cancellation-aware handlers.
+
 ## S12 independent host composition
 
 `LocalAI.SampleHost` is an application-bound demonstration that consumes only public contracts from Core, Storage, Ollama, and Chat.Wpf. It owns exactly one provider, store, operation coordinator, embedded chat view model, and headless service. Chat and structured review share the provider and coordinator; the host closes admission and drains operations before disposing those resources.

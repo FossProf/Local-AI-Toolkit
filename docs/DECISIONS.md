@@ -268,3 +268,10 @@
 - **Decision:** Keep controlled execution in `LocalAI.Core.Tools` with a host-owned `ToolHandlerRegistry` and instance-scoped `ToolExecutionCoordinator`; do not create an agent project or provider-specific dispatcher.
 - **Rationale:** Execution must remain explicitly host-admitted while preserving the existing separation between schema validation, permission, human approval, and handler invocation. Exact registration identities and immutable validated invocations provide the boundary needed for stale/cross-host rejection.
 - **Impact:** Read-only/analysis/proposal execution requires a current `Allowed` decision; modification requires a current `ApprovalRequired` decision and atomic approval consumption; destructive/system execution is denied. Handlers are invoked outside locks, one operation is active per coordinator, and cancellation/deadline ownership lasts through actual handler completion. Output-schema validation remains distinct from handler success.
+
+# S16.1 decisions
+
+- **Status:** Implemented (pending external review)
+- **Decision:** Separate trusted host authorization from request correlation and make replay state a host-owned `ToolExecutionAuthority` shared by composed coordinators.
+- **Rationale:** A caller-supplied policy/scope snapshot cannot prove current authorization, and coordinator-local replay state permits bypass through a second coordinator. Shared immutable authority snapshots and bounded identity reservations close both gaps without introducing persistence or a second execution infrastructure.
+- **Impact:** Policy/scope replacement rejects stale requests; invocation IDs and execution IDs are single-use across the authority. Approval is consumed before invocation, handler code executes outside locks, and admitted operations are not retroactively revoked by later policy changes. Timeout/cancellation evidence and bounded sanitized diagnostics remain explicit.

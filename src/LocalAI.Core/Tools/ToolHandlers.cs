@@ -27,7 +27,7 @@ public sealed class ToolHandlerRegistry
     public bool Remove(ToolRegistry registry, ToolRegistrationIdentity registration)
     {
         ArgumentNullException.ThrowIfNull(registry);
-        ValidateRegistration(registry, registration);
+        ValidateRegistrationIdentity(registry, registration);
         lock (_gate) return _handlers.Remove(registration);
     }
 
@@ -47,9 +47,15 @@ public sealed class ToolHandlerRegistry
 
     private static void ValidateRegistration(ToolRegistry registry, ToolRegistrationIdentity registration)
     {
-        if (registration.RegistryId != registry.RegistryId || registration.RegistrationId == Guid.Empty)
-            throw new ArgumentException("The handler registration must belong to the supplied registry and be nonempty.", nameof(registration));
+        ValidateRegistrationIdentity(registry, registration);
         if (!registry.IsCurrent(registration))
             throw new InvalidOperationException("The handler registration is stale or not registered.");
+    }
+
+    private static void ValidateRegistrationIdentity(ToolRegistry registry, ToolRegistrationIdentity registration)
+    {
+        if (registration.RegistryId != registry.RegistryId || registration.RegistrationId == Guid.Empty)
+            throw new ArgumentException("The handler registration must belong to the supplied registry and be nonempty.", nameof(registration));
+        ToolIdentifier.Validate(registration.ToolId, nameof(registration));
     }
 }

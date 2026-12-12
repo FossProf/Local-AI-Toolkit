@@ -71,3 +71,10 @@ The SampleHost demonstration consumes public Core, Storage, provider, and reusab
 - Execution admission rechecks registration, handler binding, permission, trusted scope, classification, and exact invocation fingerprint. Permission and approval are not model capabilities.
 - Approval consumption is atomic, single-use, bounded by replay protection, and performed before handler invocation. Active execution ownership remains through handler cleanup; borrowed providers and host resources are not disposed by Core.
 - Execution outcomes distinguish rejection, cancellation, timeout, handler failure, malformed result, successful invocation, and output-schema violation. Structured output validation is separate from inference/handler completion and uses the existing restricted schema validator.
+
+# S16.1 requirements closure
+
+- Current policy and trusted scope are supplied by a host-owned authorization authority; request context is correlation data only. Replacing either snapshot invalidates stale requests.
+- Replay protection is shared across coordinators using one execution authority, reserves invocation and execution identities independently, is bounded without unsafe eviction, and fails closed at capacity.
+- Admission is linearized before handler invocation. Approval consumption, handler binding, registration identity, permission, scope, and replay state are coordinated without executing handler code under locks.
+- Cancellation/deadline outcomes have deterministic precedence and matching typed errors. Handler completion evidence is retained separately from final outcome, and sanitized diagnostics have bounded count, item length, and aggregate size.

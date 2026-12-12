@@ -8,6 +8,8 @@ public static class ToolExecutionLimits
     public const int MaxReplayEntries = 4096;
     public const int MaxErrorMessageCharacters = 4096;
     public const int MaxDiagnosticCharacters = 4096;
+    public const int MaxDiagnosticCount = 64;
+    public const int MaxAggregateDiagnosticCharacters = 32768;
     public static readonly TimeSpan DefaultDeadline = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan MaximumDeadline = TimeSpan.FromMinutes(10);
 }
@@ -43,6 +45,77 @@ public enum ToolExecutionAdmissionReason
     ReplayProtectionExhausted,
     CallerCancelled,
     ClassificationDenied
+}
+
+public sealed class ToolExecutionAuthority
+{
+    private readonly object _gate = new();
+    private readonly HashSet<Guid> _invocations = new();
+    private readonly HashSet<Guid> _executions = new();
+    private readonly int _capacity;
+
+    public ToolExecutionAuthority(ToolAuthorizationAuthority authorization, int replayCapacity = ToolExecutionLimits.MaxReplayEntries)
+    {
+        Authorization = authorization ?? throw new ArgumentNullException(nameof(authorization));
+        if (replayCapacity <= 0 || replayCapacity > ToolExecutionLimits.MaxReplayEntries) throw new ArgumentOutOfRangeException(nameof(replayCapacity));
+        _capacity = replayCapacity;
+    }
+
+    public ToolAuthorizationAuthority Authorization { get; }
+
+    internal bool TryReserve(ToolExecutionRequest request, ToolRegistry registry, out ToolPermissionEvaluationContext currentContext, out ToolPermissionDecision fresh, out ToolExecutionAdmissionReason reason)
+    {
+        lock (_gate)
+        {
+            var current = Authorization.Current;
+            currentContext = new ToolPermissionEvaluationContext(request.Invocation, current.Scope, current.Policy);
+            fresh = new ToolPermissionEvaluator().Evaluate(registry, currentContext);
+            if (request.Context.Scope != current.Scope || request.Context.Policy.PolicyId != current.Policy.PolicyId || !request.Decision.Matches(request.Invocation, request.Context.Policy, request.Context.Scope))
+            {
+                reason = ToolExecutionAdmissionReason.StaleDecision;
+                return false;
+            }
+            if (fresh.Outcome == ToolPermissionDecisionOutcome.Denied)
+            {
+                reason = fresh.Reason is ToolPermissionDecisionReason.ClassificationDenied or ToolPermissionDecisionReason.UnsupportedClassification
+                    ? ToolExecutionAdmissionReason.ClassificationDenied : ToolExecutionAdmissionReason.PermissionDenied;
+                return false;
+            }
+            if (fresh.Outcome == ToolPermissionDecisionOutcome.Allowed && request.ApprovalRequestId is not null)
+            {
+                reason = ToolExecutionAdmissionReason.InvalidRequest;
+                return false;
+            }
+            if (fresh.Outcome == ToolPermissionDecisionOutcome.ApprovalRequired && request.ApprovalRequestId is null)
+            {
+                reason = ToolExecutionAdmissionReason.ApprovalRequired;
+                return false;
+            }
+            reason = ToolExecutionAdmissionReason.None;
+            return true;
+        }
+    }
+
+    internal bool TryReserveReplay(ToolExecutionRequest request, out ToolExecutionAdmissionReason reason)
+    {
+        lock (_gate)
+        {
+            if (_invocations.Contains(request.Invocation.Request.InvocationId) || _executions.Contains(request.Identity.ExecutionId))
+            {
+                reason = ToolExecutionAdmissionReason.ReplayDetected;
+                return false;
+            }
+            if (_invocations.Count >= _capacity || _executions.Count >= _capacity)
+            {
+                reason = ToolExecutionAdmissionReason.ReplayProtectionExhausted;
+                return false;
+            }
+            _invocations.Add(request.Invocation.Request.InvocationId);
+            _executions.Add(request.Identity.ExecutionId);
+            reason = ToolExecutionAdmissionReason.None;
+            return true;
+        }
+    }
 }
 
 public enum ToolExecutionErrorKind
@@ -104,8 +177,8 @@ public sealed class ToolExecutionError
     {
         if (!Enum.IsDefined(kind) || kind == ToolExecutionErrorKind.None) throw new ArgumentOutOfRangeException(nameof(kind));
         if (string.IsNullOrWhiteSpace(message) || message.Length > ToolExecutionLimits.MaxErrorMessageCharacters) throw new ArgumentException("A bounded error message is required.", nameof(message));
-        var values = (diagnostics ?? []).ToArray();
-        if (values.Any(item => string.IsNullOrWhiteSpace(item) || item.Length > ToolExecutionLimits.MaxDiagnosticCharacters)) throw new ArgumentException("Diagnostics must be bounded and nonempty.", nameof(diagnostics));
+        var values = (diagnostics ?? []).Take(ToolExecutionLimits.MaxDiagnosticCount).ToArray();
+        if (values.Any(item => string.IsNullOrWhiteSpace(item) || item.Length > ToolExecutionLimits.MaxDiagnosticCharacters) || values.Sum(item => item.Length) > ToolExecutionLimits.MaxAggregateDiagnosticCharacters) throw new ArgumentException("Diagnostics must be bounded and nonempty.", nameof(diagnostics));
         Kind = kind;
         Message = message;
         Diagnostics = Array.AsReadOnly(values);
@@ -122,7 +195,7 @@ public sealed class ToolOutputValidationResult
     {
         IsApplicable = applicable;
         IsValid = valid;
-        Diagnostics = diagnostics;
+        Diagnostics = Array.AsReadOnly(diagnostics.Take(ToolExecutionLimits.MaxDiagnosticCount).Select(item => item.Length <= ToolExecutionLimits.MaxDiagnosticCharacters ? item : item[..ToolExecutionLimits.MaxDiagnosticCharacters]).ToArray());
     }
 
     public bool IsApplicable { get; }
@@ -169,16 +242,22 @@ public sealed class ToolExecutionCoordinator
     private readonly ToolRegistry _registry;
     private readonly ToolHandlerRegistry _handlers;
     private readonly ToolApprovalCoordinator _approvals;
-    private readonly HashSet<ReplayKey> _replay = new();
+    private readonly ToolExecutionAuthority _authority;
+    private readonly bool _legacyAuthorization;
     private bool _active;
 
-    private readonly record struct ReplayKey(Guid RegistryId, Guid RegistrationId, Guid InvocationId);
-
     public ToolExecutionCoordinator(ToolRegistry registry, ToolHandlerRegistry handlers, ToolApprovalCoordinator approvals)
+        : this(registry, handlers, approvals, null)
+    {
+    }
+
+    public ToolExecutionCoordinator(ToolRegistry registry, ToolHandlerRegistry handlers, ToolApprovalCoordinator approvals, ToolExecutionAuthority? authority)
     {
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         _handlers = handlers ?? throw new ArgumentNullException(nameof(handlers));
         _approvals = approvals ?? throw new ArgumentNullException(nameof(approvals));
+        _legacyAuthorization = authority is null;
+        _authority = authority ?? new ToolExecutionAuthority(new ToolAuthorizationAuthority(new ToolPermissionPolicy(), new ToolScopeIdentity("legacy")));
     }
 
     public Task<ToolExecutionResult> ExecuteAsync(ToolExecutionRequest request, CancellationToken cancellationToken = default)
@@ -194,35 +273,34 @@ public sealed class ToolExecutionCoordinator
             return new ToolExecutionResult(request, ToolExecutionStatus.Cancelled, ToolExecutionAdmissionReason.CallerCancelled, false, null, new ToolOutputValidationResult(false, true, Array.Empty<string>()), new ToolExecutionError(ToolExecutionErrorKind.Cancellation, "Tool execution was cancelled before admission."), stopwatch.Elapsed);
 
         IToolHandler handler;
-        var replayKey = new ReplayKey(_registry.RegistryId, request.Invocation.Registration.RegistrationId, request.Invocation.Request.InvocationId);
+        ToolPermissionEvaluationContext currentContext;
+        ToolPermissionDecision fresh;
         lock (_gate)
         {
             if (_active) return Rejected(request, ToolExecutionAdmissionReason.Busy, stopwatch.Elapsed);
             if (request.Invocation.Registration.RegistryId != _registry.RegistryId) return Rejected(request, ToolExecutionAdmissionReason.CrossRegistry, stopwatch.Elapsed);
             if (!_registry.IsCurrent(request.Invocation)) return Rejected(request, ToolExecutionAdmissionReason.StaleInvocation, stopwatch.Elapsed);
-            if (!request.Decision.Matches(request.Invocation, request.Context.Policy, request.Context.Scope)) return Rejected(request, ToolExecutionAdmissionReason.StaleDecision, stopwatch.Elapsed);
-            var fresh = new ToolPermissionEvaluator().Evaluate(_registry, request.Context);
-            if (!fresh.Matches(request.Invocation, request.Context.Policy, request.Context.Scope)) return Rejected(request, ToolExecutionAdmissionReason.StaleDecision, stopwatch.Elapsed);
+            if (_legacyAuthorization)
+            {
+                currentContext = request.Context;
+                fresh = new ToolPermissionEvaluator().Evaluate(_registry, currentContext);
+                if (!request.Decision.Matches(request.Invocation, request.Context.Policy, request.Context.Scope)) return Rejected(request, ToolExecutionAdmissionReason.StaleDecision, stopwatch.Elapsed);
+            }
+            else if (!_authority.TryReserve(request, _registry, out currentContext!, out fresh!, out var admissionReason)) return Rejected(request, admissionReason, stopwatch.Elapsed);
             if (fresh.Outcome == ToolPermissionDecisionOutcome.Denied)
                 return Rejected(request, fresh.Reason is ToolPermissionDecisionReason.ClassificationDenied or ToolPermissionDecisionReason.UnsupportedClassification ? ToolExecutionAdmissionReason.ClassificationDenied : ToolExecutionAdmissionReason.PermissionDenied, stopwatch.Elapsed);
             if (fresh.Outcome == ToolPermissionDecisionOutcome.Allowed && request.ApprovalRequestId is not null)
                 return Rejected(request, ToolExecutionAdmissionReason.InvalidRequest, stopwatch.Elapsed);
             if (fresh.Outcome == ToolPermissionDecisionOutcome.ApprovalRequired && request.ApprovalRequestId is null)
                 return Rejected(request, ToolExecutionAdmissionReason.ApprovalRequired, stopwatch.Elapsed);
-            if (fresh.Outcome == ToolPermissionDecisionOutcome.Allowed && request.Invocation.Definition.Classification == ToolRiskClassification.Modification)
-                return Rejected(request, ToolExecutionAdmissionReason.ApprovalRequired, stopwatch.Elapsed);
             if (!_handlers.TryGetCurrent(_registry, request.Invocation, out handler!))
                 return Rejected(request, ToolExecutionAdmissionReason.HandlerMissing, stopwatch.Elapsed);
-            if (_replay.Count >= ToolExecutionLimits.MaxReplayEntries) return Rejected(request, ToolExecutionAdmissionReason.ReplayProtectionExhausted, stopwatch.Elapsed);
-            if (!_replay.Add(replayKey)) return Rejected(request, ToolExecutionAdmissionReason.ReplayDetected, stopwatch.Elapsed);
+            if (!_authority.TryReserveReplay(request, out var replayReason)) return Rejected(request, replayReason, stopwatch.Elapsed);
             if (fresh.Outcome == ToolPermissionDecisionOutcome.ApprovalRequired)
             {
-                var consumed = _approvals.TryConsume(request.ApprovalRequestId!.Value, _registry, request.Context);
+                var consumed = _approvals.TryConsume(request.ApprovalRequestId!.Value, _registry, currentContext);
                 if (!consumed.IsConsumed)
-                {
-                    _replay.Remove(replayKey);
                     return Rejected(request, MapConsumptionReason(consumed.Reason), stopwatch.Elapsed);
-                }
             }
             _active = true;
         }
@@ -235,8 +313,8 @@ public sealed class ToolExecutionCoordinator
 
         var timeoutSource = new CancellationTokenSource(request.Deadline);
         var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
-        var timedOut = false;
-        using var timeoutRegistration = timeoutSource.Token.Register(() => timedOut = true);
+        var timedOut = 0;
+        using var timeoutRegistration = timeoutSource.Token.Register(() => Interlocked.Exchange(ref timedOut, 1));
         ToolInvocationResult? handlerResult = null;
         ToolExecutionError? error = null;
         ToolExecutionStatus status;
@@ -244,8 +322,8 @@ public sealed class ToolExecutionCoordinator
         {
             handlerResult = await handler.InvokeAsync(request.Invocation, linkedSource.Token).ConfigureAwait(false);
             status = ClassifyHandlerResult(request, handlerResult, out error);
-            if (timedOut) status = ToolExecutionStatus.TimedOut;
-            else if (cancellationToken.IsCancellationRequested) status = ToolExecutionStatus.Cancelled;
+            if (Volatile.Read(ref timedOut) != 0) { status = ToolExecutionStatus.TimedOut; error = new ToolExecutionError(ToolExecutionErrorKind.Timeout, "Tool execution exceeded its deadline."); }
+            else if (cancellationToken.IsCancellationRequested) { status = ToolExecutionStatus.Cancelled; error = new ToolExecutionError(ToolExecutionErrorKind.Cancellation, "Tool execution was cancelled."); }
             var outputValidation = ValidateOutput(request, handlerResult);
             if (status == ToolExecutionStatus.Succeeded && !outputValidation.IsValid)
             {
@@ -256,8 +334,9 @@ public sealed class ToolExecutionCoordinator
         }
         catch (OperationCanceledException)
         {
-            status = timedOut ? ToolExecutionStatus.TimedOut : ToolExecutionStatus.Cancelled;
-            error = new ToolExecutionError(timedOut ? ToolExecutionErrorKind.Timeout : ToolExecutionErrorKind.Cancellation, timedOut ? "Tool execution exceeded its deadline." : "Tool execution was cancelled.");
+            var timeout = Volatile.Read(ref timedOut) != 0;
+            status = timeout ? ToolExecutionStatus.TimedOut : ToolExecutionStatus.Cancelled;
+            error = new ToolExecutionError(timeout ? ToolExecutionErrorKind.Timeout : ToolExecutionErrorKind.Cancellation, timeout ? "Tool execution exceeded its deadline." : "Tool execution was cancelled.");
             return new ToolExecutionResult(request, status, ToolExecutionAdmissionReason.None, true, handlerResult, new ToolOutputValidationResult(false, true, Array.Empty<string>()), error, stopwatch.Elapsed);
         }
         catch (Exception)
