@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace LocalAI.Core.Tools;
@@ -20,6 +22,7 @@ public static class ToolContractLimits
     public const int MaxDescriptionLength = 4096;
     public const int MaxArgumentJsonCharacters = 256 * 1024;
     public const int MaxOutputJsonCharacters = 1024 * 1024;
+    public const int MaxScopeIdentityLength = 256;
 }
 
 public sealed record ToolDefinition
@@ -61,6 +64,7 @@ public sealed class ValidatedToolInvocation
     public ToolDefinition Definition { get; }
     public JsonElement Arguments { get; }
     public ToolRegistrationIdentity Registration { get; }
+    public string ArgumentsFingerprint => ToolInvocationCorrelation.Compute(Request, Registration);
 
     internal static ValidatedToolInvocation Create(ToolInvocationRequest request, ToolDefinition definition, JsonElement arguments, ToolRegistrationIdentity registration) =>
         new(request, definition, arguments, registration);
@@ -158,6 +162,15 @@ internal static class ToolIdentifier
     {
         if (string.IsNullOrWhiteSpace(toolId) || toolId.Length > ToolContractLimits.MaxToolIdLength || !Pattern.IsMatch(toolId))
             throw new ArgumentException("ToolId must be 1-64 characters, start with lowercase ASCII a-z, and contain only lowercase ASCII letters, digits, '.', '_' or '-'.", parameterName);
+    }
+}
+
+internal static class ToolInvocationCorrelation
+{
+    public static string Compute(ToolInvocationRequest request, ToolRegistrationIdentity registration)
+    {
+        var payload = $"{registration.RegistryId:D}|{registration.RegistrationId:D}|{registration.ToolId}|{request.InvocationId:D}|{request.ToolId}|{request.ArgumentsJson}";
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
     }
 }
 

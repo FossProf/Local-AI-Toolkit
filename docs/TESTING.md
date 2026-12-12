@@ -35,6 +35,12 @@ $dotnet = if (Test-Path .\.dotnet\dotnet.exe) { ".\.dotnet\dotnet.exe" } else { 
 - Permission coverage includes deny-by-default, exact grants for read/analysis/proposal, modification approval-required, destructive/system denial, explicit denial precedence, unknown/stale/cross-registry invocations, scope isolation, independent policy snapshots, decision correlation, invalid inputs, and concurrent evaluation.
 - No live inference, provider change, tool execution, approval workflow, permission UI, filesystem operation, or process operation was run or added.
 
+## S14.1 permission integrity and hang recovery
+
+- Added focused regressions for same invocation GUID with different arguments, policy replacement identity, malformed registration identities, default/oversized scopes, explicit classification behavior, and decision correlation. Combined tool tests pass **36/36**.
+- The final completed full deterministic run passed **313/313**: Core 110, Ollama 84, Benchmarks 15, Storage 47, WPF 57. Restore, Debug, and Release builds passed with zero errors.
+- The earlier WPF hang was intermittent. A bounded `--blame-hang --blame-hang-timeout 30s` run completed all **57/57** WPF tests in **12.0557 seconds**; no test lifecycle defect or blame dump was produced. No test was removed, skipped, weakened, or retried.
+
 ## Opt-in live Ollama smoke test (not required for normal unit tests)
 Requires a running local Ollama instance and model `qwen2.5:7b` already installed. Does not install models.
 

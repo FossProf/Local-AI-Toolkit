@@ -14,6 +14,11 @@
 - Added deterministic fail-closed evaluator with current registration/cross-registry checks, deny-by-default scope grants, explicit denial precedence, approval-required modification handling, and unconditional destructive/system denial.
 - Kept permission evaluation separate from validation, approval workflow, and execution; no provider, model, UI, filesystem, or process integration was added.
 
+### Fixed (S14.1 - Permission integrity and regression recovery; pending external review)
+- Bound decisions to the exact validated invocation argument fingerprint and immutable policy snapshot identity; decisions cannot be reused across argument changes or policy replacement.
+- Added strict registration identity and bounded trusted scope validation, explicit supported-classification handling, and fail-closed unknown classification behavior.
+- Diagnosed the prior WPF test-host hang with bounded blame-hang verification; all 57 WPF tests completed without a reproducible lifecycle defect.
+
 ### Fixed (S12.2 - Host publication and isolation integrity; pending external review)
 - Distinguished inference, schema validation, deserialization, and application proposal publication outcomes; cleared stale proposals on admitted review and rejected cancelled, failed, and stale results.
 - Added controlled regressions for source edits during review, failed review, cancellation/shutdown, conflicting acceptance, duplicate identity mappings, and mismatched project/conversation sends.

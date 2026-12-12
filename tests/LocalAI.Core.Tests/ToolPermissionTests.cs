@@ -139,12 +139,61 @@ public sealed class ToolPermissionTests
     {
         var (registry, invocation, identity) = CreateInvocation(ToolRiskClassification.Proposal);
         var scope = new ToolScopeIdentity("project-a");
-        var decision = Evaluate(registry, invocation, new ToolPermissionPolicy([new ToolPermissionGrant(identity, scope)]), scope);
+        var policy = new ToolPermissionPolicy([new ToolPermissionGrant(identity, scope)]);
+        var decision = Evaluate(registry, invocation, policy, scope);
 
         Assert.Equal(invocation.Request.InvocationId, decision.InvocationId);
         Assert.Equal(invocation.Request.ToolId, decision.ToolId);
         Assert.Equal(invocation.Registration, decision.Registration);
         Assert.Equal(scope, decision.Scope);
+        var replacementPolicy = new ToolPermissionPolicy([new ToolPermissionGrant(identity, scope)]);
+        Assert.False(decision.Matches(invocation, replacementPolicy, scope));
+        Assert.True(decision.Matches(invocation, policy, scope));
+    }
+
+    [Fact]
+    public void SameInvocationGuidWithDifferentArgumentsCannotReuseDecision()
+    {
+        var (registry, invocation, identity) = CreateInvocation(ToolRiskClassification.ReadOnly);
+        var scope = new ToolScopeIdentity("project-a");
+        var policy = new ToolPermissionPolicy([new ToolPermissionGrant(identity, scope)]);
+        var decision = Evaluate(registry, invocation, policy, scope);
+        var differentArguments = registry.ValidateInvocation(new ToolInvocationRequest
+        {
+            ToolId = invocation.Request.ToolId,
+            InvocationId = invocation.Request.InvocationId,
+            ArgumentsJson = "{\"different\":true}"
+        });
+
+        Assert.NotEqual(invocation.ArgumentsFingerprint, differentArguments.ArgumentsFingerprint);
+        Assert.False(decision.Matches(differentArguments, policy, scope));
+    }
+
+    [Fact]
+    public void RegistrationAndScopeIdentitiesRejectMalformedValues()
+    {
+        var scope = new ToolScopeIdentity("scope");
+        Assert.Throws<ArgumentException>(() => new ToolPermissionGrant(new ToolRegistrationIdentity(Guid.Empty, Guid.NewGuid(), "inspect.tool"), scope));
+        Assert.Throws<ArgumentException>(() => new ToolPermissionGrant(new ToolRegistrationIdentity(Guid.NewGuid(), Guid.Empty, "inspect.tool"), scope));
+        Assert.Throws<ArgumentException>(() => new ToolPermissionGrant(new ToolRegistrationIdentity(Guid.NewGuid(), Guid.NewGuid(), "Inspect.Tool"), scope));
+        Assert.Throws<ArgumentException>(() => new ToolPermissionDenial(new ToolRegistrationIdentity(Guid.NewGuid(), Guid.NewGuid(), "inspect.tool"), default));
+        Assert.Throws<ArgumentException>(() => new ToolScopeIdentity(new string('x', ToolContractLimits.MaxScopeIdentityLength + 1)));
+    }
+
+    [Fact]
+    public void PolicyReplacementChangesDecisionIdentity()
+    {
+        var (registry, invocation, identity) = CreateInvocation(ToolRiskClassification.Analysis);
+        var scope = new ToolScopeIdentity("project-a");
+        var firstPolicy = new ToolPermissionPolicy([new ToolPermissionGrant(identity, scope)]);
+        var secondPolicy = new ToolPermissionPolicy([new ToolPermissionGrant(identity, scope)]);
+        var firstDecision = Evaluate(registry, invocation, firstPolicy, scope);
+        var secondDecision = Evaluate(registry, invocation, secondPolicy, scope);
+
+        Assert.NotEqual(firstPolicy.PolicyId, secondPolicy.PolicyId);
+        Assert.Equal(firstPolicy.PolicyId, firstDecision.PolicyId);
+        Assert.Equal(secondPolicy.PolicyId, secondDecision.PolicyId);
+        Assert.False(firstDecision.Matches(invocation, secondPolicy, scope));
     }
 
     [Fact]
