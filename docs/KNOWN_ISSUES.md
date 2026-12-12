@@ -141,6 +141,11 @@
 - **Description:** S13 defines provider-neutral tool metadata, invocation/result correlation, validated arguments, and a host-owned registry. Registration and risk classification do not authorize execution. There is no dispatcher, model-directed calling, permission enforcement, approval workflow, handler discovery, filesystem/process operation, or audit integration; these remain unauthorized future slices.
 - **S13.1 note:** Registration identity is available for future admission checks, but no execution dispatcher exists in this slice. Output-schema enforcement, permissions, approval, and handler lifecycle remain deferred by scope.
 
+## S14 permission boundary
+
+- **Status:** Implemented; pending external review.
+- **Description:** Permission decisions are immutable point-in-time host-policy results. Future execution must recheck current registration, exact scope, and permission at admission. S14 does not implement approval, execution, model tool calling, policy management UI, or audit logging. `ToolErrorCode.InvalidRequest` remains reserved for future request-construction failures.
+
 ## KI-024 - S12 host workflow live verification
 
 - **Observed:** S12 implementation.

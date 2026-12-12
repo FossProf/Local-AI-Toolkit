@@ -247,3 +247,10 @@
 - **Decision:** Keep tool contracts and `ToolRegistry` in `LocalAI.Core.Tools`; a separate `LocalAI.Agents` project is not justified while this slice defines no orchestration or execution. Registries are host-owned, instance-scoped, thread-safe, and use ordinal stable identifiers.
 - **Rationale:** Tool metadata and future invocation contracts are provider/UI/storage-independent and can be consumed by multiple hosts without creating a second infrastructure owner.
 - **Impact:** Registration validates the existing restricted structured-schema subset and returns immutable metadata snapshots. Risk classification is descriptive only; no registration grants permission, exposes handlers, invokes models, or performs operations. Permission, approval, execution, and audit remain future boundaries.
+
+# S14 decisions
+
+- **Status:** Implemented (pending external review)
+- **Decision:** Keep permission evaluation in `LocalAI.Core.Tools` as a deterministic, stateless host-policy evaluation boundary. Policies contain exact registration-and-scope grants plus explicit denials; evaluation requires a current registry-bound invocation and trusted host scope.
+- **Rationale:** This separates validation, authorization, approval, and execution while making the default-deny and fail-closed rules testable without provider, UI, model, or tool-handler dependencies.
+- **Impact:** ReadOnly/Analysis/Proposal grants produce `Allowed`; Modification produces `ApprovalRequired`; Destructive/SystemExecution and all stale, cross-registry, ungranted, out-of-scope, or explicitly denied requests produce `Denied`. Decisions are point-in-time and do not execute tools. `ToolErrorCode.InvalidRequest` is reserved for future request-construction failures.

@@ -13,12 +13,12 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S13.1 - Tool contract integrity.**
+- **S14 - Tool permission enforcement.**
 - **Status:** Implemented; **pending external review** (no self-approval).
-- Scope: harden provider-neutral tool contracts and the host-controlled metadata registry. No tool execution, permissions, approval flow, model-directed calling, or S14 work.
+- Scope: provider-neutral host-controlled permission evaluation. No tool execution, approval workflow, model-directed calling, or S15 work.
 
 ## Immediate objectives
-1. External review of S13.1; do not start S14.
+1. External review of S14; do not start S15.
 2. Keep `LocalAI.Core` provider/UI/storage-independent; Storage may reference Core only.
 3. Preserve non-streaming `IChatProvider`/benchmark behavior and prior live baseline evidence.
 
@@ -181,4 +181,4 @@ S12.3 is externally accepted. S13 is implemented and pending external review; do
 
 `LocalAI.Core.Tools` contains immutable provider-neutral `ToolDefinition`, `ToolInvocationRequest`, `ValidatedToolInvocation`, `ToolInvocationResult`, `ToolInvocationError`, status/error enums, registration identities, risk classifications, and the future `IToolHandler` contract. `ToolRegistry` is created and owned by each host, validates bounded metadata and the existing restricted JSON Schema subset, rejects duplicate deterministic IDs, returns sorted read-only metadata snapshots, validates bounded invocation arguments, and has no global state. Validated invocations have no public constructor, bind to registry/registration identity, and must pass `IsCurrent` before any future admission.
 
-Tool classifications are metadata only. Registration does not authorize execution. Discovery never exposes delegates, handlers, credentials, or host services; no dispatcher, model-directed calling, permission enforcement, approval, persistence, filesystem/process operation, or live inference was added. S13.1 focused tests pass 18/18; the confirmed pre-S13 deterministic baseline was 277/277 and the S13 suite was 291. Preserve S12 residual desktop verification debt and existing technical limitations. Output-schema enforcement remains deferred to S16.
+Tool classifications are metadata only. Registration does not authorize execution. S14 adds host-issued exact registration/scope grants and explicit denials with deny-by-default evaluation: read/analysis/proposal may be allowed, modification is approval-required, and destructive/system execution is denied. Decisions are immutable point-in-time evidence; future execution must recheck current registration, permission, and trusted scope. No dispatcher, model-directed calling, approval workflow, persistence, filesystem/process operation, or live inference was added. S13.1 focused tests passed 18/18; S14 focused tests pass 33/33. Preserve S12 residual desktop verification debt and existing technical limitations. Output-schema enforcement remains deferred to S16.

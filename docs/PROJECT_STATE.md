@@ -13,11 +13,13 @@
 - S5/S5.1/S5.2: **Externally accepted** (S5.2 commit `dc76735`).
 - S8/S8.1/S8.3/S8.4/S8.5/S8.6/S8.6.1: **Externally accepted**. Final S8 user acceptance was 9/9 passed; deterministic baseline was 220 tests.
 - S12.3: **Externally accepted**. User desktop acceptance was 5/5 passed with no additional observations.
+- S13/S13.1: **Externally accepted** (S13.1 commit `6a6e696`).
 
-## S13 implementation status
+## S14 implementation status
 - `LocalAI.Core.Tools` provides immutable provider-neutral tool definitions, invocation/result contracts, typed status/error metadata, and a future asynchronous handler contract. Tool classifications are descriptive metadata only and do not authorize execution.
 - `ToolRegistry` is host-owned and instance-scoped. It validates stable ordinal tool identifiers and the existing restricted JSON Schema subset, rejects duplicates, returns immutable metadata snapshots, validates bounded invocation arguments, and provides thread-safe registration, lookup, enumeration, and removal. Validated invocations carry registry and registration identities; removal/re-registration invalidates prior snapshots. It exposes no delegates, credentials, or host services.
-- S13.1 enforces construction boundaries for validated invocations, bounded metadata/arguments/results, absolute identifier matching, defensive diagnostics snapshots, and typed result status/error/correlation invariants. Focused S13.1 tests pass 18/18. No tool dispatcher, model-directed invocation, permission system, approval workflow, filesystem/process operation, or live inference was added. S13.1 remains pending external review.
+- S13.1 enforces construction boundaries for validated invocations, bounded metadata/arguments/results, absolute identifier matching, defensive diagnostics snapshots, and typed result status/error/correlation invariants.
+- `ToolPermissionPolicy`, `ToolPermissionEvaluationContext`, `ToolPermissionEvaluator`, immutable scope/grant/denial contracts, and typed permission decisions implement deny-by-default host authorization. Decisions require a current registry-bound invocation and exact trusted scope grant; modification is approval-required, destructive/system classifications are denied, and explicit denials take precedence. S14 remains pending external review.
 
 ## S12.2 implementation status
 - SampleHost distinguishes inference, structured validation, deserialization, and application proposal publication. Reviews clear prior proposals on admission and reject cancelled, stale, or failed results.

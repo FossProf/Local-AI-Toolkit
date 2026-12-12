@@ -9,6 +9,11 @@
 - Prevented public construction of validated invocations and bound them to originating registry and registration identities, with current-registration checks invalidated by removal/re-registration.
 - Added bounded tool metadata, argument, and result JSON limits, absolute identifier validation, read-only registry snapshots, defensive diagnostics copies, and strict result status/error/correlation invariants.
 
+### Added (S14 - Tool permission enforcement; pending external review)
+- Added immutable host-issued permission policy, grant/denial, trusted scope, evaluation-context, typed decision, and decision-reason contracts.
+- Added deterministic fail-closed evaluator with current registration/cross-registry checks, deny-by-default scope grants, explicit denial precedence, approval-required modification handling, and unconditional destructive/system denial.
+- Kept permission evaluation separate from validation, approval workflow, and execution; no provider, model, UI, filesystem, or process integration was added.
+
 ### Fixed (S12.2 - Host publication and isolation integrity; pending external review)
 - Distinguished inference, schema validation, deserialization, and application proposal publication outcomes; cleared stale proposals on admitted review and rejected cancelled, failed, and stale results.
 - Added controlled regressions for source edits during review, failed review, cancellation/shutdown, conflicting acceptance, duplicate identity mappings, and mismatched project/conversation sends.

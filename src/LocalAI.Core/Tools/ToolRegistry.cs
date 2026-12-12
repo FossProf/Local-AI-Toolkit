@@ -11,6 +11,8 @@ public sealed class ToolRegistry
     private readonly Guid _registryId = Guid.NewGuid();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
 
+    public Guid RegistryId => _registryId;
+
     public ToolRegistrationIdentity Register(ToolDefinition definition)
     {
         ArgumentNullException.ThrowIfNull(definition);
@@ -111,7 +113,9 @@ public sealed class ToolRegistry
         {
             var diagnostics = StructuredSchemaValidator.ValidateInstance(entry.Definition.InputSchemaJson, arguments.RootElement.GetRawText());
             if (diagnostics.Count > 0)
+            {
                 throw new ArgumentException($"Invocation arguments do not satisfy tool '{request.ToolId}' input schema: {string.Join("; ", diagnostics)}", nameof(request));
+            }
 
             return ValidatedToolInvocation.Create(request with { }, entry.Definition with { }, arguments.RootElement.Clone(), entry.Identity);
         }

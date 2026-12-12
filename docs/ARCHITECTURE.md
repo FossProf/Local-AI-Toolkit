@@ -31,6 +31,12 @@ Future (when required): `LocalAI.Agent`, `LocalAI.Documents` - each added only a
 
 The registry does not expose handlers, delegates, credentials, or host services. Argument and result JSON are bounded and parsed using existing structured-schema/JSON semantics; result construction enforces nonempty correlation, valid status/error combinations, and valid bounded JSON when present. This validation is not authorization. Nothing in S13 dispatches tools, authorizes model-directed calls, persists tool data, performs filesystem/process operations, or injects tools into chat/headless requests. Permission enforcement, approval, execution, and audit boundaries remain future slices.
 
+## S14 permission boundary
+
+`ToolPermissionPolicy` is a host-issued immutable snapshot of exact registration-and-scope grants and explicit denials. `ToolPermissionEvaluationContext` carries the registry-validated invocation, a trusted host-supplied `ToolScopeIdentity`, and that policy; scope is never taken from model arguments or tool descriptions. `ToolPermissionEvaluator` is deterministic and stateless: it verifies registry ownership and current registration identity before applying explicit denial, classification, grant, and scope rules.
+
+The decision matrix is: no grant or unauthorized scope = `Denied`; explicit denial = `Denied`; `ReadOnly`, `Analysis`, and `Proposal` with an exact grant = `Allowed`; `Modification` with an exact grant = `ApprovalRequired`; `Destructive` and `SystemExecution` = `Denied` regardless of grant. Decisions are point-in-time evidence and future execution must recheck registration, permission, and scope at admission. No evaluator result executes or authorizes model-directed calls. `ToolErrorCode.InvalidRequest` remains reserved for future request-construction failures and is not a permission grant or execution result.
+
 ## S1/S1.1 public contracts (Core)
 - `IChatProvider` (`ProviderId`, `SendChatAsync`, `ListModelsAsync`, `IsModelAvailableAsync`).
 - `ChatRequest` (`Messages`, `Model?`, `Options?`), `ChatMessage` (`Role`, `Content`), `ChatRole`.

@@ -17,8 +17,8 @@ Slices are sequential; later boundaries are provisional and refined at review. N
 | S10 | Headless programmatic requests | Externally accepted |
 | S11 | Structured output | Externally accepted |
 | S12 | Sample host integration demonstrating embedding/headless use | Externally accepted |
-| S13 | Agent tool abstractions | Implemented; pending external review |
-| S14 | Tool permission enforcement | Planned |
+| S13 | Agent tool abstractions | Externally accepted |
+| S14 | Tool permission enforcement | Implemented; pending external review |
 | S15 | Approval flow | Planned |
 | S16 | Tool execution integration | Planned |
 | S17 | Audit logging | Planned |

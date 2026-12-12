@@ -29,6 +29,12 @@ $dotnet = if (Test-Path .\.dotnet\dotnet.exe) { ".\.dotnet\dotnet.exe" } else { 
 - `ValidatedToolInvocation` has no public constructor and is created only by registry validation. Future execution must call `ToolRegistry.IsCurrent` at admission; validation remains distinct from authorization.
 - Tool metadata, argument JSON, and result JSON are bounded. Output-schema enforcement is intentionally deferred to the future execution slice.
 
+## S14 permission enforcement verification
+
+- The pre-S14 baseline was reported as 295 deterministic tests; the initial full-suite confirmation was blocked by a repeatable WPF test-host hang during the baseline command. The last completed S13.1 verification was 295/295. S14 focused Core tests pass **33/33** combined (`ToolRegistryTests` 18 and `ToolPermissionTests` 15).
+- Permission coverage includes deny-by-default, exact grants for read/analysis/proposal, modification approval-required, destructive/system denial, explicit denial precedence, unknown/stale/cross-registry invocations, scope isolation, independent policy snapshots, decision correlation, invalid inputs, and concurrent evaluation.
+- No live inference, provider change, tool execution, approval workflow, permission UI, filesystem operation, or process operation was run or added.
+
 ## Opt-in live Ollama smoke test (not required for normal unit tests)
 Requires a running local Ollama instance and model `qwen2.5:7b` already installed. Does not install models.
 

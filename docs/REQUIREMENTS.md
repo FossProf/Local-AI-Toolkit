@@ -21,6 +21,7 @@ Status legend: **[C]** current slice scope / implemented foundation, **[F]** fut
 - **FR-10a [C/S11.1]** Enforce the documented restricted JSON Schema 2020-12 subset recursively before provider execution, including numeric/string/array bounds, semantic enum/const equality, duplicate-property rejection, bounded validation depth/diagnostics, and explicit resource-limit outcomes without claiming full dialect compliance.
 - **FR-11 [F/S13-16]** Support agent tools with permission enforcement and approval flow.
 - **FR-11a [C/S13]** Define provider-neutral immutable tool metadata, invocation/result correlation, typed status/error, and future handler contracts. Provide independent host-owned registries with deterministic identifiers, duplicate rejection, existing restricted-schema validation, immutable discovery snapshots, and thread-safe lifecycle operations. Registration and classification do not authorize or execute tools.
+- **FR-11b [C/S14]** Evaluate host-issued exact registration/scope grants and denials with immutable provider-neutral permission contracts. Deny by default; allow only read-only/analysis/proposal tools with an exact grant, return approval-required for authorized modification tools, and deny destructive/system-execution tools. Verify current registration identity and never trust model-supplied scope or authorization.
 - **FR-12 [F/S17]** Support audit logging.
 - **FR-13 [F/S18]** Support attachments.
 - **FR-14 [F/S18+]** Support offline dictation (scope to be confirmed).
