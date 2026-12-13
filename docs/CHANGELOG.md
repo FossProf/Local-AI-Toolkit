@@ -2,7 +2,13 @@
 
 S16 was accepted for progression at `a57af85` after the conditional S16.5 acceptance at `7f27945`. Earlier entries record review status at the time of each change.
 
-### Fixed (S17.1 - Audit enforcement and integrity, pending external review)
+### Added (S18.1 - Local attachment infrastructure, pending external review)
+
+- Added bounded, local TXT, Markdown, CSV, JSON, XML, and DOCX extraction with immutable in-memory attachment snapshots and typed diagnostics.
+- Added reusable WPF attachment selection, extraction status, removal, and one-request inclusion. Named reference excerpts use the existing untrusted context rendering and budget.
+- Added format, resource-limit, malformed-file, cancellation, archive-expansion, privacy, and chat-integration regressions. No package dependencies were added.
+
+### Fixed (S17.1 - Audit enforcement and integrity, accepted for progression at `1ec208d`)
 
 - Bound the audit store and cooperative write deadline to an explicit authority policy shared by all coordinators and execution entry points. Audited modifications fail closed when the admission write is unconfirmed by its deadline.
 - Validated audit evidence across event kind, admission, handler completion, validation, typed errors, final status, and side-effect uncertainty. SQLite continues to reject conflicting terminal events and out-of-order admission.

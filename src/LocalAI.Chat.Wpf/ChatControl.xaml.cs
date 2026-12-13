@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows;
 using System.Windows.Threading;
 using LocalAI.Core.Models;
+using Microsoft.Win32;
 
 namespace LocalAI.Chat.Wpf;
 
@@ -169,6 +170,62 @@ public partial class ChatControl : UserControl
         if (MessageBox.Show("Start a new conversation? The current conversation remains saved, but this view will switch to a new one.", "New conversation", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
         {
             viewModel.NewConversationCommand.Execute(null);
+        }
+    }
+
+    private async void SelectAttachments(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not ChatViewModel { CanManageAttachments: true } viewModel)
+        {
+            return;
+        }
+        var picker = new OpenFileDialog
+        {
+            Title = "Select local reference files",
+            Filter = "Supported documents|*.txt;*.md;*.markdown;*.csv;*.json;*.xml;*.docx|All files|*.*",
+            Multiselect = true,
+            CheckFileExists = true,
+            AddToRecent = false,
+            DereferenceLinks = false
+        };
+        try
+        {
+            if (picker.ShowDialog(Window.GetWindow(this)) == true && ReferenceEquals(DataContext, viewModel))
+            {
+                await viewModel.AddAttachmentsAsync(picker.FileNames);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception)
+        {
+            viewModel.ShowError("The selected attachments could not be added to this chat.");
+        }
+    }
+
+    private void CancelAttachmentExtraction(object sender, RoutedEventArgs e) =>
+        (DataContext as ChatViewModel)?.CancelAttachmentExtraction();
+
+    private async void RemoveAttachment(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is ChatViewModel viewModel && sender is Button { DataContext: AttachmentListItem item })
+        {
+            try { await viewModel.RemoveAttachmentAsync(item.Id); }
+            catch (InvalidOperationException) { viewModel.ShowError("The attachment could not be removed while the chat is busy."); }
+            catch (OperationCanceledException) { }
+        }
+    }
+
+    private async void IncludeAttachment(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is ChatViewModel viewModel && sender is CheckBox { DataContext: AttachmentListItem item } checkbox)
+        {
+            try { await viewModel.SetAttachmentIncludedAsync(item.Id, checkbox.IsChecked == true); }
+            catch (InvalidOperationException)
+            {
+                checkbox.SetCurrentValue(CheckBox.IsCheckedProperty, item.Included);
+                viewModel.ShowError("The attachment selection could not be changed while the chat is busy.");
+            }
+            catch (OperationCanceledException) { checkbox.SetCurrentValue(CheckBox.IsCheckedProperty, item.Included); }
         }
     }
 

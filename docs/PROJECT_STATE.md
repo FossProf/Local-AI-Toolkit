@@ -1,8 +1,15 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S17.1 - Audit enforcement and integrity
-- **Status:** Implemented, pending external review. S17 was conditionally accepted at `34c285d` with 390/390 deterministic tests. S18 requires separate authorization.
+- **Slice:** S18.1 - Local attachment infrastructure
+- **Status:** Implemented, pending external review. S17 was accepted for progression at `1ec208d` with 405/405 deterministic tests. S18.2 and S19 require separate authorization.
+
+## S18.1 implementation status
+
+- Core provides immutable attachment snapshots, local stream extraction, and a conversation-scoped lifecycle. TXT, Markdown, CSV, JSON, XML, and DOCX use bounded built-in .NET parsers.
+- The reusable ChatControl allows explicit local selection, status, removal, and one-request inclusion. Selected excerpts pass through the existing untrusted context and combined budget. Budget overflow preserves the draft.
+- Original files and absolute paths are transient and the attachment session is in memory. Responses may retain derived attachment information in conversation history. See [architecture](ARCHITECTURE.md#s181-local-attachments).
+- The deterministic Release suite passed 434/434. Both build configurations reported 691 warnings and zero errors.
 
 ## S17.1 implementation status
 

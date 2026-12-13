@@ -74,6 +74,22 @@ Focused execution regressions cover initial and duplicate binding, remove-then-r
 | WPF | 57 | 0 | 0 |
 | **Total** | **405** | **0** | **0** |
 
+## S18.1 local attachment verification
+
+- Restore and full Debug and Release builds passed on .NET SDK 10.0.405. Each build reported 691 warnings and zero errors.
+- The focused Release runs passed 25 Core attachment cases and 18 WPF chat cases. Synthetic files verify supported formats, DOCX paragraph and table relationships, malformed and unsupported inputs, bounded streaming and archive expansion, resource limits, cancellation and recovery, and attributed excerpts.
+- WPF regressions verify explicit one-request inclusion, combined context-budget rejection before consuming the draft, removal, shared coordinator admission, conversation isolation, unchanged source content, and exclusion of absolute paths. The full Release run used `Category!=Live`.
+- The Release Standalone and SampleHost processes each exposed the expected, responding top-level window. No inference was submitted. Interactive picker and visual layout checks were unavailable because the computer-use helper requires Node 22.22 or later and the installed runtime is 22.16.
+
+| Project | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: |
+| Core | 204 | 0 | 0 |
+| Ollama | 84 | 0 | 0 |
+| Benchmarks | 15 | 0 | 0 |
+| Storage | 70 | 0 | 0 |
+| WPF | 61 | 0 | 0 |
+| **Total** | **434** | **0** | **0** |
+
 ## Commands
 
 ```powershell

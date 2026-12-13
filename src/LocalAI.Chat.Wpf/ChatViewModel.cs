@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Windows.Input;
 using LocalAI.Core.Abstractions;
+using LocalAI.Core.Attachments;
 using LocalAI.Core.Context;
 using LocalAI.Core.Conversation;
 using LocalAI.Core.Models;
@@ -111,7 +112,7 @@ public sealed class ChatMessageItem : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
 }
 
-public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
+public sealed partial class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
 {
     private readonly IStreamingChatProvider _provider;
     private readonly IConversationStore? _store;
@@ -154,7 +155,8 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         Func<CancellationToken, Task>? hostNewConversation = null,
         Func<AiProfile, CancellationToken, Task>? hostProfileSelection = null,
         Func<CancellationToken, Task>? conversationChanged = null,
-        Func<OperationCoordinator.OperationLease, Task>? hostBeforeSend = null)
+        Func<OperationCoordinator.OperationLease, Task>? hostBeforeSend = null,
+        AttachmentLimits? attachmentLimits = null)
     {
         _provider = provider ?? throw new ArgumentNullException(nameof(provider));
         _store = store;
@@ -166,6 +168,8 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         _hostProfileSelection = hostProfileSelection;
         _conversationChanged = conversationChanged;
         _hostBeforeSend = hostBeforeSend;
+        _attachments = new AttachmentSession(attachmentLimits);
+        Attachments = new ReadOnlyObservableCollection<AttachmentListItem>(_attachmentRows);
         _uiContext = SynchronizationContext.Current ?? new SynchronizationContext();
         _coordinator.PropertyChanged += CoordinatorPropertyChanged;
 
@@ -481,6 +485,8 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         var userText = InputText.Trim();
         if (userText.Length == 0 || IsGenerating) return;
 
+        requestContext = PrepareAttachmentContext(conversation, requestContext);
+        operation.Token.ThrowIfCancellationRequested();
         InputText = string.Empty;
         var generationId = Interlocked.Increment(ref _generationId);
         Volatile.Write(ref _cancelledGenerationId, 0);
@@ -488,6 +494,8 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         _sendCts = sendCts;
         await PublishAsync(() =>
         {
+            _attachments.ClearInclusions();
+            RefreshAttachments();
             ErrorMessage = null;
             State = ChatViewState.Generating;
         });
@@ -717,6 +725,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         if (active is not null) await active.ConfigureAwait(false);
         _sendCts?.Dispose();
         _conversation?.Dispose();
+        await PublishAsync(ClearAttachments).ConfigureAwait(false);
         RaiseCommandState();
         _lifetimeCts.Dispose();
         _coordinator.PropertyChanged -= CoordinatorPropertyChanged;
@@ -725,6 +734,11 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
     private void RefreshFromConversation()
     {
         if (_conversation is null) return;
+        if (!ReferenceEquals(_attachmentConversation, _conversation))
+        {
+            ClearAttachments();
+            _attachmentConversation = _conversation;
+        }
         Messages.Clear();
         if (_conversation.IsPersistent && _conversation.TurnEvidence.Count > 0)
         {
@@ -807,6 +821,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged, IAsyncDisposable
         (CancelCommand as RelayCommand)?.RaiseCanExecuteChanged();
         (NewConversationCommand as AsyncCommand)?.RaiseCanExecuteChanged();
         (RecoverCommand as AsyncCommand)?.RaiseCanExecuteChanged();
+        OnPropertyChanged(nameof(CanManageAttachments));
     }
 
     private bool Set<T>(ref T field, T value, [CallerMemberName] string? name = null)

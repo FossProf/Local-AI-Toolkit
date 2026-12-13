@@ -21,8 +21,8 @@ Slices are sequential; later boundaries are provisional and refined at review. N
 | S14 | Tool permission enforcement | Externally accepted (incl. S14.1 corrections) |
 | S15 | Approval flow | Externally accepted (incl. S15.1/S15.2) |
 | S16 | Controlled host-authorized tool execution | Accepted for progression at `a57af85` |
-| S17 | Persistent tool execution audit | Conditionally accepted at `34c285d`. S17.1 pending external review. |
-| S18 | Attachments + offline dictation (scoped) | Planned |
+| S17 | Persistent tool execution audit | Accepted for progression at `1ec208d` |
+| S18 | Attachments + offline dictation (scoped) | S18.1 implemented, pending external review. S18.2 planned. |
 | S19 | Optimization / performance hardening | Planned |
 | S20 | NuGet packaging | Planned |
 | S21 | Documentation/production readiness | Planned |

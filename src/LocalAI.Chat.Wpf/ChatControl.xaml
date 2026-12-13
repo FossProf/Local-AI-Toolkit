@@ -5,6 +5,9 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d"
              d:DesignHeight="200" d:DesignWidth="400">
+  <UserControl.Resources>
+    <BooleanToVisibilityConverter x:Key="AttachmentVisibility"/>
+  </UserControl.Resources>
   <Grid Margin="12">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <DockPanel Grid.Row="0" Margin="0,0,0,8">
@@ -80,11 +83,69 @@
         </ItemsControl.ItemTemplate>
       </ItemsControl>
     </ScrollViewer>
-    <TextBox Grid.Row="2" MinHeight="70" Margin="0,8,0,8" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Text="{Binding InputText, UpdateSourceTrigger=PropertyChanged}"/>
+    <StackPanel Grid.Row="2">
+      <ScrollViewer MaxHeight="94" VerticalScrollBarVisibility="Auto">
+        <ScrollViewer.Style>
+          <Style TargetType="ScrollViewer">
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding Attachments.Count}" Value="0"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </ScrollViewer.Style>
+        <ItemsControl ItemsSource="{Binding Attachments}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <DockPanel LastChildFill="True" Margin="0,2">
+                <Button DockPanel.Dock="Right" Content="Remove" Click="RemoveAttachment" Padding="6,1" Margin="6,0,0,0"
+                        AutomationProperties.Name="{Binding Name, StringFormat='Remove {0}'}"
+                        IsEnabled="{Binding DataContext.CanManageAttachments, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                <CheckBox DockPanel.Dock="Right" Content="Include next" IsChecked="{Binding Included, Mode=OneWay}" Click="IncludeAttachment"
+                          AutomationProperties.Name="{Binding Name, StringFormat='Include {0} in next request'}"
+                          ToolTip="Include this local reference in the next request only"
+                          VerticalAlignment="Center" Margin="6,0,0,0">
+                  <CheckBox.Style>
+                    <Style TargetType="CheckBox">
+                      <Setter Property="IsEnabled" Value="False"/>
+                      <Style.Triggers>
+                        <MultiDataTrigger>
+                          <MultiDataTrigger.Conditions>
+                            <Condition Binding="{Binding IsReady}" Value="True"/>
+                            <Condition Binding="{Binding DataContext.CanManageAttachments, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True"/>
+                          </MultiDataTrigger.Conditions>
+                          <Setter Property="IsEnabled" Value="True"/>
+                        </MultiDataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </CheckBox.Style>
+                </CheckBox>
+                <TextBlock DockPanel.Dock="Right" Text="{Binding StatusText}" ToolTip="{Binding StatusText}"
+                           MaxWidth="220" TextTrimming="CharacterEllipsis" Foreground="DimGray" VerticalAlignment="Center"/>
+                <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" TextTrimming="CharacterEllipsis"
+                           Margin="0,0,8,0" VerticalAlignment="Center"/>
+              </DockPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+      <TextBlock Text="{Binding AttachmentMessage}" Foreground="DarkRed" TextWrapping="Wrap">
+        <TextBlock.Style>
+          <Style TargetType="TextBlock">
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding AttachmentMessage}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </TextBlock.Style>
+      </TextBlock>
+      <TextBox MinHeight="70" Margin="0,8,0,8" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Text="{Binding InputText, UpdateSourceTrigger=PropertyChanged}"/>
+    </StackPanel>
     <DockPanel Grid.Row="3">
       <Button Content="New" Click="NewConversation" Width="70" Margin="0,0,6,0"/>
       <Button Content="Cancel" Command="{Binding CancelCommand}" Width="70" Margin="0,0,6,0"/>
       <Button Content="Recover" Command="{Binding RecoverCommand}" Width="75" Margin="0,0,6,0"/>
+      <Button Content="Attach" Click="SelectAttachments" IsEnabled="{Binding CanManageAttachments}" Width="64" Margin="0,0,6,0"
+              ToolTip="Select local TXT, Markdown, CSV, JSON, XML, or DOCX files"/>
+      <Button Content="Cancel extraction" Click="CancelAttachmentExtraction" Margin="0,0,6,0" Padding="6,0"
+              Visibility="{Binding IsExtractingAttachments, Converter={StaticResource AttachmentVisibility}}"/>
       <Button Content="Send" Command="{Binding SendCommand}" Width="70" HorizontalAlignment="Right"/>
     </DockPanel>
     <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="0,8,0,0">

@@ -13,18 +13,22 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S17.1 - Audit enforcement and integrity.**
+- **S18.1 - Local attachment infrastructure.**
 - **Status:** Implemented, **pending external review**.
-- **External baseline:** S17 was conditionally accepted at `34c285d` with 390/390 deterministic Release tests (Core 173, Ollama 84, Benchmarks 15, Storage 61, WPF 57). S16 was accepted for progression at `a57af85`.
-- **S17.1 verification:** Restore and both builds passed. The deterministic Release suite passed 405/405 (Core 179, Ollama 84, Benchmarks 15, Storage 70, WPF 57) with zero failures or skips. Debug and Release each reported 690 warnings and zero errors.
-- The host configures audit once on `ToolExecutionAuthority`. All attached coordinators and both execution entry points share that policy. Audited modifications require a confirmed admission append before the independent write deadline. See [architecture](ARCHITECTURE.md#s171-audit-enforcement-and-integrity) and [testing](TESTING.md#s171-audit-verification).
+- **External baseline:** S17 was accepted for progression at `1ec208d` with 405/405 deterministic Release tests (Core 179, Ollama 84, Benchmarks 15, Storage 70, WPF 57).
+- **S18.1 verification:** Restore and both builds passed. Release deterministic tests passed 434/434 (Core 204, Ollama 84, Benchmarks 15, Storage 70, WPF 61), with zero failed or skipped. Debug and Release each reported 691 warnings and zero errors.
+- Both Release desktop hosts exposed responding windows. Picker and visual layout interaction were unverified. No live inference was run.
+- Reusable chat accepts explicitly selected local files. Extracted content is session-scoped. Included excerpts are attributed, budgeted, untrusted context for one request. See [architecture](ARCHITECTURE.md#s181-local-attachments) and [testing](TESTING.md#s181-local-attachment-verification).
+- Residual S17 evidence-validation and audit failure-classification debt is recorded in [known issues](KNOWN_ISSUES.md#s17-audit-boundaries).
 
 ## Immediate objectives
-1. Obtain external review of S17.1. S18 requires separate authorization.
+1. Obtain external review of S18.1. S18.2 and S19 require separate authorization.
 2. Keep `LocalAI.Core` provider/UI/storage-independent; Storage may reference Core only.
 3. Preserve non-streaming `IChatProvider`/benchmark behavior and prior live baseline evidence.
 
 ## Relevant source locations
+- Attachments: `src/LocalAI.Core/Attachments/`, `src/LocalAI.Chat.Wpf/ChatAttachments.cs`, and the reusable `ChatControl`.
+- Attachment regressions: `tests/LocalAI.Core.Tests/AttachmentSessionTests.cs` and `tests/LocalAI.Chat.Wpf.Tests/ChatViewModelTests.cs`.
 - Audit contract and integration: `src/LocalAI.Core/Tools/ToolExecutionAudit.cs`, `src/LocalAI.Core/Tools/ToolExecution.cs`, `src/LocalAI.Storage/SqliteToolExecutionAudit.cs`, and migration `20261212170000_AddToolExecutionAudit`.
 - Audit regressions: `tests/LocalAI.Core.Tests/ToolAuditRecordTests.cs` and `tests/LocalAI.Storage.Tests/SqliteToolExecutionAuditTests.cs`.
 - Persistence contracts: `src/LocalAI.Core/Persistence/` (`IConversationStore`, `CreateConversationRequest`, `ConversationRecord`, `ConversationSummary`, `ConversationTurnRecord`, store exceptions).
