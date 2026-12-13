@@ -11,9 +11,25 @@ public sealed class ConversationDbContext : DbContext
 
     internal DbSet<ConversationEntity> Conversations => Set<ConversationEntity>();
     internal DbSet<ConversationTurnEntity> Turns => Set<ConversationTurnEntity>();
+    internal DbSet<ToolAuditEntity> ToolAuditEvents => Set<ToolAuditEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<ToolAuditEntity>(entity =>
+        {
+            entity.ToTable("ToolAuditEvents");
+            entity.HasKey(item => item.Sequence);
+            entity.Property(item => item.ToolId).IsRequired();
+            entity.HasIndex(item => item.RecordId).IsUnique();
+            entity.HasIndex(item => new { item.AttemptId, item.Kind }).IsUnique();
+            entity.HasIndex(item => item.AttemptId).IsUnique().HasFilter("\"Kind\" <> 0");
+            entity.HasIndex(item => new { item.ExecutionId, item.Sequence });
+            entity.HasIndex(item => new { item.ToolId, item.Sequence });
+            entity.HasIndex(item => new { item.RegistryId, item.RegistrationId, item.Sequence });
+            entity.HasIndex(item => new { item.FinalStatus, item.Sequence });
+            entity.HasIndex(item => item.EventUtcTicks);
+        });
+
         modelBuilder.Entity<ConversationEntity>(entity =>
         {
             entity.ToTable("Conversations");

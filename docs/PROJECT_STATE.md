@@ -1,8 +1,14 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S16.5.1 - Final acceptance closure
-- **Status:** Implemented, pending external review. S16.5 was conditionally accepted at `7f27945`. S17 remains planned and requires separate authorization.
+- **Slice:** S17 - Persistent tool execution audit
+- **Status:** Implemented, pending external review. S16 was accepted for progression at `a57af85` with 376/376 deterministic tests. S18 requires separate authorization.
+
+## S17 implementation status
+
+- Core defines immutable allowlisted audit records and bounded cursor queries. Hosts opt in through `ExecuteAuditedAsync` with a borrowed audit store.
+- SQLite appends admitted and terminal events through the existing exclusive owner. Modification requires a successful admission append. Audit failures preserve execution results and do not retry handlers. Exact event retries are idempotent.
+- Migration `20261212170000_AddToolExecutionAudit` adds `ToolAuditEvents`. Restart appends uncertain interruption evidence for unmatched admissions. Audit records are retained without automatic deletion. Replay and approval state remain process-local.
 
 ## S0/S0.1/S1/S2 status
 - S0/S0.1: **Externally accepted** (2026-12-07). KI-002 resolved via user-confirmed desktop verification.
@@ -20,6 +26,7 @@
 - `LocalAI.Core.Tools` provides immutable provider-neutral tool definitions, invocation/result contracts, typed status/error metadata, and a future asynchronous handler contract. Tool classifications are descriptive metadata only and do not authorize execution.
 
 ## S16 implementation status
+- S16 was accepted for progression at `a57af85`. Earlier sub-slice dispositions are historical.
 - `ToolHandlerRegistry` binds host handlers to exact live registration identities without exposing handlers through discovery.
 - `ToolExecutionCoordinator` performs nonqueued, single-operation admission and rechecks registry, handler, permission, trusted scope, classification, invocation fingerprint, and approval state. Modification approvals are consumed atomically before invocation; replay protection is bounded and fail-closed.
 - Handler cancellation, deadlines, exceptions, malformed results, and output-schema validation are distinct typed outcomes. Ownership remains until handler completion, including noncooperative cancellation. No provider, UI, storage, filesystem, process, model-directed invocation, or approval UI integration was added.

@@ -1,8 +1,14 @@
 # Changelog - LocalAI Toolkit
 
-S16 through S16.4.1 entries record review status at the time of each change. The external progression decision was conditional acceptance of S16.5 at `7f27945`. S16.5.1 remains pending external review.
+S16 was accepted for progression at `a57af85` after the conditional S16.5 acceptance at `7f27945`. Earlier entries record review status at the time of each change.
 
-### Fixed (S16.5.1 - Final acceptance closure; pending external review)
+### Added (S17 - Persistent tool execution audit, pending external review)
+
+- Added provider-independent audit records, outcomes, and paginated queries. Opt-in audited execution requires durable admission evidence before modification and reports audit write failures separately from execution.
+- Added the append-only SQLite audit table with idempotent writes, unique terminal events per attempt, and uncertain interruption evidence on restart. The additive migration preserves conversations, turns, and profiles.
+- Limited persisted evidence to explicit allowlisted fields and added regression coverage for privacy, storage failures, restart, migration, and concurrent appends.
+
+### Fixed (S16.5.1 - Final acceptance closure, accepted for progression)
 - Added immutable audit-safe `ToolExecutionEvidence` with restricted identities, statuses, validation flags, typed errors, elapsed duration, and side-effect uncertainty. Operational output continues through `ToolExecutionResult`.
 - Deadline timer disposal and cancellation callback draining precede cancellation resource disposal. Callback faults become typed cleanup evidence, and ownership spans terminal result construction.
 - Record expiration for all relevant approval records whenever a lifecycle clock sample observes their deadline. Use the same observation when allocating retained capacity. Added direct regressions for backward-clock revival, expiration at publication, exact retention and replay limits, and concurrent single-use consumption.

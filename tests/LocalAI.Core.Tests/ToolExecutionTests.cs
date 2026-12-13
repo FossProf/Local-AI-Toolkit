@@ -11,7 +11,7 @@ public sealed class ToolExecutionTests
     private static readonly TimeSpan TestDeadline = TimeSpan.FromSeconds(1);
     private static readonly string[] AuditProperties =
     [
-        "AdmissionReason", "CleanupErrorKind", "Elapsed", "ErrorKind", "ExecutionId", "FinalStatus",
+        "AdmissionReason", "ApprovalRequestId", "CleanupErrorKind", "Elapsed", "ErrorKind", "ExecutionId", "FinalStatus",
         "HandlerCompletion", "HandlerInvoked", "HandlerReportedStatus", "InvocationId",
         "OutputValidationApplicable", "OutputValidationSucceeded", "Registration", "SideEffectsMayHaveOccurred"
     ];

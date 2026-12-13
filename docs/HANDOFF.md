@@ -13,18 +13,20 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 - Baseline runtime: Ollama `0.40.21`, loopback `http://127.0.0.1:11434`, default model `qwen2.5:7b`, `num_ctx=4096`, `temperature=0.1`, `keep_alive=15m`, instance concurrency 1, inference deadline 600s, health deadline 10s.
 
 ## Current authorized slice
-- **S16.5.1 - Final acceptance closure.**
-- **Status:** Implemented; **pending external review** (no self-approval).
-- **External baseline:** S16.5 was conditionally accepted at `7f27945` with 366 deterministic Release tests. Earlier S16 entries below describe implementation history.
-- **Closure verification:** Restore, Debug and Release builds, 63 focused tests, and 376 deterministic Release tests passed. Core 173, Ollama 84, Benchmarks 15, Storage 47, WPF 57. Zero failed or skipped. See `docs/TESTING.md`.
-- Scope: one injected `TimeProvider` timer for cooperative deadline cancellation, monotonic elapsed deadline classification, outermost ownership release after terminal result construction, sanitized immutable operational evidence, and a separate audit-safe evidence projection. Mandatory trusted authority, shared admission gate, immutable handler identity, replay commit, single-use approval consumption, and composition synchronization remain preserved. No model-directed calling, execution UI, provider/storage integration, filesystem/process capability, or S17 work.
+- **S17 - Persistent tool execution audit.**
+- **Status:** Implemented, **pending external review**.
+- **External baseline:** S16 was accepted for progression at `a57af85`. The deterministic Release baseline was 376/376 (Core 173, Ollama 84, Benchmarks 15, Storage 47, WPF 57). S16.5 had previously been conditionally accepted at `7f27945`.
+- **S17 verification:** 14 focused SQLite audit tests and 390 deterministic Release tests passed (Core 173, Ollama 84, Benchmarks 15, Storage 61, WPF 57), with zero failures or skips.
+- Hosts use `ToolExecutionCoordinator.ExecuteAuditedAsync` with a borrowed `IToolExecutionAuditStore`. `SqliteConversationStore` appends allowlisted events, requires durable admission for audited modifications, and records unresolved attempts as interrupted on restart. See the [architecture](ARCHITECTURE.md#s17-persistent-tool-execution-audit) and [testing](TESTING.md#s17-persistent-audit-verification) sections.
 
 ## Immediate objectives
-1. External review of S16.5.1; do not start S17.
+1. Obtain external review of S17. S18 requires separate authorization.
 2. Keep `LocalAI.Core` provider/UI/storage-independent; Storage may reference Core only.
 3. Preserve non-streaming `IChatProvider`/benchmark behavior and prior live baseline evidence.
 
 ## Relevant source locations
+- Audit contract and integration: `src/LocalAI.Core/Tools/ToolExecutionAudit.cs`, `src/LocalAI.Core/Tools/ToolExecution.cs`, `src/LocalAI.Storage/SqliteToolExecutionAudit.cs`, and migration `20261212170000_AddToolExecutionAudit`.
+- Audit regressions: `tests/LocalAI.Storage.Tests/SqliteToolExecutionAuditTests.cs`.
 - Persistence contracts: `src/LocalAI.Core/Persistence/` (`IConversationStore`, `CreateConversationRequest`, `ConversationRecord`, `ConversationSummary`, `ConversationTurnRecord`, store exceptions).
 - Persistent conversation integration: `src/LocalAI.Core/Conversation/ChatConversation.cs`, `ConversationTurnOutcome.cs`.
 - SQLite storage: `src/LocalAI.Storage/` (`SqliteConversationStore`, `ConversationContext`, options, design-time factory, migrations).
@@ -113,10 +115,10 @@ Entry point for a fresh agent session. Read this first, then load only the docs 
 
 S16.3.2 focused execution/approval regressions passed 48/48 (27 execution and 21 approval), including concurrent conflicting composition, failed composition without partial state, concurrent handler mutation during attachment, exact shared-authority identity conflict, current-registration remove/rebind rejection, stale cleanup after registration removal, old-approval replacement rejection, and approval consumption concurrent with composition. Public approval operations use `CompositionSyncRoot -> shared admission gate -> approval state`. Internal consumption uses only `shared admission gate -> approval state` while execution admission holds the shared gate.
 
-## S17 handoff after authorization
+## S17 audit handoff
 
-- Obtain external review for S16.5.1 and separate authorization before beginning S17. Read the FR-12 requirement, the roadmap, the audit projection contract in `docs/ARCHITECTURE.md`, and the S16.5.1 results in `docs/TESTING.md`.
-- The available audit input is `ToolExecutionResult.AuditEvidence`. Preserve the restricted projection and the separation between operational data and audit evidence. Core exposes an in-memory result and owns no persistent audit storage. Audit persistence and retention policy belong to the future S17 requirements.
+- Preserve the separate audit and execution outcomes and the restricted evidence projection. For auditing hosts, keep the store alive until active audited attempts drain. Exact terminal records can be retried without rerunning a handler.
+- The additive audit table does not change conversation or profile data. Recovery only appends uncertain interruption records for admissions without a terminal event. Audit is local, unencrypted at rest, and retained without automatic deletion. Durable audit history does not restore process-local approval or replay state.
 
 ## Outstanding findings / tech debt
 - S12.2 separates inference, schema validation, deserialization, and application publication. A completed inference without a current valid proposal is displayed as such; cancellation, source edits, stale execution identity, failed validation, and failed deserialization clear publication. Identity documents are validated and before-send rejects mismatched project/conversation mappings.

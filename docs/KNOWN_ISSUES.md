@@ -8,7 +8,7 @@
 - S12 user acceptance did not test cancellation recovery, restart restoration, shutdown during inference, or Standalone regression. Overall AI output quality was not assessed.
 
 ## S16 execution boundaries
-- Controlled execution is host-owned and in-process. There is no persistent execution/audit store, model-directed tool calling, approval UI, permission-management UI, handler sandbox, filesystem/process capability, or automatic retry.
+- Controlled execution is host-owned and in-process. S17 adds opt-in audit persistence. Execution, approval, and replay authority still have process-local lifetimes. A noncooperative handler can retain the coordinator until it returns.
 - `ToolExecutionCoordinator` uses a bounded in-memory replay set and one active operation per coordinator. A noncooperative handler can retain that coordinator's admission until it returns; hosts must provide cancellation-aware handlers and own handler resources.
 - Output-schema validation occurs after handler output is received and does not establish factual or semantic correctness. Structured validator limitations documented for S11 remain applicable.
 
@@ -19,7 +19,13 @@
 
 ## S16.2 admission boundary
 - A single `ToolExecutionAuthority` must be shared by all coordinators representing one host. Creating separate authorities intentionally creates separate replay lifetimes; host composition is responsible for selecting the boundary.
-- The shared admission gate serializes participating in-process registry, handler, authorization, and approval mutations. It is not a process-wide or distributed lock, and no persistent audit/replay store is provided.
+- The shared admission gate serializes participating in-process registry, handler, authorization, and approval mutations. The S17 audit store records evidence without restoring replay authority.
+
+## S17 audit boundaries
+
+- SQLite and handler side effects have separate commit boundaries. A missing terminal event can represent a crash before invocation, during execution, or after side effects. Recovery records interruption with uncertain side effects.
+- Hosts must drain audited executions before disposing the borrowed store. The audit table is local, unencrypted at rest, and has no automatic deletion.
+- The S16.5.1 baseline had 693 warnings per configuration. Analyzer and style warning debt remains outside S17. See [testing](TESTING.md#s17-persistent-audit-verification) for the current counts.
 
 ## KI-001 - .NET 10 SDK not installed system-wide (environment)
 - **Observed:** 2026-12-07

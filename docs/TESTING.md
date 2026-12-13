@@ -41,6 +41,23 @@ Focused execution regressions cover initial and duplicate binding, remove-then-r
 | WPF | 57 | 0 | 0 |
 | **Total** | **376** | **0** | **0** |
 
+## S17 persistent audit verification
+
+- .NET SDK 10.0.405. Solution restore and full non-incremental Debug and Release builds passed with approved Windows SDK access. Each configuration reported 690 warnings and zero errors. The S16.5.1 baseline recorded 693 warnings per configuration. Analyzer and style warning debt remains.
+- `SqliteToolExecutionAuditTests` provides 14 focused Release cases against isolated SQLite databases and synthetic tool handlers. The migration case creates a database at the S6 schema and verifies conversation, turn, and profile data through the upgraded store.
+- Execution cases cover successful and rejected attempts, approval correlation, cancellation, timeout, handler faults and reported failures, typed cleanup errors, durable admission before an approved handler, fail-closed modification, and best-effort read-only auditing.
+- Persistence cases inject failure both before a terminal commit and after a commit whose acknowledgment fails. They verify preserved execution evidence, exact-record retries, no handler retries, concurrent idempotent writes, bounded pagination and filters, restart restoration, and append-only interruption recovery under exclusive ownership.
+- The privacy case inspects SQLite audit rows and the exact column allowlist using synthetic argument, output, scope, message, diagnostic, and exception canaries. The operational result still exposes successful output. Live inference was excluded with `Category!=Live`.
+
+| Project | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: |
+| Core | 173 | 0 | 0 |
+| Ollama | 84 | 0 | 0 |
+| Benchmarks | 15 | 0 | 0 |
+| Storage | 61 | 0 | 0 |
+| WPF | 57 | 0 | 0 |
+| **Total** | **390** | **0** | **0** |
+
 ## Commands
 
 ```powershell

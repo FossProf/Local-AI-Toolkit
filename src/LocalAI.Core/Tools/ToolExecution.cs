@@ -45,7 +45,8 @@ public enum ToolExecutionAdmissionReason
     ReplayDetected,
     ReplayProtectionExhausted,
     CallerCancelled,
-    ClassificationDenied
+    ClassificationDenied,
+    RequiredAuditUnavailable
 }
 
 public sealed class ToolExecutionAuthority
@@ -336,6 +337,7 @@ public sealed class ToolExecutionEvidence
         ExecutionId = request.Identity.ExecutionId;
         InvocationId = request.Invocation.Request.InvocationId;
         Registration = request.Invocation.Registration;
+        ApprovalRequestId = request.ApprovalRequestId;
         AdmissionReason = admissionReason;
         HandlerInvoked = handlerInvoked;
         HandlerCompletion = handlerCompletion;
@@ -352,6 +354,7 @@ public sealed class ToolExecutionEvidence
     public Guid ExecutionId { get; }
     public Guid InvocationId { get; }
     public ToolRegistrationIdentity Registration { get; }
+    public Guid? ApprovalRequestId { get; }
     public ToolExecutionAdmissionReason AdmissionReason { get; }
     public bool HandlerInvoked { get; }
     public ToolHandlerCompletionStatus HandlerCompletion { get; }
@@ -441,26 +444,48 @@ public sealed class ToolExecutionCoordinator
     public Task<ToolExecutionResult> ExecuteAsync(ToolExecutionRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return ExecuteCoreAsync(request, cancellationToken);
+        return ExecuteCoreAsync(request, null, cancellationToken);
     }
 
-    private async Task<ToolExecutionResult> ExecuteCoreAsync(ToolExecutionRequest request, CancellationToken cancellationToken)
+    /// <summary>Runs an audited attempt. Modification requires a durable admission event before handler invocation.</summary>
+    public async Task<ToolAuditedExecutionResult> ExecuteAuditedAsync(
+        ToolExecutionRequest request, IToolExecutionAuditStore auditStore, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(auditStore);
+        var audit = new ToolExecutionAuditAttempt(auditStore, _timeProvider);
+        var result = await ExecuteCoreAsync(request, audit, cancellationToken).ConfigureAwait(false);
+        return new ToolAuditedExecutionResult(result, audit.AdmissionWrite, audit.TerminalWrite, audit.TerminalRecord);
+    }
+
+    private async Task<ToolExecutionResult> ExecuteCoreAsync(
+        ToolExecutionRequest request, ToolExecutionAuditAttempt? audit, CancellationToken cancellationToken)
     {
         var stopwatch = Stopwatch.StartNew();
         if (cancellationToken.IsCancellationRequested)
-            return new ToolExecutionResult(request, ToolExecutionStatus.Cancelled, ToolExecutionAdmissionReason.CallerCancelled, false, ToolHandlerCompletionStatus.NotInvoked, null, null, new ToolOutputValidationResult(false, true, Array.Empty<string>()), new ToolExecutionError(ToolExecutionErrorKind.Cancellation, "Tool execution was cancelled before admission."), null, stopwatch.Elapsed);
-
-        IToolHandler handler;
-        lock (_gate)
         {
-            if (_active) return Rejected(request, ToolExecutionAdmissionReason.Busy, stopwatch.Elapsed);
-            if (!_authority.TryAdmit(request, _registry, _handlers, _approvals, out handler!, out _, out _, out var admissionReason)) return Rejected(request, admissionReason, stopwatch.Elapsed);
-            _active = true;
+            return await CompleteAsync(new ToolExecutionResult(request, ToolExecutionStatus.Cancelled, ToolExecutionAdmissionReason.CallerCancelled, false, ToolHandlerCompletionStatus.NotInvoked, null, null, new ToolOutputValidationResult(false, true, Array.Empty<string>()), new ToolExecutionError(ToolExecutionErrorKind.Cancellation, "Tool execution was cancelled before admission."), null, stopwatch.Elapsed)).ConfigureAwait(false);
+        }
+
+        var reason = TryAcquire(request, out var handler);
+        if (reason != ToolExecutionAdmissionReason.None)
+        {
+            return await CompleteAsync(Rejected(request, reason, stopwatch.Elapsed)).ConfigureAwait(false);
         }
 
         try
         {
-            return await ExecuteAdmittedAsync(request, handler, stopwatch, cancellationToken).ConfigureAwait(false);
+            if (audit is not null)
+            {
+                await audit.RecordAdmissionAsync(request).ConfigureAwait(false);
+                if (audit.AdmissionWrite != ToolAuditWriteStatus.Persisted &&
+                    request.Invocation.Definition.Classification == ToolRiskClassification.Modification)
+                {
+                    return await CompleteAsync(Rejected(request, ToolExecutionAdmissionReason.RequiredAuditUnavailable, stopwatch.Elapsed)).ConfigureAwait(false);
+                }
+            }
+            var result = await ExecuteAdmittedAsync(request, handler!, stopwatch, cancellationToken).ConfigureAwait(false);
+            return await CompleteAsync(result).ConfigureAwait(false);
         }
         finally
         {
@@ -468,6 +493,33 @@ public sealed class ToolExecutionCoordinator
             {
                 _active = false;
             }
+        }
+
+        async Task<ToolExecutionResult> CompleteAsync(ToolExecutionResult result)
+        {
+            if (audit is not null)
+            {
+                await audit.RecordTerminalAsync(result.AuditEvidence).ConfigureAwait(false);
+            }
+            return result;
+        }
+    }
+
+    private ToolExecutionAdmissionReason TryAcquire(ToolExecutionRequest request, out IToolHandler? handler)
+    {
+        lock (_gate)
+        {
+            handler = null;
+            if (_active)
+            {
+                return ToolExecutionAdmissionReason.Busy;
+            }
+            if (!_authority.TryAdmit(request, _registry, _handlers, _approvals, out handler, out _, out _, out var admissionReason))
+            {
+                return admissionReason;
+            }
+            _active = true;
+            return ToolExecutionAdmissionReason.None;
         }
     }
 

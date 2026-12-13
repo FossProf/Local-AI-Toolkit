@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace LocalAI.Storage;
 
-public sealed class SqliteConversationStore : IConversationStore, IAiProfileStore, IConversationOwnerRelease, IDisposable
+public sealed partial class SqliteConversationStore : IConversationStore, IAiProfileStore, IConversationOwnerRelease, IDisposable
 {
     private const string DefaultTitle = "New conversation";
     private const int MaxTitleLength = 200;
@@ -786,6 +786,7 @@ public sealed class SqliteConversationStore : IConversationStore, IAiProfileStor
             await context.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
             await EnsureGenericProfileAsync(context, cancellationToken).ConfigureAwait(false);
             await RecoverAbandonedTurnsAsync(context, cancellationToken).ConfigureAwait(false);
+            await RecoverAbandonedToolAttemptsAsync(context, cancellationToken).ConfigureAwait(false);
             _initialized = true;
             initialized = true;
         }

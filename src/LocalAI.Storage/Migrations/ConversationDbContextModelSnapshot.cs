@@ -17,6 +17,101 @@ namespace LocalAI.Storage.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.16");
 
+            modelBuilder.Entity("LocalAI.Storage.ToolAuditEntity", b =>
+                {
+                    b.Property<long>("Sequence")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AdmissionReason")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid?>("ApprovalRequestId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("AttemptId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("CleanupErrorKind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("ElapsedTicks")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("ErrorKind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("EventUtcTicks")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("ExecutionId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("FinalStatus")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("HandlerCompletion")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool?>("HandlerInvoked")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("HandlerReportedStatus")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("InvocationId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool?>("OutputValidationApplicable")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool?>("OutputValidationSucceeded")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("RecordId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("RegistrationId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("RegistryId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("SideEffectsMayHaveOccurred")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ToolId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Sequence");
+
+                    b.HasIndex("RecordId")
+                        .IsUnique();
+
+                    b.HasIndex("AttemptId", "Kind")
+                        .IsUnique();
+
+                    b.HasIndex("AttemptId")
+                        .IsUnique()
+                        .HasFilter("\"Kind\" <> 0");
+
+                    b.HasIndex("ExecutionId", "Sequence");
+
+                    b.HasIndex("ToolId", "Sequence");
+
+                    b.HasIndex("RegistryId", "RegistrationId", "Sequence");
+
+                    b.HasIndex("FinalStatus", "Sequence");
+
+                    b.HasIndex("EventUtcTicks");
+
+                    b.ToTable("ToolAuditEvents", (string)null);
+                });
+
             modelBuilder.Entity("LocalAI.Storage.ConversationEntity", b =>
                 {
                     b.Property<Guid>("Id")
