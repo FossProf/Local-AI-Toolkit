@@ -31,7 +31,8 @@ public sealed partial class SqliteConversationStore : IToolExecutionAuditStore
             if (related.Any(item => item.Kind != ToolAuditEventKind.Admitted) ||
                 (admission is null && record.Kind == ToolAuditEventKind.Interrupted) ||
                 (admission is not null &&
-                    (record.Kind == ToolAuditEventKind.Admitted || !admission.MatchesAttempt(record))))
+                    (record.Kind == ToolAuditEventKind.Admitted || !admission.MatchesAttempt(record) ||
+                     record.AdmissionReason is not (ToolExecutionAdmissionReason.None or ToolExecutionAdmissionReason.RequiredAuditUnavailable))))
             {
                 throw new ToolAuditConflictException();
             }
@@ -105,9 +106,13 @@ public sealed partial class SqliteConversationStore : IToolExecutionAuditStore
             {
                 return;
             }
-            context.ToolAuditEvents.AddRange(open.Select(item => ToolAuditEntity.FromRecord(new ToolAuditRecord(
-                Guid.NewGuid(), item.AttemptId, item.ExecutionId, item.InvocationId, item.Registration,
-                item.ApprovalRequestId, recoveredAt, ToolAuditEventKind.Interrupted, ToolExecutionAdmissionReason.None))));
+            foreach (var item in open)
+            {
+                var admission = item.ToRecord();
+                context.ToolAuditEvents.Add(ToolAuditEntity.FromRecord(new ToolAuditRecord(
+                    Guid.NewGuid(), admission.AttemptId, admission.ExecutionId, admission.InvocationId, admission.Registration,
+                    admission.ApprovalRequestId, recoveredAt, ToolAuditEventKind.Interrupted, ToolExecutionAdmissionReason.None)));
+            }
             await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             context.ChangeTracker.Clear();
         }
@@ -172,6 +177,21 @@ internal sealed class ToolAuditEntity
 
     internal ToolAuditRecord ToRecord()
     {
+        if (Kind == ToolAuditEventKind.Completed)
+        {
+            if (HandlerInvoked is null || HandlerCompletion is null || OutputValidationApplicable is null ||
+                OutputValidationSucceeded is null || FinalStatus is null || ElapsedTicks is null)
+            {
+                throw new InvalidDataException("Stored terminal audit evidence is incomplete.");
+            }
+        }
+        else if (HandlerInvoked is not null || HandlerCompletion is not null || HandlerReportedStatus is not null ||
+            OutputValidationApplicable is not null || OutputValidationSucceeded is not null || FinalStatus is not null ||
+            ErrorKind is not null || CleanupErrorKind is not null || ElapsedTicks is not null || !SideEffectsMayHaveOccurred)
+        {
+            throw new InvalidDataException("Stored admission or interruption audit evidence is inconsistent.");
+        }
+
         var outcome = Kind == ToolAuditEventKind.Completed
             ? new ToolAuditOutcome(HandlerInvoked!.Value, HandlerCompletion!.Value, HandlerReportedStatus,
                 OutputValidationApplicable!.Value, OutputValidationSucceeded!.Value, FinalStatus!.Value,

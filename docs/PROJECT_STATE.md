@@ -1,12 +1,19 @@
 # Project State - LocalAI Toolkit
 
 ## Current slice
-- **Slice:** S17 - Persistent tool execution audit
-- **Status:** Implemented, pending external review. S16 was accepted for progression at `a57af85` with 376/376 deterministic tests. S18 requires separate authorization.
+- **Slice:** S17.1 - Audit enforcement and integrity
+- **Status:** Implemented, pending external review. S17 was conditionally accepted at `34c285d` with 390/390 deterministic tests. S18 requires separate authorization.
+
+## S17.1 implementation status
+
+- Every execution authority requires an explicit immutable audit policy. Both execution entry points and all coordinators attached to an authority use its store and deadline. Audited modifications require durable admission confirmation before invocation.
+- Each append has an independent cooperative deadline and retains ownership until it settles. The result separates actual handler evidence from audit write outcomes and retains exact admission and terminal records for reconciliation.
+- Audit events enforce consistent admission, completion, validation, status, error, and side-effect evidence. SQLite retains its existing migration, append-only ordering, exact-record idempotency, and interrupted recovery.
+- The deterministic Release suite passed 405/405. Debug and Release builds each reported 690 warnings and zero errors. See [testing](TESTING.md#s171-audit-verification).
 
 ## S17 implementation status
 
-- Core defines immutable allowlisted audit records and bounded cursor queries. Hosts opt in through `ExecuteAuditedAsync` with a borrowed audit store.
+- Core defines immutable allowlisted audit records and bounded cursor queries. S17.1 binds the borrowed store to the execution authority.
 - SQLite appends admitted and terminal events through the existing exclusive owner. Modification requires a successful admission append. Audit failures preserve execution results and do not retry handlers. Exact event retries are idempotent.
 - Migration `20261212170000_AddToolExecutionAudit` adds `ToolAuditEvents`. Restart appends uncertain interruption evidence for unmatched admissions. Audit records are retained without automatic deletion. Replay and approval state remain process-local.
 

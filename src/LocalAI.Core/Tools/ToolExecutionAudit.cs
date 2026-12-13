@@ -39,12 +39,9 @@ public sealed record ToolAuditRecord
         {
             throw new ArgumentException("Audit event kind, admission reason, and outcome do not agree.");
         }
-        if (outcome is not null &&
-            (!Enum.IsDefined(outcome.HandlerCompletion) || !Enum.IsDefined(outcome.FinalStatus) ||
-             !IsDefined(outcome.HandlerReportedStatus) || !IsDefined(outcome.ErrorKind) || !IsDefined(outcome.CleanupErrorKind) ||
-             outcome.Elapsed < TimeSpan.Zero))
+        if (outcome is not null)
         {
-            throw new ArgumentException("Audit outcome contains an invalid value.", nameof(outcome));
+            ValidateOutcome(outcome, admissionReason);
         }
 
         RecordId = recordId;
@@ -71,8 +68,56 @@ public sealed record ToolAuditRecord
     public ToolAuditOutcome? Outcome { get; }
     public bool SideEffectsMayHaveOccurred => Outcome?.SideEffectsMayHaveOccurred ?? true;
 
-    private static bool IsDefined<T>(T? value) where T : struct, Enum =>
-        value is null || Enum.IsDefined(value.Value);
+    private static void ValidateOutcome(ToolAuditOutcome outcome, ToolExecutionAdmissionReason admission)
+    {
+        var returned = outcome.HandlerCompletion == ToolHandlerCompletionStatus.Returned;
+        var invoked = outcome.HandlerCompletion != ToolHandlerCompletionStatus.NotInvoked;
+        if (!Enum.IsDefined(outcome.HandlerCompletion) || outcome.HandlerInvoked != invoked ||
+            outcome.SideEffectsMayHaveOccurred != invoked || outcome.Elapsed < TimeSpan.Zero ||
+            (outcome.HandlerReportedStatus is { } reported && (!returned || !Enum.IsDefined(reported))) ||
+            (outcome.OutputValidationApplicable ? !returned : !outcome.OutputValidationSucceeded) ||
+            outcome.CleanupErrorKind is not (null or ToolExecutionErrorKind.HandlerFailure or ToolExecutionErrorKind.CancellationCallbackFailure) ||
+            (!invoked && outcome.CleanupErrorKind == ToolExecutionErrorKind.CancellationCallbackFailure))
+        {
+            throw new ArgumentException("Handler, validation, cleanup, or side-effect evidence is inconsistent.", nameof(outcome));
+        }
+
+        if (admission != ToolExecutionAdmissionReason.None)
+        {
+            var expectedStatus = admission == ToolExecutionAdmissionReason.CallerCancelled
+                ? ToolExecutionStatus.Cancelled : ToolExecutionStatus.Rejected;
+            if (invoked || outcome.FinalStatus != expectedStatus || outcome.CleanupErrorKind is not null)
+            {
+                throw new ArgumentException("Admission and terminal evidence are inconsistent.", nameof(outcome));
+            }
+        }
+        else if (outcome.FinalStatus == ToolExecutionStatus.Rejected)
+        {
+            throw new ArgumentException("A rejected attempt requires an admission reason.", nameof(outcome));
+        }
+
+        var statusMatches = outcome.FinalStatus switch
+        {
+            ToolExecutionStatus.Rejected => outcome.ErrorKind is null,
+            ToolExecutionStatus.Succeeded => outcome.ErrorKind is null &&
+                outcome.HandlerReportedStatus == ToolInvocationStatus.Succeeded && outcome.OutputValidationSucceeded,
+            ToolExecutionStatus.Failed => outcome.ErrorKind == ToolExecutionErrorKind.HandlerFailure &&
+                (!returned || outcome.HandlerReportedStatus == ToolInvocationStatus.Failed),
+            ToolExecutionStatus.Cancelled => outcome.ErrorKind == ToolExecutionErrorKind.Cancellation,
+            ToolExecutionStatus.TimedOut => outcome.ErrorKind == ToolExecutionErrorKind.Timeout,
+            ToolExecutionStatus.InvalidHandlerResult => outcome.ErrorKind == ToolExecutionErrorKind.InvalidHandlerResult && returned &&
+                (outcome.HandlerReportedStatus is null or ToolInvocationStatus.InvalidArguments or ToolInvocationStatus.UnknownTool ||
+                 (outcome.HandlerReportedStatus == ToolInvocationStatus.Succeeded && !outcome.OutputValidationApplicable)),
+            ToolExecutionStatus.OutputSchemaViolation => outcome.ErrorKind == ToolExecutionErrorKind.InvalidHandlerResult &&
+                outcome.HandlerReportedStatus == ToolInvocationStatus.Succeeded &&
+                outcome.OutputValidationApplicable && !outcome.OutputValidationSucceeded,
+            _ => false
+        };
+        if (!statusMatches)
+        {
+            throw new ArgumentException("Final execution status and evidence are inconsistent.", nameof(outcome));
+        }
+    }
 }
 
 /// <summary>Pages use an exclusive append-order cursor. The date range is [FromUtc, UntilUtc).</summary>
@@ -141,7 +186,10 @@ public enum ToolAuditAppendOutcome
     AlreadyRecorded
 }
 
-/// <summary>Appends an immutable event durably before reporting success, or recognizes an exact retry.</summary>
+/// <summary>
+/// Appends an immutable event durably before reporting success, or recognizes an exact retry.
+/// The append task must stay active until the write has settled, including after cancellation.
+/// </summary>
 public interface IToolExecutionAuditStore
 {
     Task<ToolAuditAppendOutcome> AppendAsync(ToolAuditRecord record, CancellationToken cancellationToken = default);
@@ -154,32 +202,70 @@ public enum ToolAuditWriteStatus
 {
     NotAttempted,
     Persisted,
-    Failed
+    Failed,
+    TimedOut
 }
 
-public sealed record ToolAuditedExecutionResult(
-    ToolExecutionResult Execution,
+/// <summary>Trusted, immutable configuration shared by every coordinator on an execution authority.</summary>
+public sealed class ToolExecutionAuditPolicy
+{
+    public static ToolExecutionAuditPolicy Unaudited { get; } = new();
+    public static TimeSpan DefaultWriteDeadline { get; } = TimeSpan.FromSeconds(5);
+    public static TimeSpan MaximumWriteDeadline { get; } = TimeSpan.FromMinutes(1);
+
+    private ToolExecutionAuditPolicy() { }
+
+    public ToolExecutionAuditPolicy(IToolExecutionAuditStore store, TimeSpan? writeDeadline = null, TimeProvider? timeProvider = null)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        var deadline = writeDeadline ?? DefaultWriteDeadline;
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(deadline, TimeSpan.Zero, nameof(writeDeadline));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(deadline, MaximumWriteDeadline, nameof(writeDeadline));
+        Store = store;
+        WriteDeadline = deadline;
+        Clock = timeProvider ?? TimeProvider.System;
+    }
+
+    internal IToolExecutionAuditStore? Store { get; }
+    internal TimeProvider Clock { get; } = TimeProvider.System;
+    public bool IsEnabled => Store is not null;
+    public TimeSpan? WriteDeadline { get; }
+}
+
+public sealed record ToolAuditPersistenceResult(
     ToolAuditWriteStatus AdmissionWrite,
     ToolAuditWriteStatus TerminalWrite,
+    ToolAuditRecord? AdmissionRecord,
     ToolAuditRecord? TerminalRecord);
 
-internal sealed class ToolExecutionAuditAttempt(IToolExecutionAuditStore store, TimeProvider clock)
+public sealed class ToolAuditedExecutionResult
+{
+    internal ToolAuditedExecutionResult(ToolExecutionResult execution) => Execution = execution;
+
+    public ToolExecutionResult Execution { get; }
+    public ToolAuditWriteStatus AdmissionWrite => Execution.AuditPersistence!.AdmissionWrite;
+    public ToolAuditWriteStatus TerminalWrite => Execution.AuditPersistence!.TerminalWrite;
+    public ToolAuditRecord? AdmissionRecord => Execution.AuditPersistence!.AdmissionRecord;
+    public ToolAuditRecord? TerminalRecord => Execution.AuditPersistence!.TerminalRecord;
+}
+
+internal sealed class ToolExecutionAuditAttempt(ToolExecutionAuditPolicy policy)
 {
     private readonly Guid _attemptId = Guid.NewGuid();
 
     public ToolAuditWriteStatus AdmissionWrite { get; private set; }
     public ToolAuditWriteStatus TerminalWrite { get; private set; }
+    public ToolAuditRecord? AdmissionRecord { get; private set; }
     public ToolAuditRecord? TerminalRecord { get; private set; }
 
     public async Task RecordAdmissionAsync(ToolExecutionRequest request)
     {
         try
         {
-            var record = new ToolAuditRecord(Guid.NewGuid(), _attemptId, request.Identity.ExecutionId,
+            AdmissionRecord = new ToolAuditRecord(Guid.NewGuid(), _attemptId, request.Identity.ExecutionId,
                 request.Invocation.Request.InvocationId, request.Invocation.Registration, request.ApprovalRequestId,
-                clock.GetUtcNow(), ToolAuditEventKind.Admitted, ToolExecutionAdmissionReason.None);
-            await AppendAsync(record).ConfigureAwait(false);
-            AdmissionWrite = ToolAuditWriteStatus.Persisted;
+                policy.Clock.GetUtcNow(), ToolAuditEventKind.Admitted, ToolExecutionAdmissionReason.None);
+            AdmissionWrite = await AppendAsync(AdmissionRecord).ConfigureAwait(false);
         }
         catch (Exception)
         {
@@ -196,10 +282,9 @@ internal sealed class ToolExecutionAuditAttempt(IToolExecutionAuditStore store, 
                 evidence.FinalStatus, evidence.ErrorKind, evidence.CleanupErrorKind, evidence.Elapsed,
                 evidence.SideEffectsMayHaveOccurred);
             TerminalRecord = new ToolAuditRecord(Guid.NewGuid(), _attemptId, evidence.ExecutionId,
-                evidence.InvocationId, evidence.Registration, evidence.ApprovalRequestId, clock.GetUtcNow(),
+                evidence.InvocationId, evidence.Registration, evidence.ApprovalRequestId, policy.Clock.GetUtcNow(),
                 ToolAuditEventKind.Completed, evidence.AdmissionReason, outcome);
-            await AppendAsync(TerminalRecord).ConfigureAwait(false);
-            TerminalWrite = ToolAuditWriteStatus.Persisted;
+            TerminalWrite = await AppendAsync(TerminalRecord).ConfigureAwait(false);
         }
         catch (Exception)
         {
@@ -207,13 +292,52 @@ internal sealed class ToolExecutionAuditAttempt(IToolExecutionAuditStore store, 
         }
     }
 
-    private async Task AppendAsync(ToolAuditRecord record)
+    public ToolAuditPersistenceResult Snapshot() => new(AdmissionWrite, TerminalWrite, AdmissionRecord, TerminalRecord);
+
+    private async Task<ToolAuditWriteStatus> AppendAsync(ToolAuditRecord record)
     {
-        // Caller cancellation must not erase an audit event.
-        var outcome = await store.AppendAsync(record, CancellationToken.None).ConfigureAwait(false);
-        if (outcome is not (ToolAuditAppendOutcome.Inserted or ToolAuditAppendOutcome.AlreadyRecorded))
+        var clock = policy.Clock;
+        var deadline = policy.WriteDeadline!.Value;
+        var started = clock.GetTimestamp();
+        using var source = new CancellationTokenSource();
+        var cancellation = new ToolDeadlineCancellation(source);
+        ITimer? timer = null;
+        var status = ToolAuditWriteStatus.Failed;
+        try
         {
-            throw new InvalidOperationException("The audit store did not confirm the append.");
+            timer = clock.CreateTimer(static state => ((ToolDeadlineCancellation)state!).Signal(),
+                cancellation, deadline, Timeout.InfiniteTimeSpan);
+            if (!source.IsCancellationRequested && clock.GetElapsedTime(started) < deadline)
+            {
+                // A timed-out append still owns its attempt until the store has settled.
+                var outcome = await policy.Store!.AppendAsync(record, source.Token).ConfigureAwait(false);
+                if (outcome is ToolAuditAppendOutcome.Inserted or ToolAuditAppendOutcome.AlreadyRecorded)
+                {
+                    status = ToolAuditWriteStatus.Persisted;
+                }
+            }
         }
+        catch (Exception)
+        {
+            status = ToolAuditWriteStatus.Failed;
+        }
+        finally
+        {
+            try
+            {
+                if (timer is not null)
+                {
+                    await timer.DisposeAsync().ConfigureAwait(false);
+                }
+            }
+            catch (Exception)
+            {
+                status = ToolAuditWriteStatus.Failed;
+            }
+            await cancellation.StopAsync().ConfigureAwait(false);
+        }
+
+        return source.IsCancellationRequested || clock.GetElapsedTime(started) >= deadline
+            ? ToolAuditWriteStatus.TimedOut : status;
     }
 }

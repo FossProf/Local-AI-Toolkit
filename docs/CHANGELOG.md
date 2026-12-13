@@ -2,7 +2,13 @@
 
 S16 was accepted for progression at `a57af85` after the conditional S16.5 acceptance at `7f27945`. Earlier entries record review status at the time of each change.
 
-### Added (S17 - Persistent tool execution audit, pending external review)
+### Fixed (S17.1 - Audit enforcement and integrity, pending external review)
+
+- Bound the audit store and cooperative write deadline to an explicit authority policy shared by all coordinators and execution entry points. Audited modifications fail closed when the admission write is unconfirmed by its deadline.
+- Validated audit evidence across event kind, admission, handler completion, validation, typed errors, final status, and side-effect uncertainty. SQLite continues to reject conflicting terminal events and out-of-order admission.
+- Retained exact admission and terminal records and separate write statuses. Awaiting each write to settle preserves ownership and enables exact-record reconciliation without retrying handler execution.
+
+### Added (S17 - Persistent tool execution audit, conditionally accepted at `34c285d`)
 
 - Added provider-independent audit records, outcomes, and paginated queries. Opt-in audited execution requires durable admission evidence before modification and reports audit write failures separately from execution.
 - Added the append-only SQLite audit table with idempotent writes, unique terminal events per attempt, and uncertain interruption evidence on restart. The additive migration preserves conversations, turns, and profiles.

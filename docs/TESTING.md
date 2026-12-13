@@ -58,6 +58,22 @@ Focused execution regressions cover initial and duplicate binding, remove-then-r
 | WPF | 57 | 0 | 0 |
 | **Total** | **390** | **0** | **0** |
 
+## S17.1 audit verification
+
+- The conditionally accepted S17 baseline was 390/390 deterministic Release tests. S17.1 restore and full non-incremental Debug and Release builds passed on .NET SDK 10.0.405 with approved Windows SDK access. Each build reported 690 warnings and zero errors, matching the S17 baseline warning count.
+- The focused Release run passed 68/68 (Core 45, Storage 23). Core and SQLite regressions exercise explicit unaudited configuration, enforcement through both execution methods and alternate coordinators, rejection of contradictory audit fields and event order, and legitimate exceptional outcomes.
+- Controlled-clock and synchronization tests cover caller-independent cancellation, cooperative persistence timeout, exact monotonic deadline classification, and ownership through a noncooperative terminal write. SQLite regressions simulate failure before and after admission or terminal commit, retry exact evidence, and verify that reconciliation never reruns a handler or inserts admission after terminal history.
+- The full Release suite used `Category!=Live`. No live inference was run.
+
+| Project | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: |
+| Core | 179 | 0 | 0 |
+| Ollama | 84 | 0 | 0 |
+| Benchmarks | 15 | 0 | 0 |
+| Storage | 70 | 0 | 0 |
+| WPF | 57 | 0 | 0 |
+| **Total** | **405** | **0** | **0** |
+
 ## Commands
 
 ```powershell

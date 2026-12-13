@@ -57,14 +57,17 @@ public sealed class ToolExecutionAuthority
     private readonly Dictionary<ToolRegistrationIdentity, ToolHandlerRegistry> _handlerBindings = new();
     private readonly int _capacity;
 
-    public ToolExecutionAuthority(ToolAuthorizationAuthority authorization, int replayCapacity = ToolExecutionLimits.MaxReplayEntries)
+    public ToolExecutionAuthority(ToolAuthorizationAuthority authorization, ToolExecutionAuditPolicy auditPolicy,
+        int replayCapacity = ToolExecutionLimits.MaxReplayEntries)
     {
         Authorization = authorization ?? throw new ArgumentNullException(nameof(authorization));
+        AuditPolicy = auditPolicy ?? throw new ArgumentNullException(nameof(auditPolicy));
         if (replayCapacity <= 0 || replayCapacity > ToolExecutionLimits.MaxReplayEntries) throw new ArgumentOutOfRangeException(nameof(replayCapacity));
         _capacity = replayCapacity;
     }
 
     public ToolAuthorizationAuthority Authorization { get; }
+    public ToolExecutionAuditPolicy AuditPolicy { get; }
 
     internal void Attach(ToolRegistry registry, ToolHandlerRegistry handlers, ToolApprovalCoordinator approvals)
     {
@@ -411,6 +414,9 @@ public sealed class ToolExecutionResult
     public ToolExecutionError? CleanupError { get; }
     public TimeSpan Elapsed { get; }
     public ToolExecutionEvidence AuditEvidence { get; }
+    public ToolAuditPersistenceResult? AuditPersistence { get; private set; }
+
+    internal void AttachAuditPersistence(ToolAuditPersistenceResult persistence) => AuditPersistence = persistence;
 }
 
 public sealed class ToolExecutionCoordinator
@@ -444,23 +450,27 @@ public sealed class ToolExecutionCoordinator
     public Task<ToolExecutionResult> ExecuteAsync(ToolExecutionRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return ExecuteCoreAsync(request, null, cancellationToken);
+        return ExecuteCoreAsync(request, cancellationToken);
     }
 
     /// <summary>Runs an audited attempt. Modification requires a durable admission event before handler invocation.</summary>
     public async Task<ToolAuditedExecutionResult> ExecuteAuditedAsync(
-        ToolExecutionRequest request, IToolExecutionAuditStore auditStore, CancellationToken cancellationToken = default)
+        ToolExecutionRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(auditStore);
-        var audit = new ToolExecutionAuditAttempt(auditStore, _timeProvider);
-        var result = await ExecuteCoreAsync(request, audit, cancellationToken).ConfigureAwait(false);
-        return new ToolAuditedExecutionResult(result, audit.AdmissionWrite, audit.TerminalWrite, audit.TerminalRecord);
+        if (!_authority.AuditPolicy.IsEnabled)
+        {
+            throw new InvalidOperationException("Audited execution requires an audit policy on the execution authority.");
+        }
+        var result = await ExecuteCoreAsync(request, cancellationToken).ConfigureAwait(false);
+        return new ToolAuditedExecutionResult(result);
     }
 
     private async Task<ToolExecutionResult> ExecuteCoreAsync(
-        ToolExecutionRequest request, ToolExecutionAuditAttempt? audit, CancellationToken cancellationToken)
+        ToolExecutionRequest request, CancellationToken cancellationToken)
     {
+        var policy = _authority.AuditPolicy;
+        var audit = policy.IsEnabled ? new ToolExecutionAuditAttempt(policy) : null;
         var stopwatch = Stopwatch.StartNew();
         if (cancellationToken.IsCancellationRequested)
         {
@@ -500,6 +510,7 @@ public sealed class ToolExecutionCoordinator
             if (audit is not null)
             {
                 await audit.RecordTerminalAsync(result.AuditEvidence).ConfigureAwait(false);
+                result.AttachAuditPersistence(audit.Snapshot());
             }
             return result;
         }
@@ -528,7 +539,7 @@ public sealed class ToolExecutionCoordinator
     {
         CancellationTokenSource? timeoutSource = null;
         CancellationTokenSource? linkedSource = null;
-        DeadlineCancellation? deadlineCancellation = null;
+        ToolDeadlineCancellation? deadlineCancellation = null;
         ITimer? deadlineTimer = null;
         var deadlineStart = 0L;
         var deadlineStarted = false;
@@ -550,9 +561,9 @@ public sealed class ToolExecutionCoordinator
                 deadlineStarted = true;
                 timeoutSource = new CancellationTokenSource();
                 linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
-                deadlineCancellation = new DeadlineCancellation(timeoutSource);
+                deadlineCancellation = new ToolDeadlineCancellation(timeoutSource);
                 deadlineTimer = _timeProvider.CreateTimer(
-                    static state => ((DeadlineCancellation)state!).Signal(),
+                    static state => ((ToolDeadlineCancellation)state!).Signal(),
                     deadlineCancellation,
                     request.Deadline,
                     Timeout.InfiniteTimeSpan);
@@ -641,50 +652,6 @@ public sealed class ToolExecutionCoordinator
                 ? handlerResult
                 : null;
             return new ToolExecutionResult(request, final.Status, ToolExecutionAdmissionReason.None, handlerInvoked, handlerCompletion, handlerReportedStatus, safeHandlerResult, outputValidation, final.Error, cleanupError, stopwatch.Elapsed);
-        }
-    }
-
-    private sealed class DeadlineCancellation(CancellationTokenSource source)
-    {
-        private readonly object _gate = new();
-        private TaskCompletionSource? _completion;
-        private bool _stopped;
-
-        public ToolExecutionError? Error { get; private set; }
-
-        public void Signal()
-        {
-            TaskCompletionSource completion;
-            lock (_gate)
-            {
-                if (_stopped || _completion is not null)
-                {
-                    return;
-                }
-                completion = _completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            }
-
-            try
-            {
-                source.Cancel();
-            }
-            catch (AggregateException)
-            {
-                Error = new ToolExecutionError(ToolExecutionErrorKind.CancellationCallbackFailure, "A deadline cancellation callback failed.");
-            }
-            finally
-            {
-                completion.SetResult();
-            }
-        }
-
-        public Task StopAsync()
-        {
-            lock (_gate)
-            {
-                _stopped = true;
-                return _completion?.Task ?? Task.CompletedTask;
-            }
         }
     }
 

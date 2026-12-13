@@ -25,6 +25,7 @@
 
 - SQLite and handler side effects have separate commit boundaries. A missing terminal event can represent a crash before invocation, during execution, or after side effects. Recovery records interruption with uncertain side effects.
 - Hosts must drain audited executions before disposing the borrowed store. The audit table is local, unencrypted at rest, and has no automatic deletion.
+- The authority's audit deadline is cooperative. A store that ignores cancellation can keep an attempt open beyond the deadline. Exact-record reconciliation can confirm an ambiguous commit, and interruption recovery can close the attempt first.
 - The S16.5.1 baseline had 693 warnings per configuration. Analyzer and style warning debt remains outside S17. See [testing](TESTING.md#s17-persistent-audit-verification) for the current counts.
 
 ## KI-001 - .NET 10 SDK not installed system-wide (environment)

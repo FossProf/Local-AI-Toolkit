@@ -69,14 +69,14 @@ public sealed class SqliteToolExecutionAuditTests : IDisposable
     public async Task SuccessfulApprovedExecutionWritesAdmissionBeforeHandlerAndRestoresAfterRestart()
     {
         using var store = OpenStore();
-        var setup = CreateExecution(async (invocation, token) =>
+        var setup = CreateExecution(store, async (invocation, token) =>
         {
             var admission = Assert.Single((await store.QueryAsync(new(kind: ToolAuditEventKind.Admitted), token)).Records);
             Assert.Null(admission.Outcome);
             return Success(invocation);
         }, ToolRiskClassification.Modification);
 
-        var result = await setup.Coordinator.ExecuteAuditedAsync(setup.Request, store);
+        var result = await setup.Coordinator.ExecuteAuditedAsync(setup.Request);
         Assert.Equal(ToolExecutionStatus.Succeeded, result.Execution.Status);
         Assert.Equal(ToolAuditWriteStatus.Persisted, result.AdmissionWrite);
         Assert.Equal(ToolAuditWriteStatus.Persisted, result.TerminalWrite);
@@ -116,9 +116,9 @@ public sealed class SqliteToolExecutionAuditTests : IDisposable
     public async Task ReplayRejectionIsItsOwnAuditedAttemptWithoutAnotherAdmission()
     {
         using var store = OpenStore();
-        var setup = CreateExecution((invocation, _) => Task.FromResult(Success(invocation)));
-        var success = await setup.Coordinator.ExecuteAuditedAsync(setup.Request, store);
-        var rejected = await setup.Coordinator.ExecuteAuditedAsync(setup.Request, store);
+        var setup = CreateExecution(store, (invocation, _) => Task.FromResult(Success(invocation)));
+        var success = await setup.Coordinator.ExecuteAuditedAsync(setup.Request);
+        var rejected = await setup.Coordinator.ExecuteAuditedAsync(setup.Request);
 
         Assert.Equal(ToolExecutionAdmissionReason.ReplayDetected, rejected.Execution.AdmissionReason);
         Assert.Equal(ToolAuditWriteStatus.NotAttempted, rejected.AdmissionWrite);
@@ -143,14 +143,14 @@ public sealed class SqliteToolExecutionAuditTests : IDisposable
         using var cancellation = new CancellationTokenSource();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var clock = new AuditClock();
-        var setup = CreateExecution(async (_, token) =>
+        var setup = CreateExecution(store, async (_, token) =>
         {
             started.SetResult();
             await Task.Delay(Timeout.InfiniteTimeSpan, token).WaitAsync(WaitLimit, CancellationToken.None);
             throw new InvalidOperationException("Handler should have been cancelled.");
         }, clock: clock);
 
-        var execution = setup.Coordinator.ExecuteAuditedAsync(setup.Request, store, cancellation.Token);
+        var execution = setup.Coordinator.ExecuteAuditedAsync(setup.Request, cancellation.Token);
         await started.Task.WaitAsync(WaitLimit);
         if (timeout)
         {
@@ -175,15 +175,15 @@ public sealed class SqliteToolExecutionAuditTests : IDisposable
     public async Task FailedHandlerEvidenceAndPrivacyUseOnlyAllowlistedSqliteColumns()
     {
         using var store = OpenStore();
-        var thrown = CreateExecution((_, _) => throw new InvalidOperationException("PRIVATE_EXCEPTION"));
-        var reported = CreateExecution((invocation, _) => Task.FromResult(new ToolInvocationResult(
+        var thrown = CreateExecution(store, (_, _) => throw new InvalidOperationException("PRIVATE_EXCEPTION"));
+        var reported = CreateExecution(store, (invocation, _) => Task.FromResult(new ToolInvocationResult(
             invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Failed,
             """{"value":"PRIVATE_FAILED_OUTPUT"}""",
             new ToolInvocationError(ToolErrorCode.Failed, "PRIVATE_MESSAGE", ["PRIVATE_DIAGNOSTIC"]))));
-        var success = CreateExecution((invocation, _) => Task.FromResult(Success(invocation)));
-        var fault = await thrown.Coordinator.ExecuteAuditedAsync(thrown.Request, store);
-        var returned = await reported.Coordinator.ExecuteAuditedAsync(reported.Request, store);
-        var succeeded = await success.Coordinator.ExecuteAuditedAsync(success.Request, store);
+        var success = CreateExecution(store, (invocation, _) => Task.FromResult(Success(invocation)));
+        var fault = await thrown.Coordinator.ExecuteAuditedAsync(thrown.Request);
+        var returned = await reported.Coordinator.ExecuteAuditedAsync(reported.Request);
+        var succeeded = await success.Coordinator.ExecuteAuditedAsync(success.Request);
 
         Assert.Equal(ToolHandlerCompletionStatus.Faulted, fault.TerminalRecord!.Outcome!.HandlerCompletion);
         Assert.Equal(ToolExecutionErrorKind.HandlerFailure, fault.TerminalRecord.Outcome.ErrorKind);
@@ -217,8 +217,8 @@ public sealed class SqliteToolExecutionAuditTests : IDisposable
     {
         using var store = OpenStore();
         var clock = new AuditClock { FailTimerDisposal = true };
-        var setup = CreateExecution((invocation, _) => Task.FromResult(Success(invocation)), clock: clock);
-        var result = await setup.Coordinator.ExecuteAuditedAsync(setup.Request, store);
+        var setup = CreateExecution(store, (invocation, _) => Task.FromResult(Success(invocation)), clock: clock);
+        var result = await setup.Coordinator.ExecuteAuditedAsync(setup.Request);
 
         var terminal = Assert.Single((await store.QueryAsync(new(kind: ToolAuditEventKind.Completed))).Records);
         Assert.Equal(ToolExecutionStatus.Succeeded, terminal.Outcome!.FinalStatus);
@@ -227,27 +227,276 @@ public sealed class SqliteToolExecutionAuditTests : IDisposable
         Assert.Equal(result.TerminalRecord, terminal);
     }
 
-    [Fact]
-    public async Task FailedRequiredAdmissionBlocksModificationAndKeepsConsumedApproval()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsyncEnforcesRequiredAdmissionAndReconcilesAmbiguousAcknowledgment(bool failAfterCommit)
     {
         using var store = OpenStore();
         var calls = 0;
-        var setup = CreateExecution((invocation, _) =>
+        var audit = new FaultingStore(store, ToolAuditEventKind.Admitted, failAfterCommit);
+        var setup = CreateExecution(audit, (invocation, _) =>
         {
             calls++;
             return Task.FromResult(Success(invocation));
         }, ToolRiskClassification.Modification);
-        var audit = new FaultingStore(store, ToolAuditEventKind.Admitted);
-        var result = await setup.Coordinator.ExecuteAuditedAsync(setup.Request, audit);
+        var result = await setup.Coordinator.ExecuteAsync(setup.Request);
+        var persistence = Assert.IsType<ToolAuditPersistenceResult>(result.AuditPersistence);
 
         Assert.Equal(0, calls);
+        Assert.Equal(ToolExecutionAdmissionReason.RequiredAuditUnavailable, result.AdmissionReason);
+        Assert.Equal(ToolExecutionStatus.Rejected, result.Status);
+        Assert.False(result.SideEffectsMayHaveOccurred);
+        Assert.Equal(ToolAuditWriteStatus.Failed, persistence.AdmissionWrite);
+        Assert.Equal(ToolAuditWriteStatus.Persisted, persistence.TerminalWrite);
+        Assert.True(setup.Approvals.Get(setup.Request.ApprovalRequestId!.Value)!.IsConsumed);
+        var admission = Assert.IsType<ToolAuditRecord>(persistence.AdmissionRecord);
+        var terminal = Assert.IsType<ToolAuditRecord>(persistence.TerminalRecord);
+        Assert.Equal(admission.AttemptId, terminal.AttemptId);
+        if (failAfterCommit)
+        {
+            Assert.Equal(ToolAuditAppendOutcome.AlreadyRecorded, await store.AppendAsync(admission));
+            Assert.Equal(new[] { admission, terminal }, (await store.QueryAsync(new())).Records);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<ToolAuditConflictException>(() => store.AppendAsync(admission));
+            Assert.Equal(terminal, Assert.Single((await store.QueryAsync(new())).Records));
+        }
+        Assert.Equal(ToolExecutionAdmissionReason.ReplayDetected, (await setup.Coordinator.ExecuteAuditedAsync(setup.Request)).Execution.AdmissionReason);
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task AlternateCoordinatorUsesTheSameTrustedStoreAndFailsClosed()
+    {
+        using var store = OpenStore();
+        var setup = CreateExecution(new FaultingStore(store, ToolAuditEventKind.Admitted),
+            (_, _) => throw new InvalidOperationException("The handler must not run."),
+            ToolRiskClassification.Modification);
+        var alternate = new ToolExecutionCoordinator(setup.Registry, setup.Handlers, setup.Approvals, setup.Authority, new AuditClock());
+
+        var result = await alternate.ExecuteAuditedAsync(setup.Request).WaitAsync(WaitLimit);
+
         Assert.Equal(ToolExecutionAdmissionReason.RequiredAuditUnavailable, result.Execution.AdmissionReason);
-        Assert.Equal(ToolExecutionStatus.Rejected, result.Execution.Status);
-        Assert.False(result.Execution.SideEffectsMayHaveOccurred);
+        Assert.False(result.Execution.HandlerInvoked);
+        Assert.Equal(ToolAuditWriteStatus.Failed, result.AdmissionWrite);
+        Assert.Equal(result.TerminalRecord, Assert.Single((await store.QueryAsync(new())).Records));
+        Assert.Equal(ToolExecutionAdmissionReason.ReplayDetected,
+            (await setup.Coordinator.ExecuteAsync(setup.Request).WaitAsync(WaitLimit)).AdmissionReason);
+    }
+
+    [Fact]
+    public async Task CooperativeAuditDeadlineCancelsWriteAndBlocksModification()
+    {
+        using var store = OpenStore();
+        var auditClock = new AuditClock();
+        var writeDeadline = TimeSpan.FromSeconds(2);
+        var entered = NewSignal<CancellationToken>();
+        var audit = new DelegatingStore(store, async (record, token) =>
+        {
+            if (record.Kind == ToolAuditEventKind.Admitted)
+            {
+                var cancelled = NewSignal<bool>();
+                using var registration = token.Register(() => cancelled.TrySetResult(true));
+                entered.SetResult(token);
+                await cancelled.Task.WaitAsync(WaitLimit, CancellationToken.None);
+                token.ThrowIfCancellationRequested();
+            }
+            return await store.AppendAsync(record, token);
+        });
+        var setup = CreateExecution(audit, (_, _) => throw new InvalidOperationException("The handler must not run."),
+            ToolRiskClassification.Modification, auditClock: auditClock, writeDeadline: writeDeadline);
+
+        var execution = setup.Coordinator.ExecuteAsync(setup.Request);
+        var token = await entered.Task.WaitAsync(WaitLimit);
+        Assert.Equal(writeDeadline, auditClock.DueTime);
+        Assert.False(token.IsCancellationRequested);
+        await Task.Run(() => auditClock.Fire(writeDeadline)).WaitAsync(WaitLimit);
+        var result = await execution.WaitAsync(WaitLimit);
+
+        Assert.True(token.IsCancellationRequested);
+        Assert.Equal(ToolExecutionStatus.Rejected, result.Status);
+        Assert.Equal(ToolExecutionAdmissionReason.RequiredAuditUnavailable, result.AdmissionReason);
+        Assert.False(result.HandlerInvoked);
+        Assert.Equal(ToolAuditWriteStatus.TimedOut, result.AuditPersistence!.AdmissionWrite);
+        Assert.Equal(ToolAuditWriteStatus.Persisted, result.AuditPersistence.TerminalWrite);
+        Assert.Equal(result.AuditPersistence.TerminalRecord, Assert.Single((await store.QueryAsync(new())).Records));
+    }
+
+    [Fact]
+    public async Task ConfirmationAtTheMonotonicDeadlineIsTooLateToAuthorizeModification()
+    {
+        using var store = OpenStore();
+        var auditClock = new AuditClock();
+        var writeDeadline = TimeSpan.FromSeconds(2);
+        var audit = new DelegatingStore(store, async (record, token) =>
+        {
+            var outcome = await store.AppendAsync(record, token);
+            if (record.Kind == ToolAuditEventKind.Admitted)
+            {
+                auditClock.Advance(writeDeadline);
+            }
+            return outcome;
+        });
+        var setup = CreateExecution(audit, (_, _) => throw new InvalidOperationException("The handler must not run."),
+            ToolRiskClassification.Modification, auditClock: auditClock, writeDeadline: writeDeadline);
+
+        var result = await setup.Coordinator.ExecuteAuditedAsync(setup.Request).WaitAsync(WaitLimit);
+        Assert.Equal(ToolExecutionAdmissionReason.RequiredAuditUnavailable, result.Execution.AdmissionReason);
+        Assert.False(result.Execution.HandlerInvoked);
+        Assert.Equal(ToolAuditWriteStatus.TimedOut, result.AdmissionWrite);
+        Assert.Equal(ToolAuditWriteStatus.Persisted, result.TerminalWrite);
+        Assert.Equal(ToolAuditAppendOutcome.AlreadyRecorded, await store.AppendAsync(result.AdmissionRecord!));
+    }
+
+    [Fact]
+    public async Task StoreCancellationBeforeTheDeadlineIsAWriteFailure()
+    {
+        using var store = OpenStore();
+        var audit = new DelegatingStore(store, (record, token) => record.Kind == ToolAuditEventKind.Admitted
+            ? Task.FromCanceled<ToolAuditAppendOutcome>(new CancellationToken(true))
+            : store.AppendAsync(record, token));
+        var setup = CreateExecution(audit, (_, _) => throw new InvalidOperationException("The handler must not run."),
+            ToolRiskClassification.Modification);
+
+        var result = await setup.Coordinator.ExecuteAuditedAsync(setup.Request).WaitAsync(WaitLimit);
+        Assert.Equal(ToolExecutionAdmissionReason.RequiredAuditUnavailable, result.Execution.AdmissionReason);
         Assert.Equal(ToolAuditWriteStatus.Failed, result.AdmissionWrite);
         Assert.Equal(ToolAuditWriteStatus.Persisted, result.TerminalWrite);
-        Assert.True(setup.Approvals.Get(setup.Request.ApprovalRequestId!.Value)!.IsConsumed);
-        Assert.Equal(result.TerminalRecord, Assert.Single((await store.QueryAsync(new())).Records));
+    }
+
+    [Fact]
+    public async Task CallerCancellationDoesNotCancelAnOutstandingAdmissionWrite()
+    {
+        using var store = OpenStore();
+        using var caller = new CancellationTokenSource();
+        var entered = NewSignal<CancellationToken>();
+        var release = NewSignal<bool>();
+        var audit = new DelegatingStore(store, async (record, token) =>
+        {
+            if (record.Kind == ToolAuditEventKind.Admitted)
+            {
+                entered.SetResult(token);
+                await release.Task.WaitAsync(WaitLimit, CancellationToken.None);
+            }
+            return await store.AppendAsync(record, token);
+        });
+        var setup = CreateExecution(audit, (_, _) => throw new InvalidOperationException("The handler must not run."),
+            ToolRiskClassification.Modification);
+        var execution = setup.Coordinator.ExecuteAuditedAsync(setup.Request, caller.Token);
+        try
+        {
+            var persistenceToken = await entered.Task.WaitAsync(WaitLimit);
+            caller.Cancel();
+            Assert.False(persistenceToken.IsCancellationRequested);
+            Assert.False(execution.IsCompleted);
+        }
+        finally
+        {
+            release.TrySetResult(true);
+        }
+
+        var result = await execution.WaitAsync(WaitLimit);
+        Assert.Equal(ToolExecutionStatus.Cancelled, result.Execution.Status);
+        Assert.Equal(ToolExecutionAdmissionReason.None, result.Execution.AdmissionReason);
+        Assert.False(result.Execution.HandlerInvoked);
+        Assert.Equal(ToolAuditWriteStatus.Persisted, result.AdmissionWrite);
+        Assert.Equal(ToolAuditWriteStatus.Persisted, result.TerminalWrite);
+        Assert.Equal(new[] { result.AdmissionRecord!, result.TerminalRecord! }, (await store.QueryAsync(new())).Records);
+    }
+
+    [Fact]
+    public async Task NoncooperativeTerminalWriteRetainsOwnershipThroughLateConfirmation()
+    {
+        using var store = OpenStore();
+        var auditClock = new AuditClock();
+        var writeDeadline = TimeSpan.FromSeconds(2);
+        var entered = NewSignal<CancellationToken>();
+        var release = NewSignal<bool>();
+        var calls = 0;
+        var audit = new DelegatingStore(store, async (record, token) =>
+        {
+            if (record.Kind == ToolAuditEventKind.Completed && record.AdmissionReason == ToolExecutionAdmissionReason.None)
+            {
+                entered.SetResult(token);
+                await release.Task.WaitAsync(WaitLimit, CancellationToken.None);
+                return await store.AppendAsync(record, CancellationToken.None);
+            }
+            return await store.AppendAsync(record, token);
+        });
+        var setup = CreateExecution(audit, (invocation, _) =>
+        {
+            calls++;
+            return Task.FromResult(Success(invocation));
+        }, auditClock: auditClock, writeDeadline: writeDeadline);
+        var execution = setup.Coordinator.ExecuteAsync(setup.Request);
+        try
+        {
+            var token = await entered.Task.WaitAsync(WaitLimit);
+            await Task.Run(() => auditClock.Fire(writeDeadline)).WaitAsync(WaitLimit);
+            Assert.True(token.IsCancellationRequested);
+            Assert.False(execution.IsCompleted);
+            var competing = await setup.Coordinator.ExecuteAsync(setup.Request).WaitAsync(WaitLimit);
+            Assert.Equal(ToolExecutionAdmissionReason.Busy, competing.AdmissionReason);
+            Assert.Equal(ToolAuditWriteStatus.Persisted, competing.AuditPersistence!.TerminalWrite);
+        }
+        finally
+        {
+            release.TrySetResult(true);
+        }
+
+        var result = await execution.WaitAsync(WaitLimit);
+        Assert.Equal(ToolExecutionStatus.Succeeded, result.Status);
+        Assert.NotNull(result.HandlerResult);
+        Assert.Equal(ToolAuditWriteStatus.TimedOut, result.AuditPersistence!.TerminalWrite);
+        Assert.Equal(ToolAuditAppendOutcome.AlreadyRecorded, await store.AppendAsync(result.AuditPersistence.TerminalRecord!));
+        Assert.Equal(ToolExecutionAdmissionReason.ReplayDetected,
+            (await setup.Coordinator.ExecuteAsync(setup.Request).WaitAsync(WaitLimit)).AdmissionReason);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task BothFailedWritesCanBeReconciledInOriginalEventOrder()
+    {
+        using var store = OpenStore();
+        var audit = new DelegatingStore(store, (_, _) =>
+            Task.FromException<ToolAuditAppendOutcome>(new InvalidOperationException("Synthetic write failure.")));
+        var setup = CreateExecution(audit, (_, _) => throw new InvalidOperationException("The handler must not run."),
+            ToolRiskClassification.Modification);
+
+        var result = await setup.Coordinator.ExecuteAuditedAsync(setup.Request).WaitAsync(WaitLimit);
+        Assert.False(result.Execution.HandlerInvoked);
+        Assert.Equal(ToolAuditWriteStatus.Failed, result.AdmissionWrite);
+        Assert.Equal(ToolAuditWriteStatus.Failed, result.TerminalWrite);
+        Assert.Empty((await store.QueryAsync(new())).Records);
+
+        var admission = Assert.IsType<ToolAuditRecord>(result.AdmissionRecord);
+        var terminal = Assert.IsType<ToolAuditRecord>(result.TerminalRecord);
+        Assert.Equal(ToolAuditAppendOutcome.Inserted, await store.AppendAsync(admission));
+        Assert.Equal(ToolAuditAppendOutcome.Inserted, await store.AppendAsync(terminal));
+        Assert.Equal(ToolAuditAppendOutcome.AlreadyRecorded, await store.AppendAsync(admission));
+        Assert.Equal(ToolAuditAppendOutcome.AlreadyRecorded, await store.AppendAsync(terminal));
+        Assert.Equal(new[] { admission, terminal }, (await store.QueryAsync(new())).Records);
+        Assert.Equal(ToolExecutionAdmissionReason.ReplayDetected,
+            (await setup.Coordinator.ExecuteAsync(setup.Request).WaitAsync(WaitLimit)).AdmissionReason);
+    }
+
+    [Fact]
+    public async Task APreviouslyAdmittedAttemptCannotAddAPreAdmissionRejection()
+    {
+        using var store = OpenStore();
+        var seed = SampleRecord();
+        var admission = new ToolAuditRecord(Guid.NewGuid(), seed.AttemptId, seed.ExecutionId, seed.InvocationId,
+            seed.Registration, null, EventTime, ToolAuditEventKind.Admitted, ToolExecutionAdmissionReason.None);
+        var rejection = new ToolAuditRecord(Guid.NewGuid(), seed.AttemptId, seed.ExecutionId, seed.InvocationId,
+            seed.Registration, null, EventTime, ToolAuditEventKind.Completed, ToolExecutionAdmissionReason.Busy,
+            new ToolAuditOutcome(false, ToolHandlerCompletionStatus.NotInvoked, null, false, true,
+                ToolExecutionStatus.Rejected, null, null, TimeSpan.Zero, false));
+
+        await store.AppendAsync(admission);
+        await Assert.ThrowsAsync<ToolAuditConflictException>(() => store.AppendAsync(rejection));
+        Assert.Equal(admission, Assert.Single((await store.QueryAsync(new())).Records));
     }
 
     [Theory]
@@ -257,13 +506,13 @@ public sealed class SqliteToolExecutionAuditTests : IDisposable
     {
         using var store = OpenStore();
         var calls = 0;
-        var setup = CreateExecution((invocation, _) =>
+        var audit = new FaultingStore(store, ToolAuditEventKind.Completed, failAfterCommit);
+        var setup = CreateExecution(audit, (invocation, _) =>
         {
             calls++;
             return Task.FromResult(Success(invocation));
         }, ToolRiskClassification.Modification);
-        var audit = new FaultingStore(store, ToolAuditEventKind.Completed, failAfterCommit);
-        var result = await setup.Coordinator.ExecuteAuditedAsync(setup.Request, audit);
+        var result = await setup.Coordinator.ExecuteAuditedAsync(setup.Request);
 
         Assert.Equal(ToolExecutionStatus.Succeeded, result.Execution.Status);
         Assert.NotNull(result.Execution.HandlerResult);
@@ -281,8 +530,9 @@ public sealed class SqliteToolExecutionAuditTests : IDisposable
     public async Task ReadOnlyAdmissionFailureStillRecordsTerminalOutcome()
     {
         using var store = OpenStore();
-        var setup = CreateExecution((invocation, _) => Task.FromResult(Success(invocation)));
-        var result = await setup.Coordinator.ExecuteAuditedAsync(setup.Request, new FaultingStore(store, ToolAuditEventKind.Admitted));
+        var setup = CreateExecution(new FaultingStore(store, ToolAuditEventKind.Admitted),
+            (invocation, _) => Task.FromResult(Success(invocation)));
+        var result = await setup.Coordinator.ExecuteAuditedAsync(setup.Request);
 
         Assert.Equal(ToolExecutionStatus.Succeeded, result.Execution.Status);
         Assert.Equal(ToolAuditWriteStatus.Failed, result.AdmissionWrite);
@@ -294,8 +544,9 @@ public sealed class SqliteToolExecutionAuditTests : IDisposable
     public async Task RestartAppendsOneInterruptedEventForAnUnfinishedAdmittedExecution()
     {
         using var store = OpenStore();
-        var setup = CreateExecution((invocation, _) => Task.FromResult(Success(invocation)));
-        var result = await setup.Coordinator.ExecuteAuditedAsync(setup.Request, new FaultingStore(store, ToolAuditEventKind.Completed));
+        var setup = CreateExecution(new FaultingStore(store, ToolAuditEventKind.Completed),
+            (invocation, _) => Task.FromResult(Success(invocation)));
+        var result = await setup.Coordinator.ExecuteAuditedAsync(setup.Request);
         Assert.Equal(ToolAuditWriteStatus.Failed, result.TerminalWrite);
         var admitted = Assert.Single((await store.QueryAsync(new())).Records);
         Assert.Equal(ToolAuditEventKind.Admitted, admitted.Kind);
@@ -421,9 +672,13 @@ public sealed class SqliteToolExecutionAuditTests : IDisposable
         invocation.Request.InvocationId, invocation.Request.ToolId, ToolInvocationStatus.Succeeded,
         """{"value":"PRIVATE_SUCCESS_OUTPUT"}""");
 
-    private static (ToolExecutionCoordinator Coordinator, ToolExecutionRequest Request, ToolApprovalCoordinator Approvals) CreateExecution(
+    private static TaskCompletionSource<T> NewSignal<T>() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private static ExecutionSetup CreateExecution(
+        IToolExecutionAuditStore store,
         Func<ValidatedToolInvocation, CancellationToken, Task<ToolInvocationResult>> handler,
-        ToolRiskClassification classification = ToolRiskClassification.ReadOnly, AuditClock? clock = null)
+        ToolRiskClassification classification = ToolRiskClassification.ReadOnly, AuditClock? clock = null,
+        AuditClock? auditClock = null, TimeSpan? writeDeadline = null)
     {
         clock ??= new AuditClock();
         var registry = new ToolRegistry();
@@ -455,10 +710,15 @@ public sealed class SqliteToolExecutionAuditTests : IDisposable
             var pending = approvals.CreatePending(registry, context, decision, "PRIVATE_PREVIEW", TimeSpan.FromMinutes(1));
             approved = approvals.Approve(pending.RequestId, registry, context).RequestId;
         }
-        var authority = new ToolExecutionAuthority(new ToolAuthorizationAuthority(policy, scope));
+        var auditPolicy = new ToolExecutionAuditPolicy(store, writeDeadline, auditClock ?? new AuditClock());
+        var authority = new ToolExecutionAuthority(new ToolAuthorizationAuthority(policy, scope), auditPolicy);
         var coordinator = new ToolExecutionCoordinator(registry, handlers, approvals, authority, clock);
-        return (coordinator, new ToolExecutionRequest(invocation, context, decision, approved), approvals);
+        return new ExecutionSetup(coordinator, new ToolExecutionRequest(invocation, context, decision, approved),
+            approvals, registry, handlers, authority);
     }
+
+    private sealed record ExecutionSetup(ToolExecutionCoordinator Coordinator, ToolExecutionRequest Request,
+        ToolApprovalCoordinator Approvals, ToolRegistry Registry, ToolHandlerRegistry Handlers, ToolExecutionAuthority Authority);
 
     private sealed class DelegateHandler(Func<ValidatedToolInvocation, CancellationToken, Task<ToolInvocationResult>> handler) : IToolHandler
     {
@@ -485,12 +745,23 @@ public sealed class SqliteToolExecutionAuditTests : IDisposable
             inner.QueryAsync(query, cancellationToken);
     }
 
+    private sealed class DelegatingStore(IToolExecutionAuditStore inner,
+        Func<ToolAuditRecord, CancellationToken, Task<ToolAuditAppendOutcome>> append) : IToolExecutionAuditStore
+    {
+        public Task<ToolAuditAppendOutcome> AppendAsync(ToolAuditRecord record, CancellationToken cancellationToken = default) =>
+            append(record, cancellationToken);
+
+        public Task<ToolAuditPage> QueryAsync(ToolAuditQuery query, CancellationToken cancellationToken = default) =>
+            inner.QueryAsync(query, cancellationToken);
+    }
+
     private sealed class AuditClock : TimeProvider
     {
         private long _timestamp;
         private TimerCallback? _callback;
         private object? _state;
         public bool FailTimerDisposal { get; init; }
+        public TimeSpan DueTime { get; private set; }
 
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() => Interlocked.Read(ref _timestamp);
@@ -500,14 +771,17 @@ public sealed class SqliteToolExecutionAuditTests : IDisposable
         {
             _callback = callback;
             _state = state;
+            DueTime = dueTime;
             return new ControlledTimer(FailTimerDisposal);
         }
 
         public void Fire(TimeSpan amount)
         {
-            Interlocked.Add(ref _timestamp, amount.Ticks);
+            Advance(amount);
             _callback!(_state);
         }
+
+        public void Advance(TimeSpan amount) => Interlocked.Add(ref _timestamp, amount.Ticks);
 
         private sealed class ControlledTimer(bool failDisposal) : ITimer
         {
